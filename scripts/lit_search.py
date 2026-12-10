@@ -127,7 +127,7 @@ def openalex(qid, q):
             title=w.get("title"), year=w.get("publication_year"), doi=norm_doi(w.get("doi")),
             arxiv=arxiv_from(loc.get("landing_page_url"), *(l.get("landing_page_url") for l in w.get("locations", []))),
             openalex=w["id"].rsplit("/", 1)[-1], venue=src.get("display_name"), type=w.get("type"),
-            authors=[a["author"]["display_name"] for a in w.get("authorships", [])][:6],
+            authors=[a["author"]["display_name"] for a in w.get("authorships", [])],
             abstract=inv_abstract(w.get("abstract_inverted_index")), cited_by=w.get("cited_by_count"),
             retracted=w.get("is_retracted"),
         ))
@@ -149,7 +149,7 @@ def s2(qid, q):
         recs.append(dict(
             title=p.get("title"), year=p.get("year"), doi=norm_doi(ids.get("DOI")), arxiv=ids.get("ArXiv"),
             s2=p.get("paperId"), venue=p.get("venue"), type=",".join(p.get("publicationTypes") or []),
-            authors=[a["name"] for a in p.get("authors", [])][:6], abstract=p.get("abstract") or "",
+            authors=[a["name"] for a in p.get("authors", [])], abstract=p.get("abstract") or "",
             cited_by=p.get("citationCount"),
         ))
     return r.status_code, j.get("total"), recs
@@ -169,7 +169,7 @@ def core(qid, q):
             title=w.get("title"), year=w.get("yearPublished"), doi=norm_doi(w.get("doi")),
             arxiv=w.get("arxivId") or arxiv_from(ids.get("ARXIV_ID")), core=w.get("id"),
             venue=(w.get("publisher") or ""), type=w.get("documentType"),
-            authors=[a.get("name") for a in (w.get("authors") or [])][:6],
+            authors=[a.get("name") for a in (w.get("authors") or [])],
             abstract=(w.get("abstract") or "")[:3000], cited_by=w.get("citationCount"),
         ))
     return r.status_code, j.get("totalHits"), recs
@@ -193,7 +193,7 @@ def arxiv(qid, q):
         recs.append(dict(
             title=" ".join(e.findtext("a:title", namespaces=ns).split()), year=year,
             doi=norm_doi(doi.text if doi is not None else None), arxiv=aid, venue="arXiv", type="preprint",
-            authors=[a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)][:6],
+            authors=[a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)],
             abstract=" ".join(e.findtext("a:summary", namespaces=ns).split()), cited_by=None,
         ))
     return r.status_code, total, recs

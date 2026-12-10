@@ -68,7 +68,7 @@ for i in range(0, len(missing), 50):
                 w["title"] = " ".join(e.findtext("a:title", namespaces=ns).split())
                 w["abstract"] = " ".join(e.findtext("a:summary", namespaces=ns).split())
                 w["year"] = int(e.findtext("a:published", namespaces=ns)[:4])
-                w["authors"] = [a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)][:6]
+                w["authors"] = [a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)]
     time.sleep(3)
 
 # Withdrawn arXiv papers say so in the abstract or comment.

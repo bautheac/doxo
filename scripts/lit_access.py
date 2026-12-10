@@ -31,8 +31,10 @@ for w in works:
         if hits and hits[0].get("downloadUrl"):
             route, url = "CORE", hits[0]["downloadUrl"]
         time.sleep(1)
-    if route == "none found" and w.get("doi", "") and w["doi"].startswith("10.2139/ssrn"):
-        route, url = "SSRN (free account)", f"https://doi.org/{w['doi']}"
+    # An SSRN page is only a place to try by hand, not a copy in hand: the route
+    # stays "none found" so the versions search, inbox and Altero still pick it up.
+    if route == "none found" and (w.get("doi") or "").startswith("10.2139/ssrn"):
+        w["try_first"] = f"SSRN (free account): https://doi.org/{w['doi']}"
     w["access_route"], w["oa_url"] = route, url
 with open(f"{D}/included.jsonl", "w") as f:
     for w in works:
