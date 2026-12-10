@@ -7,7 +7,8 @@ Usage (keys come from SOPS, never printed):
 Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
 has no PDF yet, so the PDF syncs to Zotero Desktop.
 
-Targets: included works with no open-access copy, plus unresolved works.
+Targets: included works with no open-access copy, unresolved works, and every
+work whose PDF is held in <dir>/fulltext/, so that all held PDFs reach Altero.
 Idempotent: reuses the collection by name, skips works already in it
 (matched on the "lit-id:" line in each item's Extra field), and updates the
 authors and title of existing items when they differ from included.jsonl.
@@ -136,6 +137,8 @@ def main(d, name):
             targets.append((w, "needs-abstract"))
         elif w.get("access_route") == "none found":
             targets.append((w, "needs-fulltext"))
+        elif os.path.exists(os.path.join(d, "fulltext", f"{w['id']}.pdf")):
+            targets.append((w, "has-fulltext"))
 
     colls = call("GET", "/collections?limit=100")
     coll = next((c["key"] for c in colls if c["data"]["name"] == name), None)

@@ -5,10 +5,38 @@ Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
     'python3 scripts/lit_bibtex.py <search dir> <out.bib>'
 """
-import json, os, re, sys, time
+import html, json, os, re, sys, time
 import requests
 
 D, OUT = sys.argv[1], sys.argv[2]
+RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
+
+
+def clean(text):
+    """Crossref metadata can hold HTML (doubly encoded, even): decode it, drop tags, escape LaTeX."""
+    for _ in range(3):
+        text = html.unescape(text)
+    text = re.sub(r"<[^>]+>", "", text).replace("\xa0", " ")
+    text = re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"(?<!\\)([&%$#_])", r"\\\1", text)
+
+
+def clean_fields(bib):
+    """Apply clean() to every brace-delimited field value except identifiers."""
+    out, i = [], 0
+    for m in re.finditer(r"(\w+)\s*=\s*\{", bib):
+        if m.start() < i:
+            continue
+        depth, j = 1, m.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(bib[j], 0)
+            j += 1
+        value = bib[m.end():j - 1]
+        out += [bib[i:m.end()], value if m.group(1).lower() in RAW else clean(value), "}"]
+        i = j
+    return "".join(out) + bib[i:]
+
+
 works = [json.loads(l) for l in open(f"{D}/included.jsonl") if json.loads(l)["status"] == "inc"]
 entries, failed = [], []
 for w in works:
@@ -31,6 +59,7 @@ for w in works:
                + f"  url = {{{url}}}\n}}")
     if not bib:
         failed.append(w["id"]); continue
+    bib = clean_fields(bib)
     bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
     entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
 open(OUT, "w").write(f"% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")
