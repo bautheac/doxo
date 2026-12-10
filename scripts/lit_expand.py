@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Searches the first run left out. Writes <search dir>/expand.jsonl (records no other file holds).
+
+  SSRN and NBER: each query family's plain string against Crossref, restricted to
+    the SSRN (10.2139) and NBER (10.3386) DOI prefixes, 50 hits each.
+  Semantic Scholar recommendations: one call with every included work as a positive
+    example, then the top 20 for each included work.
+  Semantic Scholar references and citations of the seeds OpenAlex lacks.
+
+Usage:
+  sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
+    'python3 scripts/lit_expand.py docs/research/search-2026-12-10'
+
+Any request that still fails after retries stops the run before anything is written.
+A rerun keeps every earlier row and its ID (E-####) and adds only what is new.
+"""
+import glob, json, os, re, sys, time
+import requests
+
+D = sys.argv[1]
+S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}
+FIELDS = "title,abstract,year,authors,externalIds,venue"
+MISSING_SEEDS = ["W0035", "W0047", "W1141"]
+QUERIES = {
+    "Q1": "large language model analyst report generation equity research",
+    "Q2": "large language model earnings call transcripts analysis",
+    "Q3": "analyst information discovery interpretation roles earnings conference calls",
+    "Q4": "LLM financial disclosures historical context temporal evidence retrieval filings",
+    "Q5": "can AI match professional financial analysts reports comparison",
+    "Q6": "evaluating LLM generated financial insights benchmark financial analysis",
+    "Q7": "LLM agents earnings forecasting filings earnings call transcripts benchmark",
+    "Q8": "AI LLM analyst",
+}
+S = requests.Session()
+
+
+def get(url, method="get", **kw):
+    for attempt in range(9):
+        r = S.request(method, url, timeout=90, **kw)
+        if r.status_code != 429 and r.status_code < 500:
+            break
+        time.sleep(min(5 * 2 ** attempt, 120))
+    if r.status_code == 404:
+        return None  # Semantic Scholar does not know this paper
+    if r.status_code != 200:
+        sys.exit(f"{r.status_code} from {url.split('?')[0]}; expand.jsonl not written")
+    time.sleep(2.5 if "semanticscholar" in url else 0.2)
+    return r.json()
+
+
+def ntitle(t):
+    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()[:120]
+
+
+def from_s2(p):
+    x = p.get("externalIds") or {}
+    return dict(title=p.get("title"), year=p.get("year"), abstract=p.get("abstract") or "",
+                authors=[a["name"] for a in p.get("authors") or []], venue=p.get("venue") or None,
+                doi=(x.get("DOI") or "").lower() or None, arxiv=x.get("ArXiv"), s2=p.get("paperId"))
+
+
+def ident(w):
+    if w.get("s2"):
+        return w["s2"]
+    if w.get("arxiv"):
+        return f"ARXIV:{w['arxiv']}"
+    if w.get("doi"):
+        return f"DOI:{w['doi']}"
+    return None
+
+
+known = [json.loads(l) for p in sorted(glob.glob(f"{D}/*.jsonl")) if not p.endswith(("expand.jsonl", "included.jsonl"))
+         for l in open(p)]
+included = [w for w in map(json.loads, open(f"{D}/included.jsonl")) if w["status"] == "inc"]
+by_id = {w["id"]: w for w in known if "id" in w}
+by_id.update({w["id"]: w for w in included})
+found = []  # (record, route)
+
+for name, prefix in (("ssrn", "10.2139"), ("nber", "10.3386")):
+    for q, text in QUERIES.items():
+        j = get("https://api.crossref.org/works", params={
+            "query.bibliographic": text, "filter": f"prefix:{prefix}", "rows": 50,
+            "mailto": os.environ["crossref_mailto"]})
+        for i in j["message"]["items"]:
+            found.append((dict(
+                title=" ".join(i.get("title") or []), doi=i["DOI"].lower(),
+                year=(i.get("issued", {}).get("date-parts") or [[None]])[0][0],
+                authors=[f"{a.get('given', '')} {a.get('family', '')}".strip() for a in i.get("author") or []],
+                abstract=re.sub(r"<[^>]+>", "", i.get("abstract") or ""), venue=name.upper(), arxiv=None), f"{name}:{q}"))
+
+# Resolve included works to Semantic Scholar paper IDs.
+ids = [(w["id"], ident(w)) for w in included if ident(w)]
+resolved = {}
+for k in range(0, len(ids), 400):
+    batch = ids[k:k + 400]
+    res = get("https://api.semanticscholar.org/graph/v1/paper/batch", "post", headers=S2,
+              params={"fields": "paperId"}, json={"ids": [i for _, i in batch]})
+    resolved.update({wid: p["paperId"] for (wid, _), p in zip(batch, res) if p})
+print(f"included {len(included)}, known to Semantic Scholar {len(resolved)}")
+
+j = get("https://api.semanticscholar.org/recommendations/v1/papers/", "post", headers=S2,
+        params={"fields": FIELDS, "limit": 500}, json={"positivePaperIds": list(resolved.values())[:100]})
+found += [(from_s2(p), "s2rec:all") for p in j["recommendedPapers"]]
+for wid, pid in resolved.items():
+    j = get(f"https://api.semanticscholar.org/recommendations/v1/papers/forpaper/{pid}", headers=S2,
+            params={"fields": FIELDS, "limit": 20, "from": "all-cs"})
+    found += [(from_s2(p), f"s2rec:{wid}") for p in (j or {}).get("recommendedPapers", [])]
+
+for wid in MISSING_SEEDS:
+    w = by_id[wid]
+    pid = resolved.get(wid)
+    if not pid:
+        j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", headers=S2,
+                params={"query": w["title"], "fields": "paperId"})
+        pid = j["data"][0]["paperId"] if j else None
+    if not pid:
+        print(f"{wid}: not in Semantic Scholar")
+        continue
+    for route, key in (("references", "citedPaper"), ("citations", "citingPaper")):
+        offset, n = 0, 0
+        while offset is not None:
+            j = get(f"https://api.semanticscholar.org/graph/v1/paper/{pid}/{route}", headers=S2,
+                    params={"fields": FIELDS, "limit": 500, "offset": offset})
+            for row in (j or {}).get("data") or []:
+                if row[key].get("title"):
+                    found.append((from_s2(row[key]), f"{route}:{wid}"))
+                    n += 1
+            offset = (j or {}).get("next")
+        print(f"{wid} {route}: {n}")
+
+known_doi = {w.get("doi") for w in known} - {None}
+known_ax = {w.get("arxiv") for w in known} - {None}
+known_t = {ntitle(w.get("title")) for w in known}
+# Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
+# even when a source stops returning one or a later search finds the same work.
+rows = [json.loads(l) for l in open(f"{D}/expand.jsonl")] if os.path.exists(f"{D}/expand.jsonl") else []
+n = max((int(w["id"].split("-")[1]) for w in rows), default=0)
+seen = {}  # ("t" | "doi" | "arxiv", value) -> row
+
+
+def index(w):
+    for k in (("t", ntitle(w["title"])), ("doi", w["doi"]), ("arxiv", w["arxiv"])):
+        if k[1]:
+            seen.setdefault(k, w)
+
+
+for w in rows:
+    index(w)
+added = 0
+for r, route in found:
+    t = ntitle(r["title"])
+    cur = seen.get(("t", t)) or seen.get(("doi", r["doi"])) or seen.get(("arxiv", r["arxiv"]))
+    if cur is None:
+        if not t or t in known_t or r["doi"] in known_doi or r["arxiv"] in known_ax:
+            continue
+        n, added = n + 1, added + 1
+        cur = {"id": f"E-{n:04d}", **r, "via": []}
+        rows.append(cur)
+        index(cur)
+    cur["abstract"] = max(cur["abstract"], r["abstract"], key=len)
+    if route not in cur["via"]:
+        cur["via"].append(route)
+
+with open(f"{D}/expand.jsonl.tmp", "w") as f:
+    f.writelines(json.dumps(w) + "\n" for w in rows)
+os.replace(f"{D}/expand.jsonl.tmp", f"{D}/expand.jsonl")
+routes = {}
+for r, route in found:
+    k = route.split(":")[0]
+    routes[k] = routes.get(k, 0) + 1
+print("hits by route", routes, "| added", added, "| records", len(rows))

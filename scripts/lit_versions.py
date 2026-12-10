@@ -36,7 +36,7 @@ from lit_match import mismatch
 D = sys.argv[1]
 OUT = os.path.join(D, "fulltext")
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
-BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|annas-archive", re.I)
+BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|annas-archive|albayanres", re.I)
 STOP = {"a", "an", "the", "of", "and", "or", "in", "on", "for", "to", "from", "by", "with", "do", "is", "at"}
 
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Stage 7: export included works (status inc) to BibTeX. DOIs via Crossref content negotiation; arXiv-only works as @misc.
+A work with neither takes its hand-made entry from <search dir>/manual.bib.
 
 Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
@@ -37,6 +38,12 @@ def clean_fields(bib):
     return "".join(out) + bib[i:]
 
 
+manual = {}
+if os.path.exists(f"{D}/manual.bib"):
+    for block in re.split(r"^(?=% (?:W|S\d-|H-|E-)\d+$)", open(f"{D}/manual.bib").read(), flags=re.M):
+        m = re.match(r"% (\S+)\n(@.*)", block, re.S)
+        if m:
+            manual[m[1]] = m[2].strip()
 works = [json.loads(l) for l in open(f"{D}/included.jsonl") if json.loads(l)["status"] == "inc"]
 entries, failed = [], []
 for w in works:
@@ -57,9 +64,15 @@ for w in works:
         bib = (f"@misc{{{w['id']},\n  title = {{{w['title']}}},\n  author = {{{authors}}},\n  year = {{{w.get('year') or ''}}},\n"
                + (f"  eprint = {{{w['arxiv']}}},\n  archivePrefix = {{arXiv}},\n" if w.get("arxiv") else f"  doi = {{{doi}}},\n")
                + f"  url = {{{url}}}\n}}")
+    if not bib and w["id"] in manual:
+        entries.append(f"% {w['id']} {w.get('code')}\n{manual[w['id']]}")  # already LaTeX-clean
+        continue
     if not bib:
         failed.append(w["id"]); continue
     bib = clean_fields(bib)
+    # Some Crossref records list an author twice (e.g. 10.18653/v1/2025.finnlp-2.18).
+    bib = re.sub(r"(\bauthor\s*=\s*\{)(.*?)(\}\s*[,}\n])",
+                 lambda m: m[1] + " and ".join(dict.fromkeys(m[2].split(" and "))) + m[3], bib, count=1)
     bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
     entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
 open(OUT, "w").write(f"% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")

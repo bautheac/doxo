@@ -2,7 +2,7 @@
 
 Usage (keys come from SOPS, never printed):
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
-    'python3 scripts/lit_altero.py docs/research/search-2026-12-10 lit-search-2026-12-10'
+    'python3 scripts/lit_altero.py docs/research/search-2026-12-10 "Digital Financial Analyst"'
 
 Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
 has no PDF yet, so the PDF syncs to Zotero Desktop.
