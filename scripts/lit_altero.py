@@ -42,18 +42,22 @@ def raw(method, url, body, headers):
         return r.read()
 
 
-def attach_pdf(parent, path):
-    """Zotero file-upload flow: attachment item, upload authorization, upload, register."""
+def attach_pdf(parent, path, key=None):
+    """Zotero file-upload flow: attachment item, upload authorization, upload, register.
+
+    With key, resumes an attachment item whose file never arrived.
+    """
     blob = open(path, "rb").read()
     fname = os.path.basename(path)
-    res = call("POST", "/items", [{
-        "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
-        "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
-        "tags": [], "relations": {},
-    }])
-    if res.get("failed"):
-        raise RuntimeError(json.dumps(res["failed"]))
-    key = res["successful"]["0"]["key"]
+    if key is None:
+        res = call("POST", "/items", [{
+            "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
+            "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
+            "tags": [], "relations": {},
+        }])
+        if res.get("failed"):
+            raise RuntimeError(json.dumps(res["failed"]))
+        key = res["successful"]["0"]["key"]
     form = urllib.parse.urlencode({
         "md5": hashlib.md5(blob).hexdigest(), "filename": fname,
         "filesize": len(blob), "mtime": int(os.path.getmtime(path) * 1000),
@@ -169,10 +173,13 @@ def main(d, name):
         pdf = os.path.join(d, "fulltext", f"{lid}.pdf")
         if not os.path.exists(pdf):
             continue
-        kids = call("GET", f"/items/{i['key']}/children")
-        if any(k["data"].get("contentType") == "application/pdf" for k in kids):
+        kids = [k for k in call("GET", f"/items/{i['key']}/children")
+                if k["data"].get("contentType") == "application/pdf"]
+        # The server sets md5 only once the file is registered; a PDF child
+        # without it is an upload that stopped halfway.
+        if any(k["data"].get("md5") for k in kids):
             continue
-        attach_pdf(i["key"], pdf)
+        attach_pdf(i["key"], pdf, kids[0]["key"] if kids else None)
         attached += 1
     print("pdfs attached", attached)
 

@@ -104,9 +104,25 @@ for i in range(0, len(ids), 50):
             passes_rule=bool(TOPIC.search(text) and (AI.search(text) or ROLE.search(text))),
         ))
 
+# A rerun of this round keeps its IDs: screening files, seed lists, PDFs and
+# Altero items refer to them. Only candidates not seen before get new numbers.
+old = {}
+if os.path.exists(f"{D}/snowball-{ROUND}.jsonl"):
+    for l in open(f"{D}/snowball-{ROUND}.jsonl"):
+        o = json.loads(l)
+        old[("oa", o["openalex"])] = o["id"]
+        if o.get("doi"):
+            old.setdefault(("doi", o["doi"]), o["id"])
 out.sort(key=lambda w: (not w["passes_rule"], -len(w["via"])))
-for n, w in enumerate(out, 1):
-    w["id"] = f"S{ROUND}-{n:04d}"
+taken = {None}
+for w in out:
+    w["id"] = next((old[k] for k in (("oa", w["openalex"]), ("doi", w["doi"])) if old.get(k) not in taken), None)
+    taken.add(w["id"])
+n = max((int(i.split("-")[1]) for i in old.values()), default=0)
+for w in out:
+    if w["id"] is None:
+        n += 1
+        w["id"] = f"S{ROUND}-{n:04d}"
 with open(f"{D}/snowball-{ROUND}.jsonl", "w") as f:
     for w in out:
         f.write(json.dumps(w) + "\n")

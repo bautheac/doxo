@@ -20,6 +20,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -32,9 +33,21 @@ BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|an
 STOP = {"a", "an", "the", "of", "and", "or", "in", "on", "for", "to", "from", "by", "with", "do", "is", "at"}
 
 
+class BlockRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse a redirect to a shadow library, not only a first URL on one."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if BLOCK.search(newurl):
+            raise urllib.error.HTTPError(newurl, code, "redirect to blocked domain", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPEN = urllib.request.build_opener(BlockRedirect).open
+
+
 def get_json(url, headers=None):
     req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with OPEN(req, timeout=60) as r:
         return json.load(r)
 
 
@@ -48,7 +61,7 @@ def fetch_pdf(url, title):
         return "blocked domain"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/pdf,*/*"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with OPEN(req, timeout=60) as r:
             blob = r.read(60_000_000)
     except Exception as e:  # network errors are expected; try the next candidate
         return f"http {getattr(e, 'code', type(e).__name__)}"
