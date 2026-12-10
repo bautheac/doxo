@@ -55,8 +55,11 @@ for g in groups.values():
     w["n_records"] = len(g)
     works.append(w)
 
-# Fill title/abstract for arXiv-only records (MCP hits) from the arXiv API.
-missing = [w for w in works if w["arxiv"] and not w["title"]]
+# Fill missing title, abstract, year and authors of arXiv works (MCP and web
+# hits often carry only an ID and a title) from the arXiv API. Fields that a
+# source already gave are kept.
+ARXIV_FIELDS = ("title", "abstract", "year", "authors")
+missing = [w for w in works if w["arxiv"] and not all(w.get(f) for f in ARXIV_FIELDS)]
 ns = {"a": "http://www.w3.org/2005/Atom"}
 for i in range(0, len(missing), 50):
     batch = missing[i:i + 50]
@@ -64,11 +67,15 @@ for i in range(0, len(missing), 50):
     for e in ET.fromstring(xml).findall("a:entry", ns):
         aid = re.search(r"(\d{4}\.\d{4,5})", e.findtext("a:id", namespaces=ns)).group(1)
         for w in batch:
-            if w["arxiv"] == aid:
-                w["title"] = " ".join(e.findtext("a:title", namespaces=ns).split())
-                w["abstract"] = " ".join(e.findtext("a:summary", namespaces=ns).split())
-                w["year"] = int(e.findtext("a:published", namespaces=ns)[:4])
-                w["authors"] = [a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)]
+            if re.sub(r"v\d+$", "", w["arxiv"]) == aid:
+                got = {
+                    "title": " ".join(e.findtext("a:title", namespaces=ns).split()),
+                    "abstract": " ".join(e.findtext("a:summary", namespaces=ns).split()),
+                    "year": int(e.findtext("a:published", namespaces=ns)[:4]),
+                    "authors": [a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)],
+                }
+                for f in ARXIV_FIELDS:
+                    w[f] = w.get(f) or got[f]
     time.sleep(3)
 
 # Withdrawn arXiv papers say so in the abstract or comment.
