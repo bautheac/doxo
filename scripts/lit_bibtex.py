@@ -70,6 +70,9 @@ for w in works:
     if not bib:
         failed.append(w["id"]); continue
     bib = clean_fields(bib)
+    # Some Crossref records list an author twice (e.g. 10.18653/v1/2025.finnlp-2.18).
+    bib = re.sub(r"(\bauthor\s*=\s*\{)(.*?)(\}\s*[,}\n])",
+                 lambda m: m[1] + " and ".join(dict.fromkeys(m[2].split(" and "))) + m[3], bib, count=1)
     bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
     entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
 open(OUT, "w").write(f"% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")
