@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Stage 7: export included works (status inc) to BibTeX. DOIs via Crossref content negotiation; arXiv-only works as @misc.
+
+Usage:
+  sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
+    'python3 scripts/lit_bibtex.py <search dir> <out.bib>'
+"""
+import json, os, re, sys, time
+import requests
+
+D, OUT = sys.argv[1], sys.argv[2]
+works = [json.loads(l) for l in open(f"{D}/included.jsonl") if json.loads(l)["status"] == "inc"]
+entries, failed = [], []
+for w in works:
+    doi = w.get("doi")
+    if doi and doi.startswith("10.48550/arxiv."):
+        w["arxiv"], doi = w.get("arxiv") or doi.split("arxiv.", 1)[1], None
+    bib = None
+    if doi:
+        r = requests.get(f"https://api.crossref.org/works/{doi}/transform/application/x-bibtex",
+                         params={"mailto": os.environ["crossref_mailto"]}, timeout=60)
+        r.encoding = "utf-8"  # Crossref sends UTF-8 without a charset; requests would guess Latin-1
+        if r.status_code == 200 and r.text.lstrip().startswith("@"):
+            bib = r.text.strip()
+        time.sleep(0.2)
+    if not bib and (w.get("arxiv") or doi):
+        authors = " and ".join(w.get("authors") or []) or "Unknown"
+        url = f"https://arxiv.org/abs/{w['arxiv']}" if w.get("arxiv") else f"https://doi.org/{doi}"
+        bib = (f"@misc{{{w['id']},\n  title = {{{w['title']}}},\n  author = {{{authors}}},\n  year = {{{w.get('year') or ''}}},\n"
+               + (f"  eprint = {{{w['arxiv']}}},\n  archivePrefix = {{arXiv}},\n" if w.get("arxiv") else f"  doi = {{{doi}}},\n")
+               + f"  url = {{{url}}}\n}}")
+    if not bib:
+        failed.append(w["id"]); continue
+    bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
+    entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
+open(OUT, "w").write(f"% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")
+print(f"{len(entries)} entries; failed: {failed}")

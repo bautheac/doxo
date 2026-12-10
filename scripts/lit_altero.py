@@ -1,0 +1,175 @@
+"""Push works that need library access into an Altero (Zotero-compatible) collection.
+
+Usage (keys come from SOPS, never printed):
+  sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
+    'python3 scripts/lit_altero.py docs/research/search-2026-12-10 lit-search-2026-12-10'
+
+Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
+has no PDF yet, so the PDF syncs to Zotero Desktop.
+
+Targets: included works with no open-access copy, plus unresolved works.
+Idempotent: reuses the collection by name, skips works already in it
+(matched on the "lit-id:" line in each item's Extra field), and updates the
+authors and title of existing items when they differ from included.jsonl.
+"""
+import hashlib
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+BASE = os.environ["altero_api_url"].rstrip("/")
+KEY = os.environ["altero_api_key"]
+USER = os.environ["altero_user_id"]
+HDR = {"Zotero-API-Key": KEY, "Zotero-API-Version": "3", "Content-Type": "application/json"}
+
+
+def call(method, path, body=None, extra=None):
+    req = urllib.request.Request(
+        f"{BASE}/users/{USER}{path}",
+        data=None if body is None else json.dumps(body).encode(),
+        headers={**HDR, **(extra or {})},
+        method=method,
+    )
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read() or b"null")
+
+
+def raw(method, url, body, headers):
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read()
+
+
+def attach_pdf(parent, path):
+    """Zotero file-upload flow: attachment item, upload authorization, upload, register."""
+    blob = open(path, "rb").read()
+    fname = os.path.basename(path)
+    res = call("POST", "/items", [{
+        "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
+        "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
+        "tags": [], "relations": {},
+    }])
+    if res.get("failed"):
+        raise RuntimeError(json.dumps(res["failed"]))
+    key = res["successful"]["0"]["key"]
+    form = urllib.parse.urlencode({
+        "md5": hashlib.md5(blob).hexdigest(), "filename": fname,
+        "filesize": len(blob), "mtime": int(os.path.getmtime(path) * 1000),
+    }).encode()
+    hdr = {"Zotero-API-Key": KEY, "Zotero-API-Version": "3", "If-None-Match": "*",
+           "Content-Type": "application/x-www-form-urlencoded"}
+    url = f"{BASE}/users/{USER}/items/{key}/file"
+    auth = json.loads(raw("POST", url, form, hdr))
+    if auth.get("exists"):
+        return
+    body = auth["prefix"].encode("latin-1") + blob + auth["suffix"].encode("latin-1")
+    raw("POST", auth["url"], body, {"Content-Type": auth["contentType"]})
+    raw("POST", url, urllib.parse.urlencode({"upload": auth["uploadKey"]}).encode(), hdr)
+
+
+def item_type(w):
+    doi = (w.get("doi") or "").lower()
+    venue = (w.get("venue") or "").lower()
+    if w.get("arxiv") or doi.startswith(("10.48550/", "10.2139/ssrn", "10.5281/", "10.17605/")):
+        return "preprint"
+    if any(s in venue for s in ("proceedings", "conference", "workshop")) or doi.startswith(("10.1145/", "10.48448/")):
+        return "conferencePaper"
+    return "journalArticle"
+
+
+def creators(w):
+    return [{"creatorType": "author", "name": a} for a in (w.get("authors") or [])]
+
+
+def to_item(w, coll, reason):
+    t = item_type(w)
+    it = {
+        "itemType": t,
+        "title": w.get("title") or "",
+        "creators": creators(w),
+        "date": str(w.get("year") or ""),
+        "DOI": w.get("doi") or "",
+        "abstractNote": w.get("abstract") or "",
+        "extra": f"lit-id: {w['id']}\nlit-status: {w['status']} {w.get('code') or ''}".strip(),
+        "collections": [coll],
+        "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": reason}],
+    }
+    if w.get("arxiv"):
+        it["url"] = f"https://arxiv.org/abs/{w['arxiv']}"
+    elif w.get("doi"):
+        it["url"] = f"https://doi.org/{w['doi']}"
+    venue = w.get("venue") or ""
+    if t == "journalArticle":
+        it["publicationTitle"] = venue
+    elif t == "conferencePaper":
+        it["proceedingsTitle"] = venue
+    else:
+        it["repository"] = venue
+    return it
+
+
+def main(d, name):
+    works = [json.loads(l) for l in open(os.path.join(d, "included.jsonl"))]
+    targets = []
+    for w in works:
+        if w["status"] == "unres":
+            targets.append((w, "needs-abstract"))
+        elif w.get("access_route") == "none found":
+            targets.append((w, "needs-fulltext"))
+
+    colls = call("GET", "/collections?limit=100")
+    coll = next((c["key"] for c in colls if c["data"]["name"] == name), None)
+    if coll is None:
+        res = call("POST", "/collections", [{"name": name}])
+        coll = res["successful"]["0"]["key"]
+        print("created collection", coll)
+    else:
+        print("reusing collection", coll)
+
+    have = {}
+    start = 0
+    while True:
+        page = call("GET", f"/collections/{coll}/items/top?limit=100&start={start}")
+        for i in page:
+            for line in (i["data"].get("extra") or "").splitlines():
+                if line.startswith("lit-id: "):
+                    have[line[8:].strip()] = i
+        if len(page) < 100:
+            break
+        start += 100
+
+    fixed = 0
+    by_id = {w["id"]: w for w in works}
+    for lid, i in have.items():
+        w = by_id[lid]
+        if (i["data"].get("creators", []) != creators(w) or i["data"]["title"] != w["title"]):
+            call("PATCH", f"/items/{i['key']}", {"creators": creators(w), "title": w["title"]},
+                 {"If-Unmodified-Since-Version": str(i["version"])})
+            fixed += 1
+    print("authors or title updated", fixed)
+
+    new = [to_item(w, coll, r) for w, r in targets if w["id"] not in have]
+    for i in range(0, len(new), 50):
+        res = call("POST", "/items", new[i : i + 50])
+        if res.get("failed"):
+            print("failed:", json.dumps(res["failed"]))
+        print("posted", len(res.get("successful", {})), "items")
+    print(f"targets={len(targets)} already={len(have)} new={len(new)}")
+
+    attached = 0
+    for lid, i in have.items():
+        pdf = os.path.join(d, "fulltext", f"{lid}.pdf")
+        if not os.path.exists(pdf):
+            continue
+        kids = call("GET", f"/items/{i['key']}/children")
+        if any(k["data"].get("contentType") == "application/pdf" for k in kids):
+            continue
+        attach_pdf(i["key"], pdf)
+        attached += 1
+    print("pdfs attached", attached)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2])

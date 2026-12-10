@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Stage 2: merge records into works by DOI, arXiv ID and normalised title.
+
+Usage: python3 scripts/lit_dedupe.py <search dir>
+Reads records*.jsonl, writes works.jsonl (one line per work, with every source
+and query that found it). Fills missing arXiv metadata from the arXiv API.
+"""
+import glob, json, re, sys, time, xml.etree.ElementTree as ET
+import requests
+
+D = sys.argv[1]
+recs = [json.loads(l) for p in sorted(glob.glob(f"{D}/records*.jsonl")) for l in open(p)]
+
+
+def ntitle(t):
+    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()[:120] or None
+
+
+def keys(r):
+    k = []
+    doi = r.get("doi")
+    if doi and doi.startswith("10.48550/arxiv."):
+        r["arxiv"] = r.get("arxiv") or doi.split("arxiv.", 1)[1]
+        doi = None
+    if doi: k.append("doi:" + doi)
+    if r.get("arxiv"): k.append("ax:" + re.sub(r"v\d+$", "", r["arxiv"]))
+    if ntitle(r.get("title")) and len(ntitle(r["title"])) > 25: k.append("t:" + ntitle(r["title"]))
+    return k
+
+
+parent = {}
+def find(x):
+    while parent.setdefault(x, x) != x:
+        parent[x] = parent[parent[x]]; x = parent[x]
+    return x
+
+for i, r in enumerate(recs):
+    ks = keys(r) or [f"rec:{i}"]
+    r["_k"] = ks
+    for k in ks[1:]:
+        parent[find(k)] = find(ks[0])
+    find(ks[0])
+
+groups = {}
+for r in recs:
+    groups.setdefault(find(r["_k"][0]), []).append(r)
+
+works = []
+for g in groups.values():
+    pick = lambda f: next((r[f] for r in sorted(g, key=lambda r: r["source"] == "arxiv") if r.get(f)), None)
+    w = {f: pick(f) for f in ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract", "cited_by", "retracted")}
+    if w["doi"] and w["doi"].startswith("10.48550/"): w["doi"] = None
+    w["abstract"] = max((r.get("abstract") or "" for r in g), key=len)
+    w["found_by"] = sorted({f"{r['source']}:{r['query']}" for r in g})
+    w["n_records"] = len(g)
+    works.append(w)
+
+# Fill title/abstract for arXiv-only records (MCP hits) from the arXiv API.
+missing = [w for w in works if w["arxiv"] and not w["title"]]
+ns = {"a": "http://www.w3.org/2005/Atom"}
+for i in range(0, len(missing), 50):
+    batch = missing[i:i + 50]
+    xml = requests.get("https://export.arxiv.org/api/query", params={"id_list": ",".join(w["arxiv"] for w in batch), "max_results": 50}, timeout=60).content
+    for e in ET.fromstring(xml).findall("a:entry", ns):
+        aid = re.search(r"(\d{4}\.\d{4,5})", e.findtext("a:id", namespaces=ns)).group(1)
+        for w in batch:
+            if w["arxiv"] == aid:
+                w["title"] = " ".join(e.findtext("a:title", namespaces=ns).split())
+                w["abstract"] = " ".join(e.findtext("a:summary", namespaces=ns).split())
+                w["year"] = int(e.findtext("a:published", namespaces=ns)[:4])
+                w["authors"] = [a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)][:6]
+    time.sleep(3)
+
+# Withdrawn arXiv papers say so in the abstract or comment.
+for w in works:
+    if re.search(r"\b(withdrawn|withdraw this paper)\b", w["abstract"] or "", re.I):
+        w["retracted"] = w.get("retracted") or "withdrawn?"
+
+works.sort(key=lambda w: (-len(w["found_by"]), w["title"] or ""))
+for n, w in enumerate(works, 1):
+    w["id"] = f"W{n:04d}"
+with open(f"{D}/works.jsonl", "w") as f:
+    for w in works:
+        f.write(json.dumps(w) + "\n")
+print(f"records {len(recs)} -> works {len(works)}; flagged retracted/withdrawn {sum(1 for w in works if w.get('retracted'))}")
