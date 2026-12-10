@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Searches the first run left out. Writes <search dir>/expand.jsonl (new records only).
+"""Searches the first run left out. Writes <search dir>/expand.jsonl (records no other file holds).
 
   SSRN and NBER: each query family's plain string against Crossref, restricted to
     the SSRN (10.2139) and NBER (10.3386) DOI prefixes, 50 hits each.
@@ -12,7 +12,7 @@ Usage:
     'python3 scripts/lit_expand.py docs/research/search-2026-12-10'
 
 Any request that still fails after retries stops the run before anything is written.
-IDs (E-####) are kept on rerun.
+A rerun keeps every earlier row and its ID (E-####) and adds only what is new.
 """
 import glob, json, os, re, sys, time
 import requests
@@ -131,27 +131,41 @@ for wid in MISSING_SEEDS:
 known_doi = {w.get("doi") for w in known} - {None}
 known_ax = {w.get("arxiv") for w in known} - {None}
 known_t = {ntitle(w.get("title")) for w in known}
-new = {}
+# Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
+# even when a source stops returning one or a later search finds the same work.
+rows = [json.loads(l) for l in open(f"{D}/expand.jsonl")] if os.path.exists(f"{D}/expand.jsonl") else []
+n = max((int(w["id"].split("-")[1]) for w in rows), default=0)
+seen = {}  # ("t" | "doi" | "arxiv", value) -> row
+
+
+def index(w):
+    for k in (("t", ntitle(w["title"])), ("doi", w["doi"]), ("arxiv", w["arxiv"])):
+        if k[1]:
+            seen.setdefault(k, w)
+
+
+for w in rows:
+    index(w)
+added = 0
 for r, route in found:
     t = ntitle(r["title"])
-    if not t or t in known_t or r["doi"] in known_doi or r["arxiv"] in known_ax:
-        continue
-    cur = new.setdefault(t, {**r, "via": []})
+    cur = seen.get(("t", t)) or seen.get(("doi", r["doi"])) or seen.get(("arxiv", r["arxiv"]))
+    if cur is None:
+        if not t or t in known_t or r["doi"] in known_doi or r["arxiv"] in known_ax:
+            continue
+        n, added = n + 1, added + 1
+        cur = {"id": f"E-{n:04d}", **r, "via": []}
+        rows.append(cur)
+        index(cur)
     cur["abstract"] = max(cur["abstract"], r["abstract"], key=len)
     if route not in cur["via"]:
         cur["via"].append(route)
 
-old = {}
-if os.path.exists(f"{D}/expand.jsonl"):
-    old = {ntitle(o["title"]): o["id"] for o in map(json.loads, open(f"{D}/expand.jsonl"))}
-n = max((int(i.split("-")[1]) for i in old.values()), default=0)
-with open(f"{D}/expand.jsonl", "w") as f:
-    for t, w in new.items():
-        if t not in old:
-            n += 1
-        f.write(json.dumps({"id": old.get(t) or f"E-{n:04d}", **w}) + "\n")
+with open(f"{D}/expand.jsonl.tmp", "w") as f:
+    f.writelines(json.dumps(w) + "\n" for w in rows)
+os.replace(f"{D}/expand.jsonl.tmp", f"{D}/expand.jsonl")
 routes = {}
 for r, route in found:
     k = route.split(":")[0]
     routes[k] = routes.get(k, 0) + 1
-print("hits by route", routes, "| new records", len(new))
+print("hits by route", routes, "| added", added, "| records", len(rows))
