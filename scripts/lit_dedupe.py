@@ -76,9 +76,31 @@ for w in works:
     if re.search(r"\b(withdrawn|withdraw this paper)\b", w["abstract"] or "", re.I):
         w["retracted"] = w.get("retracted") or "withdrawn?"
 
+# Keep the IDs of an earlier run: screening decisions, seed lists, PDF names and
+# Altero items all refer to them. Only works not seen before get new numbers.
+def id_keys(w):
+    # Short-titled works without DOI have no merge key; match them on title and year.
+    return keys(w) or [f"ts:{ntitle(w.get('title'))}|{w.get('year')}"]
+
+
+old = {}
+try:
+    for line in open(f"{D}/works.jsonl"):
+        o = json.loads(line)
+        for k in id_keys(o):
+            old.setdefault(k, []).append(o["id"])
+except FileNotFoundError:
+    pass
 works.sort(key=lambda w: (-len(w["found_by"]), w["title"] or ""))
-for n, w in enumerate(works, 1):
-    w["id"] = f"W{n:04d}"
+taken = {None}
+for w in works:
+    w["id"] = next((i for k in id_keys(w) for i in old.get(k, []) if i not in taken), None)
+    taken.add(w["id"])
+n = max((int(i[1:]) for ids in old.values() for i in ids), default=0)
+for w in works:
+    if w["id"] is None:
+        n += 1
+        w["id"] = f"W{n:04d}"
 with open(f"{D}/works.jsonl", "w") as f:
     for w in works:
         f.write(json.dumps(w) + "\n")

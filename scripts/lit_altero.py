@@ -110,6 +110,20 @@ def to_item(w, coll, reason):
     return it
 
 
+def collection_items(coll):
+    """Map lit-id to item for every top-level item in the collection."""
+    have, start = {}, 0
+    while True:
+        page = call("GET", f"/collections/{coll}/items/top?limit=100&start={start}")
+        for i in page:
+            for line in (i["data"].get("extra") or "").splitlines():
+                if line.startswith("lit-id: "):
+                    have[line[8:].strip()] = i
+        if len(page) < 100:
+            return have
+        start += 100
+
+
 def main(d, name):
     works = [json.loads(l) for l in open(os.path.join(d, "included.jsonl"))]
     targets = []
@@ -128,17 +142,7 @@ def main(d, name):
     else:
         print("reusing collection", coll)
 
-    have = {}
-    start = 0
-    while True:
-        page = call("GET", f"/collections/{coll}/items/top?limit=100&start={start}")
-        for i in page:
-            for line in (i["data"].get("extra") or "").splitlines():
-                if line.startswith("lit-id: "):
-                    have[line[8:].strip()] = i
-        if len(page) < 100:
-            break
-        start += 100
+    have = collection_items(coll)
 
     fixed = 0
     by_id = {w["id"]: w for w in works}
@@ -158,6 +162,8 @@ def main(d, name):
         print("posted", len(res.get("successful", {})), "items")
     print(f"targets={len(targets)} already={len(have)} new={len(new)}")
 
+    if new:
+        have = collection_items(coll)
     attached = 0
     for lid, i in have.items():
         pdf = os.path.join(d, "fulltext", f"{lid}.pdf")
