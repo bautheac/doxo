@@ -10,13 +10,16 @@ has no PDF yet, so the PDF syncs to Zotero Desktop.
 Targets: included works with no open-access copy, unresolved works, and every
 work whose PDF is held in <dir>/fulltext/, so that all held PDFs reach Altero.
 Idempotent: reuses the collection by name, skips works already in it
-(matched on the "lit-id:" line in each item's Extra field), and updates the
-authors and title of existing items when they differ from included.jsonl.
+(matched on the "lit-id:" line in each item's Extra field), and brings the
+fields it manages on existing items (type, title, authors, date, DOI, URL,
+abstract, venue, and the lit-* and arXiv lines of Extra) in line with
+included.jsonl, keeping any other field and Extra line the user added.
 """
 import hashlib
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -74,12 +77,24 @@ def attach_pdf(parent, path, key=None):
     raw("POST", url, urllib.parse.urlencode({"upload": auth["uploadKey"]}).encode(), hdr)
 
 
+PREPRINT_DOI = ("10.48550/", "10.2139/ssrn", "10.5281/", "10.17605/")
+CONFERENCE_DOI = ("10.1145/", "10.48448/", "10.18653/", "10.1609/aaai")
+VENUE_FIELD = {"journalArticle": "publicationTitle", "conferencePaper": "proceedingsTitle", "preprint": "repository"}
+MANAGED_EXTRA = ("lit-id:", "lit-status:", "arXiv:")
+
+
+def published(w):
+    doi = (w.get("doi") or "").lower()
+    return bool(doi) and not doi.startswith(PREPRINT_DOI)
+
+
 def item_type(w):
+    """The published version wins over an arXiv copy of the same work."""
     doi = (w.get("doi") or "").lower()
     venue = (w.get("venue") or "").lower()
-    if w.get("arxiv") or doi.startswith(("10.48550/", "10.2139/ssrn", "10.5281/", "10.17605/")):
-        return "preprint"
-    if any(s in venue for s in ("proceedings", "conference", "workshop")) or doi.startswith(("10.1145/", "10.48448/")):
+    if not published(w):
+        return "preprint" if w.get("arxiv") or doi else "journalArticle"
+    if any(s in venue for s in ("proceedings", "conference", "workshop", "knowledge discovery")) or doi.startswith(CONFERENCE_DOI):
         return "conferencePaper"
     return "journalArticle"
 
@@ -88,31 +103,47 @@ def creators(w):
     return [{"creatorType": "author", "name": a} for a in (w.get("authors") or [])]
 
 
-def to_item(w, coll, reason):
+def managed(w):
+    """The fields this script owns on an item; everything else belongs to the user."""
     t = item_type(w)
-    it = {
+    extra = [f"lit-id: {w['id']}", f"lit-status: {w['status']} {w.get('code') or ''}".strip()]
+    if w.get("arxiv") and published(w):
+        extra.append(f"arXiv: {w['arxiv']}")
+    if published(w) or not w.get("arxiv"):
+        url = f"https://doi.org/{w['doi']}" if w.get("doi") else ""
+    else:
+        url = f"https://arxiv.org/abs/{w['arxiv']}"
+    venue = w.get("venue") or ""
+    return {
         "itemType": t,
         "title": w.get("title") or "",
         "creators": creators(w),
         "date": str(w.get("year") or ""),
         "DOI": w.get("doi") or "",
+        "url": url,
         "abstractNote": w.get("abstract") or "",
-        "extra": f"lit-id: {w['id']}\nlit-status: {w['status']} {w.get('code') or ''}".strip(),
-        "collections": [coll],
-        "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": reason}],
+        "extra": "\n".join(extra),
+        VENUE_FIELD[t]: "" if venue.lower() == "arxiv" else venue,
     }
-    if w.get("arxiv"):
-        it["url"] = f"https://arxiv.org/abs/{w['arxiv']}"
-    elif w.get("doi"):
-        it["url"] = f"https://doi.org/{w['doi']}"
-    venue = w.get("venue") or ""
-    if t == "journalArticle":
-        it["publicationTitle"] = venue
-    elif t == "conferencePaper":
-        it["proceedingsTitle"] = venue
-    else:
-        it["repository"] = venue
-    return it
+
+
+def to_item(w, coll, reason):
+    return {**managed(w), "collections": [coll],
+            "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": reason}]}
+
+
+def sync(item, w):
+    """Bring the managed fields of an existing item in line with the record. True if changed."""
+    data, want = item["data"], managed(w)
+    user_extra = [l for l in (data.get("extra") or "").splitlines() if not l.startswith(MANAGED_EXTRA)]
+    want["extra"] = "\n".join([want["extra"]] + user_extra)
+    if all(data.get(k, [] if k == "creators" else "") == v for k, v in want.items()):
+        return False
+    # A type change must not carry the old type's venue field.
+    new = {k: v for k, v in data.items() if k not in VENUE_FIELD.values()}
+    new.update(want)
+    call("PUT", f"/items/{item['key']}", new, {"If-Unmodified-Since-Version": str(item["version"])})
+    return True
 
 
 def collection_items(coll):
@@ -154,12 +185,11 @@ def main(d, name):
     fixed = 0
     by_id = {w["id"]: w for w in works}
     for lid, i in have.items():
-        w = by_id[lid]
-        if (i["data"].get("creators", []) != creators(w) or i["data"]["title"] != w["title"]):
-            call("PATCH", f"/items/{i['key']}", {"creators": creators(w), "title": w["title"]},
-                 {"If-Unmodified-Since-Version": str(i["version"])})
-            fixed += 1
-    print("authors or title updated", fixed)
+        try:
+            fixed += sync(i, by_id[lid])
+        except urllib.error.HTTPError as e:
+            print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
+    print("items synced", fixed)
 
     new = [to_item(w, coll, r) for w, r in targets if w["id"] not in have]
     for i in range(0, len(new), 50):
