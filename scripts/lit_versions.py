@@ -6,9 +6,14 @@ Sources, in order, per work:
   3. Google Scholar (SerpAPI): the matching result's PDF link, then every
      version in its cluster ("All N versions").
 
-Each candidate is downloaded, kept only if it is a PDF whose first two pages
-contain at least 90% of the work's title words, and saved to <dir>/fulltext/<id>.pdf.
-Shadow libraries are skipped. Writes <dir>/versions.tsv (one row per work).
+Each candidate is downloaded and saved to <dir>/fulltext/<id>.pdf only if it is
+a PDF with the work's full title as one phrase near the top of page 1 or 2, plus
+an author name or the DOI on those pages. Anything weaker is left for a manual
+download (see lit_inbox.py). Shadow libraries are skipped.
+
+Writes <dir>/versions.tsv (one row per work). Rows from earlier runs are kept:
+a work is only rewritten when it is searched again, and a "found" or "rejected"
+row is never replaced by "none".
 
 Usage (keys come from SOPS, never printed):
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
@@ -29,6 +34,7 @@ from pypdf import PdfReader
 D = sys.argv[1]
 OUT = os.path.join(D, "fulltext")
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
+TITLE_BLOCK = 2500  # normalised characters; leaves room for cover-sheet headers
 BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|annas-archive", re.I)
 STOP = {"a", "an", "the", "of", "and", "or", "in", "on", "for", "to", "from", "by", "with", "do", "is", "at"}
 
@@ -55,8 +61,38 @@ def words(s):
     return {w for w in re.findall(r"[a-z0-9]+", (s or "").lower()) if w not in STOP and len(w) > 2}
 
 
-def fetch_pdf(url, title):
-    """Return PDF bytes if url serves a PDF that matches title, else a reason string."""
+def norm(s):
+    return " ".join(re.findall(r"[a-z0-9]+", (s or "").lower()))
+
+
+def mismatch(pages, w):
+    """Return None if the page texts identify work w, else why they do not.
+
+    pages are the texts of the first two pages. Title words scattered through
+    an introduction, or the title quoted late on a page, do not count.
+    """
+    texts = [f" {norm(t)} " for t in pages]
+    title = f" {norm(w['title'])} "
+    at = [(t, t.find(title)) for t in texts]
+    hits = [(t, i) for t, i in at if 0 <= i <= TITLE_BLOCK]
+    if not hits:
+        return "title phrase not in title block"
+    if all(t[:i].endswith((" discussion of", " comment on")) for t, i in hits):
+        return "discussion of the work"
+    both = "".join(texts)
+    if w.get("doi") and f" {norm(w['doi'])} " in both:
+        return None
+    for author in w.get("authors") or []:
+        name = norm(author)
+        surname = name.split()[-1] if name else ""
+        # A short surname ("Do", "Li") is too common a word to count alone.
+        if name and (f" {name} " in both or (len(surname) > 3 and f" {surname} " in both)):
+            return None
+    return "no author or DOI match"
+
+
+def fetch_pdf(url, work):
+    """Return PDF bytes if url serves a PDF of work, else a reason string."""
     if BLOCK.search(url):
         return "blocked domain"
     try:
@@ -69,12 +105,10 @@ def fetch_pdf(url, title):
         return "not pdf"
     try:
         pages = PdfReader(io.BytesIO(blob)).pages
-        text = " ".join(p.extract_text() or "" for p in pages[:2])
+        texts = [p.extract_text() or "" for p in pages[:2]]
     except Exception as e:
         return f"unreadable {type(e).__name__}"
-    want = words(title)
-    hit = len(want & words(text)) / max(len(want), 1)
-    return blob if hit >= 0.9 else f"title match {hit:.0%}"
+    return mismatch(texts, work) or blob
 
 
 def openalex_urls(w):
@@ -136,6 +170,25 @@ def scholar_urls(w):
     return urls, f"scholar ok, cluster={'yes' if cluster else 'no'}"
 
 
+HEADER = "id\tresult\thost\tcandidates_tried\tscholar\turl"
+
+
+def record(row):
+    """Merge one result into versions.tsv, keeping every other row."""
+    path = os.path.join(D, "versions.tsv")
+    rows = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            rows = {l.split("\t")[0]: l.rstrip("\n") for l in f.read().splitlines()[1:]}
+    old = rows.get(row[0])
+    if old and row[1] == "none" and old.split("\t")[1] != "none":
+        return
+    rows[row[0]] = "\t".join(map(str, row))
+    with open(path + ".tmp", "w") as f:
+        f.write("\n".join([HEADER, *rows.values()]) + "\n")
+    os.replace(path + ".tmp", path)
+
+
 def main():
     works = [json.loads(l) for l in open(os.path.join(D, "included.jsonl"))]
     todo = [w for w in works
@@ -152,7 +205,7 @@ def main():
                 if u in tried:
                     continue
                 tried.append(u)
-                res = fetch_pdf(u, w["title"])
+                res = fetch_pdf(u, w)
                 if isinstance(res, bytes):
                     got = u
                     with open(os.path.join(OUT, f"{w['id']}.pdf"), "wb") as f:
@@ -164,11 +217,8 @@ def main():
             cands, scholar_done = more, True
         host = urllib.parse.urlparse(got).netloc if got else "-"
         rows.append((w["id"], "found" if got else "none", host, len(tried), note, got or ""))
+        record(rows[-1])  # now, so a later failure cannot lose a saved PDF's source
         print(*rows[-1][:5], sep="\t", flush=True)
-    with open(os.path.join(D, "versions.tsv"), "w") as f:
-        f.write("id\tresult\thost\tcandidates_tried\tscholar\turl\n")
-        for r in rows:
-            f.write("\t".join(map(str, r)) + "\n")
     print(f"found {sum(r[1] == 'found' for r in rows)} of {len(rows)}")
 
 
