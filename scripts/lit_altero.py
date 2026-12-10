@@ -14,6 +14,8 @@ Idempotent: reuses the collection by name, skips works already in it
 fields it manages on existing items (type, title, authors, date, DOI, URL,
 abstract, venue, and the lit-* and arXiv lines of Extra) in line with
 included.jsonl, keeping any other field and Extra line the user added.
+An item whose lit-id is not in included.jsonl (a record since merged or
+removed) is reported and left untouched.
 """
 import hashlib
 import json
@@ -185,6 +187,9 @@ def main(d, name):
     fixed = 0
     by_id = {w["id"]: w for w in works}
     for lid, i in have.items():
+        if lid not in by_id:
+            print(f"unknown lit-id {lid}: item left as is")
+            continue
         try:
             fixed += sync(i, by_id[lid])
         except urllib.error.HTTPError as e:
