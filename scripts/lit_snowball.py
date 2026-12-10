@@ -25,12 +25,24 @@ seed_ids = [l.split()[0] for l in open(SEEDS) if l.strip() and not l.startswith(
 
 
 def oa(path, **params):
+    """GET with retries on 429 and 5xx. A request that still fails stops the run
+    before anything is written, so a partial round never replaces a full one."""
     for attempt in range(5):
         r = S.get(f"https://api.openalex.org/{path}", params={**params, "api_key": KEY}, timeout=60)
-        if r.status_code != 429:
-            return r
+        if r.status_code != 429 and r.status_code < 500:
+            break
         time.sleep(2 ** attempt)
+    if r.status_code == 429 or r.status_code >= 500:
+        sys.exit(f"OpenAlex {r.status_code} on {path} after retries; snowball-{ROUND}.jsonl not written")
     return r
+
+
+def oa_json(path, **params):
+    """Like oa(), for requests that must succeed: any non-200 stops the run."""
+    r = oa(path, **params)
+    if r.status_code != 200:
+        sys.exit(f"OpenAlex {r.status_code} on {path}; snowball-{ROUND}.jsonl not written")
+    return r.json()
 
 
 def resolve(w):
@@ -63,13 +75,11 @@ for sid in seed_ids:
     if not oid:
         unresolved.append(sid)
         continue
-    r = oa(f"works/{oid}", select="referenced_works")
-    for ref in r.json().get("referenced_works", []) if r.status_code == 200 else []:
+    for ref in oa_json(f"works/{oid}", select="referenced_works").get("referenced_works") or []:
         cand.setdefault(ref.rsplit("/", 1)[-1], set()).add(f"back:{sid}")
     cursor = "*"
     while cursor:
-        r = oa("works", filter=f"cites:{oid}", select="id", **{"per-page": 200, "cursor": cursor})
-        j = r.json() if r.status_code == 200 else {}
+        j = oa_json("works", filter=f"cites:{oid}", select="id", **{"per-page": 200, "cursor": cursor})
         for c in j.get("results", []):
             cand.setdefault(c["id"].rsplit("/", 1)[-1], set()).add(f"fwd:{sid}")
         cursor = j.get("meta", {}).get("next_cursor") if j.get("results") else None
@@ -83,9 +93,9 @@ ROLE = re.compile(r"information discovery|interpretation role|discovery role|inf
 ids = list(cand)
 out = []
 for i in range(0, len(ids), 50):
-    r = oa("works", filter="openalex_id:" + "|".join(ids[i:i + 50]), **{"per-page": 50},
-           select="id,title,publication_year,doi,abstract_inverted_index,primary_location,type,cited_by_count,is_retracted,authorships")
-    for w in r.json().get("results", []):
+    j = oa_json("works", filter="openalex_id:" + "|".join(ids[i:i + 50]), **{"per-page": 50},
+                select="id,title,publication_year,doi,abstract_inverted_index,primary_location,type,cited_by_count,is_retracted,authorships")
+    for w in j.get("results", []):
         inv = w.get("abstract_inverted_index") or {}
         pos = {p: t for t, ps in inv.items() for p in ps}
         abstract = " ".join(pos[p] for p in sorted(pos))

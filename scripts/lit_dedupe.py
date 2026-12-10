@@ -45,11 +45,24 @@ groups = {}
 for r in recs:
     groups.setdefault(find(r["_k"][0]), []).append(r)
 
+# DOI prefixes of preprint servers and data repositories, not published versions.
+PREPRINT_DOI = ("10.48550/", "10.2139/ssrn", "10.5281/", "10.17605/", "10.6084/", "10.21203/", "10.31219/", "10.31235/")
+
+
+def published(r):
+    doi = (r.get("doi") or "").lower()
+    return bool(doi) and not doi.startswith(PREPRINT_DOI)
+
+
 works = []
 for g in groups.values():
-    pick = lambda f: next((r[f] for r in sorted(g, key=lambda r: r["source"] == "arxiv") if r.get(f)), None)
+    # Records of the published version supply the metadata, then the others,
+    # with arXiv-source records last.
+    g.sort(key=lambda r: (not published(r), r["source"] == "arxiv"))
+    pick = lambda f: next((r[f] for r in g if r.get(f)), None)
     w = {f: pick(f) for f in ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract", "cited_by", "retracted")}
-    if w["doi"] and w["doi"].startswith("10.48550/"): w["doi"] = None
+    # An arXiv DOI only repeats the arXiv ID; keep the first other DOI instead.
+    w["doi"] = next((r["doi"] for r in g if r.get("doi") and not r["doi"].lower().startswith("10.48550/")), None)
     w["abstract"] = max((r.get("abstract") or "" for r in g), key=len)
     w["found_by"] = sorted({f"{r['source']}:{r['query']}" for r in g})
     w["n_records"] = len(g)
