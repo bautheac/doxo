@@ -176,6 +176,29 @@ class Writes(Sync):
         self.assertEqual(self.library.items[key], note)
         self.assertIn("items synced 1", printed)
 
+    def test_an_update_manages_authors_and_keeps_the_owner_s_editors_and_translators(self):
+        self.shortlist(work("W0001", authors=["Ada Lovelace", "Alan Turing"]))
+        editor = {"creatorType": "editor", "firstName": "Grace", "lastName": "Hopper"}
+        translator = {"creatorType": "translator", "name": "Emmy Noether"}
+        parent = self.item("W0001", creators=[editor, {"creatorType": "author", "name": "A. L."}, translator])
+
+        self.sync()
+
+        self.assertEqual(self.library.items[parent]["creators"], [
+            {"creatorType": "author", "name": "Ada Lovelace"}, {"creatorType": "author", "name": "Alan Turing"},
+            editor, translator])
+
+    def test_the_owner_s_order_of_creators_is_no_change_while_the_authors_agree(self):
+        self.shortlist(work("W0001"))
+        theirs = [{"creatorType": "editor", "name": "Grace Hopper"}, {"creatorType": "author", "name": "Ada Lovelace"}]
+        parent = self.item("W0001", creators=list(theirs))
+        self.sync()
+
+        printed = self.sync()
+
+        self.assertEqual(self.library.items[parent]["creators"], theirs)
+        self.assertIn("items synced 0", printed)
+
     def test_an_item_the_owner_edits_during_the_run_is_not_overwritten(self):
         self.shortlist(work("W0001", title="A better title"))
         parent = self.item("W0001")

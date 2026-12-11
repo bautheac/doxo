@@ -116,6 +116,13 @@ def creators(w):
     return [{"creatorType": "author", "name": a} for a in (w.get("authors") or [])]
 
 
+def with_authors(held, authors):
+    """An item's creators with its authors replaced. Editors, translators and the rest are the user's."""
+    if [c for c in held if c.get("creatorType") == "author"] == authors:
+        return held
+    return authors + [c for c in held if c.get("creatorType") != "author"]
+
+
 def managed(w):
     """The fields this script owns on an item; everything else belongs to the user."""
     t = item_type(w)
@@ -152,6 +159,7 @@ def change(item, w):
     data, want = item["data"], managed(w)
     user_extra = [l for l in (data.get("extra") or "").splitlines() if not l.startswith(MANAGED_EXTRA)]
     want["extra"] = "\n".join([want["extra"]] + user_extra)
+    want["creators"] = with_authors(data.get("creators", []), want["creators"])
     differ = [k for k, v in want.items() if data.get(k, [] if k == "creators" else "") != v]
     if not differ:
         return None
