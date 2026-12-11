@@ -61,6 +61,12 @@ def find(start=None):
     sys.exit(f"no {CONFIG} in {here} or any folder above it: write one at the root of the Review")
 
 
+def shown(value):
+    """A field's value as an error message quotes it. A TOML date has no JSON spelling, so one is
+    rendered as the text the file held rather than crashing the message that names it."""
+    return json.dumps(value, default=str)
+
+
 def read(path):
     """The Review one doxo.toml describes. Paths in it are relative to the file."""
     try:
@@ -78,12 +84,12 @@ def read(path):
     if stated is None:
         sys.exit(f"{path} has no format: doxo reads format {reads}; add format = {reads} "
                  "to say how this Review's files are laid out")
-    shown = json.dumps(stated)
+    found = shown(stated)
     if isinstance(stated, bool) or not isinstance(stated, int):
-        sys.exit(f"{path} has format = {shown}: doxo reads an integer")
+        sys.exit(f"{path} has format = {found}: doxo reads an integer")
     if stated not in FORMATS:
-        sys.exit(f"{path} has format = {shown}: doxo reads format {reads}; "
-                 f"pin a doxo version that reads format {shown}")
+        sys.exit(f"{path} has format = {found}: doxo reads format {reads}; "
+                 f"pin a doxo version that reads format {found}")
 
     text, lacking = {}, []
     for name, kind in TEXT:
@@ -91,7 +97,7 @@ def read(path):
         if value is None or value == "":
             lacking.append(name)
         elif not isinstance(value, str):
-            sys.exit(f"{path} has {name} = {json.dumps(value)}: doxo reads {kind}")
+            sys.exit(f"{path} has {name} = {shown(value)}: doxo reads {kind}")
         else:
             text[name] = value
     if lacking:

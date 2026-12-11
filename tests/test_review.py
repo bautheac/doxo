@@ -126,6 +126,23 @@ class ConfigErrors(unittest.TestCase):
         self.assertTrue(printed.startswith(f"{review.config}: "), printed)
         self.assertEqual(tree(review.root), before)
 
+    def test_a_toml_date_where_an_integer_belongs_is_named(self):
+        """TOML reads a bare date as a value JSON has no spelling for; the error must not crash on it."""
+        review = throwaway_review(self, "search-a")
+        unreadable_data(review)
+        review.config.write_text('format = 2026-12-11\nsearches = "docs/research"\n'
+                                 'bibliography = "docs/research/references.bib"\ncollection = "Test"\n')
+
+        self.assert_stops(review, f'{review.config} has format = "2026-12-11": doxo reads an integer')
+
+    def test_a_toml_date_where_text_belongs_is_named(self):
+        review = throwaway_review(self, "search-a")
+        unreadable_data(review)
+        review.config.write_text('format = 1\nsearches = "docs/research"\n'
+                                 'bibliography = "docs/research/references.bib"\ncollection = 2026-12-11\n')
+
+        self.assert_stops(review, f'{review.config} has collection = "2026-12-11": doxo reads a name')
+
 
 if __name__ == "__main__":
     unittest.main()

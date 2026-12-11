@@ -150,7 +150,8 @@ def screened_ids(search):
     def wid(token):
         return f"W{int(token):04d}" if token.isdigit() else token
 
-    for path in sorted(glob.glob(f"{search}/screening*.txt") + glob.glob(f"{search}/seeds-*.txt")):
+    here = glob.escape(search)  # the folder of a Review comes from its config, so it is a path first
+    for path in sorted(glob.glob(f"{here}/screening*.txt") + glob.glob(f"{here}/seeds-*.txt")):
         for p in lines(path):
             if p[0].startswith("H-") and p[1:2] == ["exc"] and "arxiv" in p:
                 continue
@@ -166,7 +167,8 @@ def screened_ids(search):
 def check(review):
     searches = [s.rstrip("/") for s in sorted(glob.glob(f"{glob.escape(str(review.searches))}/search-*/"))]
     problems, included = [], {}  # included: the work's first ID -> its row
-    records = {s: [r for path in glob.glob(f"{s}/*.jsonl") for r in rows(path) if "id" in r] for s in searches}
+    records = {s: [r for path in glob.glob(f"{glob.escape(s)}/*.jsonl") for r in rows(path) if "id" in r]
+               for s in searches}
     into = {r["id"]: r["merged_into"] for s in searches for r in records[s] if r.get("merged_into")}
     held = {}
     for search in searches:

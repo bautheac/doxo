@@ -71,6 +71,22 @@ class Bibliography(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(printed.splitlines(), ["references.bib: no entry for included work W0001"])
 
+    def test_a_search_folder_path_with_glob_characters_is_read_as_a_path(self):
+        """A configured folder name is a path, not a pattern: a `[` in it must not hide the Records."""
+        review = throwaway_review(self, "search-a", "search-b", searches="papers[2026]")
+        write(review.search("search-a") / "works.jsonl",
+              [{"id": "W0001", "title": "Analyst reports written by large language models", "year": 2024,
+                "doi": "10.1/aaa", "arxiv": None, "authors": ["Ada Lovelace"]}])
+        write(review.search("search-b") / "works.jsonl",
+              [{"id": "W0001", "title": "Entirely unrelated earnings call forecast benchmark", "year": 2025,
+                "doi": "10.1/bbb", "arxiv": None, "authors": ["Grace Hopper"]}])
+        review.bibliography.write_text("")
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("W0001 names different works in search-a and search-b", printed.splitlines())
+
 
 class Command(unittest.TestCase):
     """What `doxo check` offers a researcher: no arguments, and a help line of its own."""
