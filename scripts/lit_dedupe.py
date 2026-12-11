@@ -4,9 +4,11 @@
 Usage: python3 scripts/lit_dedupe.py <search dir>
 Reads records*.jsonl, writes works.jsonl (one line per work, with every source
 and query that found it). Fills missing arXiv metadata from the arXiv API.
+A request that still fails after retries stops the run before works.jsonl is written.
 """
-import glob, json, re, sys, time, xml.etree.ElementTree as ET
-import requests
+import glob, json, re, sys
+
+from shared.source_fetch import require, stop_unwritten
 
 D = sys.argv[1]
 recs = [json.loads(l) for p in sorted(glob.glob(f"{D}/records*.jsonl")) for l in open(p)]
@@ -76,8 +78,10 @@ missing = [w for w in works if w["arxiv"] and not all(w.get(f) for f in ARXIV_FI
 ns = {"a": "http://www.w3.org/2005/Atom"}
 for i in range(0, len(missing), 50):
     batch = missing[i:i + 50]
-    xml = requests.get("https://export.arxiv.org/api/query", params={"id_list": ",".join(w["arxiv"] for w in batch), "max_results": 50}, timeout=60).content
-    for e in ET.fromstring(xml).findall("a:entry", ns):
+    with stop_unwritten(f"{D}/works.jsonl"):
+        feed = require("https://export.arxiv.org/api/query",
+                       params={"id_list": ",".join(w["arxiv"] for w in batch), "max_results": 50}).atom()
+    for e in feed.findall("a:entry", ns):
         aid = re.search(r"(\d{4}\.\d{4,5})", e.findtext("a:id", namespaces=ns)).group(1)
         for w in batch:
             if re.sub(r"v\d+$", "", w["arxiv"]) == aid:
@@ -89,7 +93,6 @@ for i in range(0, len(missing), 50):
                 }
                 for f in ARXIV_FIELDS:
                     w[f] = w.get(f) or got[f]
-    time.sleep(3)
 
 # Withdrawn arXiv papers say so in the abstract or comment.
 for w in works:

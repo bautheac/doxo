@@ -1,61 +1,14 @@
 """Rerunning a stage keeps the IDs that screening files, PDF names and Altero items refer to.
 
-Each test runs the real script on a small search directory, offline: the `requests`
-module is replaced by a fake that serves canned responses.
+Each test runs the real script on a small search directory, with the network faked.
 """
-import contextlib, io, json, os, pathlib, runpy, sys, tempfile, time, types, unittest
-from unittest import mock
+import json, unittest
 
-SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
-
-
-class Response:
-    def __init__(self, body, status=200):
-        self.status_code, self.body = status, body
-
-    def json(self):
-        return self.body
-
-
-def run(script, args, serve):
-    """Run scripts/<script> with every HTTP request answered by serve(url, params)."""
-    def request(method, url, **kw):
-        return serve(url, kw.get("params") or {})
-
-    class Session:
-        def get(self, url, **kw):
-            return request("get", url, **kw)
-
-        def request(self, method, url, **kw):
-            return request(method, url, **kw)
-
-    fake = types.ModuleType("requests")
-    fake.Session = Session
-    fake.get = lambda url, **kw: request("get", url, **kw)
-    env = {"openalex_api_key": "x", "semantic_scholar_api_key": "x", "crossref_mailto": "x"}
-    with mock.patch.dict(sys.modules, {"requests": fake}), mock.patch.dict(os.environ, env), \
-         mock.patch.object(sys, "argv", [script, *args]), mock.patch.object(time, "sleep"), \
-         contextlib.redirect_stdout(io.StringIO()):
-        runpy.run_path(str(SCRIPTS / script), run_name="__main__")
-
-
-def write(path, rows):
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+from fake_network import Response, SearchDir, offline, run, write
 
 
 def ids(path, key):
     return {r[key]: r["id"] for r in map(json.loads, path.read_text().splitlines())}
-
-
-class SearchDir(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = pathlib.Path(tmp.name)
-
-
-def offline(url, params):
-    raise AssertionError(f"unexpected request to {url}")
 
 
 def record(n, **extra):
@@ -80,7 +33,8 @@ class Dedupe(SearchDir):
 
 class Snowball(SearchDir):
     def openalex(self, references, status=200):
-        def serve(url, params):
+        def serve(request):
+            url, params = request.url, request.params
             if url.endswith("/works/WSEED"):
                 return Response({"referenced_works": references}, status)
             if params.get("filter", "").startswith("cites:"):
@@ -117,7 +71,8 @@ class Snowball(SearchDir):
 
 class Expand(SearchDir):
     def sources(self, ssrn_titles):
-        def serve(url, params):
+        def serve(request):
+            url, params = request.url, request.params
             if url.endswith("api.crossref.org/works"):
                 titles = ssrn_titles if params["filter"] == "prefix:10.2139" else []
                 return Response({"message": {"items": [{"title": [t], "DOI": f"10.2139/{t}"} for t in titles]}})
