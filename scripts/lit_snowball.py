@@ -12,6 +12,7 @@ A request that still fails after retries stops the run before that file is writt
 """
 import json, os, re, sys
 
+from shared.safe_write import write_jsonl
 from shared.source_fetch import fetch, in_path, require, stop_unwritten
 
 D, ROUND, SEEDS = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -122,7 +123,5 @@ for w in out:
     if w["id"] is None:
         n += 1
         w["id"] = f"S{ROUND}-{n:04d}"
-with open(f"{D}/snowball-{ROUND}.jsonl", "w") as f:
-    for w in out:
-        f.write(json.dumps(w) + "\n")
+write_jsonl(f"{D}/snowball-{ROUND}.jsonl", out)
 print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); new candidates {len(out)}; pass topic rule {sum(w['passes_rule'] for w in out)}")

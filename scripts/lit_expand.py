@@ -16,6 +16,8 @@ A rerun keeps every earlier row and its ID (E-####) and adds only what is new.
 """
 import glob, json, os, re, sys
 
+from shared import shortlist
+from shared.safe_write import write_jsonl
 from shared.source_fetch import fetch, require, stop_unwritten
 
 D = sys.argv[1]
@@ -65,7 +67,7 @@ def ident(w):
 
 known = [json.loads(l) for p in sorted(glob.glob(f"{D}/*.jsonl")) if not p.endswith(("expand.jsonl", "included.jsonl"))
          for l in open(p)]
-included = [w for w in map(json.loads, open(f"{D}/included.jsonl")) if w["status"] == "inc"]
+included = [w for w in shortlist.read(D) if shortlist.included(w)]
 by_id = {w["id"]: w for w in known if "id" in w}
 by_id.update({w["id"]: w for w in included})
 found = []  # (record, route)
@@ -157,9 +159,7 @@ for r, route in found:
     if route not in cur["via"]:
         cur["via"].append(route)
 
-with open(f"{D}/expand.jsonl.tmp", "w") as f:
-    f.writelines(json.dumps(w) + "\n" for w in rows)
-os.replace(f"{D}/expand.jsonl.tmp", f"{D}/expand.jsonl")
+write_jsonl(f"{D}/expand.jsonl", rows)
 routes = {}
 for r, route in found:
     k = route.split(":")[0]

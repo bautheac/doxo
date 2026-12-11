@@ -1,0 +1,109 @@
+"""A write that stops halfway leaves the file as it was. Each stage runs whole, on a full disk."""
+import builtins, contextlib, json, pathlib, unittest
+from unittest import mock
+
+from fake_network import Response, SearchDir, offline, run, work, write
+
+
+@contextlib.contextmanager
+def full_disk(folder):
+    """Every write to a file under folder stores half of its text, then fails."""
+    real_open = builtins.open
+
+    def opening(file, mode="r", *args, **kwargs):
+        f = real_open(file, mode, *args, **kwargs)
+        if set(mode) & set("wax") and str(file).startswith(str(folder)):
+            real_write = f.write
+
+            def fail(text):
+                real_write(text[:len(text) // 2])
+                raise OSError(28, "No space left on device")
+
+            f.write = fail
+            f.writelines = lambda lines: fail("".join(lines))
+        return f
+
+    with mock.patch.object(builtins, "open", opening):
+        yield
+
+
+class FullDisk(SearchDir):
+    def assert_kept(self, name, script, args, serve):
+        path = self.dir / name
+        before, files = path.read_text(), sorted(p.name for p in self.dir.iterdir())
+        with full_disk(self.dir), self.assertRaises(OSError):
+            run(script, args, serve)
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), files)  # no part file left behind
+
+    def test_access_keeps_the_shortlist(self):
+        write(self.dir / "included.jsonl", [work("W0001", arxiv="2501.00001")])
+
+        self.assert_kept("included.jsonl", "lit_access.py", [str(self.dir)], offline)
+
+    def test_add_keeps_the_shortlist(self):
+        write(self.dir / "included.jsonl", [work("W0001")])
+        write(self.dir / "works.jsonl", [work("W0002", arxiv="2501.00001")])
+        (self.dir / "screening-extra.txt").write_text("W0002 inc I1\n")
+
+        self.assert_kept("included.jsonl", "lit_add.py", [str(self.dir)], offline)
+
+    def test_merge_keeps_the_works(self):
+        write(self.dir / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "A paper", "doi": "10.1/a"}])
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "A paper", "doi": "10.1/a"}])
+
+        self.assert_kept("works.jsonl", "lit_dedupe.py", [str(self.dir)], offline)
+
+    def test_snowball_keeps_the_round(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED"}])
+        write(self.dir / "snowball-1.jsonl", [{"id": "S1-0001", "openalex": "W10"}])
+        (self.dir / "seeds-1.txt").write_text("W0001\n")
+
+        def serve(request):
+            if request.url.endswith("/works/WSEED"):
+                return Response({"referenced_works": ["W10"]})
+            if request.params["filter"].startswith("cites:"):
+                return Response({"results": []})
+            return Response({"results": [{"id": "W10", "title": "Candidate"}]})
+
+        self.assert_kept("snowball-1.jsonl", "lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+
+    def test_export_keeps_the_bibliography(self):
+        write(self.dir / "included.jsonl", [work("W0001", doi=None, arxiv="2501.00001")])
+        (self.dir / "references.bib").write_text("% W0001 I1\n@misc{W0001, title={Good entry}}\n")
+
+        self.assert_kept("references.bib", "lit_bibtex.py", [str(self.dir), str(self.dir / "references.bib")], offline)
+
+
+class Downloading(SearchDir):
+    def test_a_download_cut_short_leaves_no_copy(self):
+        write(self.dir / "included.jsonl", [work("W0001", access_route="none found")])
+
+        def serve(request):
+            if "openalex" in request.url:
+                return Response({"locations": [{"pdf_url": "https://host.example/paper.pdf"}]})
+            if request.url == "https://host.example/paper.pdf":
+                return Response("%PDF\nTitle of W0001 Ada Lovelace")
+            return Response({})
+
+        with full_disk(self.dir), self.assertRaises(OSError):
+            run("lit_versions.py", [str(self.dir)], serve)
+
+        self.assertEqual(list((self.dir / "fulltext").iterdir()), [])
+
+
+class Adding(SearchDir):
+    def test_a_shortlist_saved_without_a_final_newline_keeps_its_last_row(self):
+        old = json.dumps(work("W0001"))
+        (self.dir / "included.jsonl").write_text(old)  # as some editors save it
+        write(self.dir / "works.jsonl", [work("W0002", arxiv="2501.00001")])
+        (self.dir / "screening-extra.txt").write_text("W0002 inc I1\n")
+
+        run("lit_add.py", [str(self.dir)], offline)
+
+        first, second = pathlib.Path(self.dir / "included.jsonl").read_text().splitlines()
+        self.assertEqual((first, json.loads(second)["id"]), (old, "W0002"))
+
+
+if __name__ == "__main__":
+    unittest.main()

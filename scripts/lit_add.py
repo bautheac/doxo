@@ -1,57 +1,67 @@
 #!/usr/bin/env python3
-"""Appends to included.jsonl the works that the later screens marked "inc" and it lacks.
+"""Adds to included.jsonl the works that the screens marked "inc" or "unres" and it lacks,
+creating the file for a new search. A work marked "exc" gets no row. A screen may spell
+"unres" as "unc". An unresolved work's code is "-", whatever follows the decision.
 
-Reads decisions from screening-rescreen.txt and screening-extra.txt, and metadata from
-works.jsonl (W ids), snowball-*.jsonl (S ids), hand.jsonl (H ids) and expand.jsonl (E ids). Existing rows are
-never changed. Access routes are looked up for the new rows alone, as lit_access.py does it.
+Reads decisions from screening_decisions.txt, screening-snowball-*.txt, screening-rescreen.txt
+and screening-extra.txt, in that order: a later line on a work replaces an earlier one.
+screening-second.txt is the agreement sample and is not read. Metadata comes from works.jsonl
+(W ids), snowball-*.jsonl (S ids), hand.jsonl (H ids) and expand.jsonl (E ids). A search
+need not have all of these files. Existing rows are never changed. Access routes are looked
+up for the new rows alone, as lit_access.py does it.
 A lookup that still fails after retries stops the run and adds nothing.
 
 Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
     'python3 scripts/lit_add.py <search dir>'
 """
-import glob, html, json, sys
+import glob, json, os, sys
 
+from shared import shortlist
 from shared.open_copy import look_up
 from shared.source_fetch import stop_unwritten
 
 D = sys.argv[1]
-KEEP = ["title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted"]
+LATER = ("screening-rescreen.txt", "screening-extra.txt")  # rows from these say so in a note
 
 
-def clean(v):  # Crossref titles and abstracts carry HTML entities
-    return " ".join(html.unescape(v).split()) if isinstance(v, str) else v
-
-
-def rows(path):
-    return [json.loads(l) for l in open(path)]
+def lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return f.readlines()
 
 
 meta = {}
 for path in [f"{D}/works.jsonl", *sorted(glob.glob(f"{D}/snowball-*.jsonl")), f"{D}/hand.jsonl", f"{D}/expand.jsonl"]:
-    meta.update({r["id"]: r for r in rows(path)})
+    meta.update({r["id"]: r for r in map(json.loads, lines(path))})
 
-wanted = {}
-for name in ("screening-rescreen.txt", "screening-extra.txt"):
-    for line in open(f"{D}/{name}"):
+snowball = sorted(os.path.basename(p) for p in glob.glob(f"{D}/screening-snowball-*.txt"))
+decisions = {}  # work id -> (decision, code, file)
+for name in ("screening_decisions.txt", *snowball, *LATER):
+    for line in lines(f"{D}/{name}"):
         p = line.split()
-        if len(p) >= 3 and p[1] == "inc":
+        if len(p) >= 2 and not line.startswith("#"):
             wid = f"W{int(p[0]):04d}" if p[0].isdigit() else p[0]
-            wanted[wid] = (p[2], name)
+            decision, code = p[1], p[2] if len(p) > 2 else None
+            if decision in ("unc", "unres"):  # a note may follow where the code would be
+                decision, code = "unres", "-"
+            decisions[wid] = (decision, code, name)
 
-have = {w["id"] for w in rows(f"{D}/included.jsonl")}
-new = [{"id": wid, "status": "inc", "code": code, **{k: clean(meta[wid].get(k)) for k in KEEP},
-        "note": f"Added after the first run ({name})."}
-       for wid, (code, name) in wanted.items() if wid not in have]
+have = shortlist.ids(D)
+new = [shortlist.new_row(wid, decision, code, meta[wid], f"Added after the first run ({name})." if name in LATER else None)
+       for wid, (decision, code, name) in decisions.items() if decision in ("inc", "unres") and wid not in have]
 if not new:
     sys.exit("nothing to add")
+uncoded = [w["id"] for w in new if not w["code"]]
+if uncoded:
+    sys.exit(f"{shortlist.path(D)} not written: no code on the decision for {' '.join(uncoded)}")
 
 for w in new:
-    with stop_unwritten(f"{D}/included.jsonl", on=w["id"]):
+    with stop_unwritten(shortlist.path(D), on=w["id"]):
         look_up(w)
     # a hand record may already name its open copy
     if w["access_route"] == "none found" and meta[w["id"]].get("oa_url"):
         w["access_route"], w["oa_url"] = meta[w["id"]]["access_route"], meta[w["id"]]["oa_url"]
-with open(f"{D}/included.jsonl", "a") as f:
-    f.writelines(json.dumps(w) + "\n" for w in new)
+shortlist.add(D, new)
 print("added", len(new))

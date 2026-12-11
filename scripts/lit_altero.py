@@ -8,7 +8,9 @@ Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
 has no PDF yet, so the PDF syncs to Zotero Desktop.
 
 Targets: included works with no open-access copy, unresolved works, and every
-work whose PDF is held in <dir>/fulltext/, so that all held PDFs reach Altero.
+included work whose PDF is held in <dir>/fulltext/, so that those PDFs reach
+Altero. An excluded work is never added, and an item it already has is left
+untouched: no field changes and no PDF.
 Idempotent: reuses the collection by name, skips works already in it
 (matched on the "lit-id:" line in each item's Extra field), and brings the
 fields it manages on existing items (type, title, authors, date, DOI, URL,
@@ -24,6 +26,8 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from shared import shortlist
 
 BASE = os.environ["altero_api_url"].rstrip("/")
 KEY = os.environ["altero_api_key"]
@@ -163,14 +167,12 @@ def collection_items(coll):
 
 
 def main(d, name):
-    works = [json.loads(l) for l in open(os.path.join(d, "included.jsonl"))]
+    works = shortlist.read(d)
     targets = []
     for w in works:
-        if w["status"] == "unres":
-            targets.append((w, "needs-abstract"))
-        elif w.get("access_route") == "none found":
-            targets.append((w, "needs-fulltext"))
-        elif os.path.exists(os.path.join(d, "fulltext", f"{w['id']}.pdf")):
+        if shortlist.needs_library_access(w):
+            targets.append((w, "needs-abstract" if shortlist.unresolved(w) else "needs-fulltext"))
+        elif not shortlist.excluded(w) and os.path.exists(shortlist.pdf_path(d, w["id"])):
             targets.append((w, "has-fulltext"))
 
     colls = call("GET", "/collections?limit=100")
@@ -186,9 +188,13 @@ def main(d, name):
 
     fixed = 0
     by_id = {w["id"]: w for w in works}
+    left_alone = {w["id"] for w in works if shortlist.excluded(w)}
     for lid, i in have.items():
         if lid not in by_id:
             print(f"unknown lit-id {lid}: item left as is")
+            continue
+        if lid in left_alone:
+            print(f"excluded work {lid}: item left as is")
             continue
         try:
             fixed += sync(i, by_id[lid])
@@ -208,8 +214,8 @@ def main(d, name):
         have = collection_items(coll)
     attached = 0
     for lid, i in have.items():
-        pdf = os.path.join(d, "fulltext", f"{lid}.pdf")
-        if not os.path.exists(pdf):
+        pdf = shortlist.pdf_path(d, lid)
+        if lid in left_alone or not os.path.exists(pdf):
             continue
         kids = [k for k in call("GET", f"/items/{i['key']}/children")
                 if k["data"].get("contentType") == "application/pdf"]

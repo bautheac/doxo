@@ -23,7 +23,6 @@ Usage (keys come from SOPS, never printed):
     'uv run --with pypdf python3 scripts/lit_versions.py docs/research/search-2026-12-10'
 """
 import io
-import json
 import os
 import re
 import sys
@@ -33,10 +32,11 @@ import urllib.request
 from pypdf import PdfReader
 
 from lit_match import mismatch
+from shared import shortlist
+from shared.safe_write import write_bytes, write_text
 from shared.source_fetch import Failed, Redirects, fetch, in_path, require
 
 D = sys.argv[1]
-OUT = os.path.join(D, "fulltext")
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
 BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|annas-archive|albayanres", re.I)
 STOP = {"a", "an", "the", "of", "and", "or", "in", "on", "for", "to", "from", "by", "with", "do", "is", "at"}
@@ -170,17 +170,12 @@ def record(row):
     if old and row[1] in unsettled and old.split("\t")[1] not in unsettled:
         return
     rows[row[0]] = "\t".join(map(str, row))
-    with open(path + ".tmp", "w") as f:
-        f.write("\n".join([HEADER, *rows.values()]) + "\n")
-    os.replace(path + ".tmp", path)
+    write_text(path, "\n".join([HEADER, *rows.values()]) + "\n")
 
 
 def main():
-    works = [json.loads(l) for l in open(os.path.join(D, "included.jsonl"))]
-    todo = [w for w in works
-            if (w["status"] == "unres" or w.get("access_route") == "none found")
-            and not os.path.exists(os.path.join(OUT, f"{w['id']}.pdf"))]
-    os.makedirs(OUT, exist_ok=True)
+    todo = [w for w in shortlist.read(D) if shortlist.needs_copy(D, w)]
+    os.makedirs(shortlist.fulltext_dir(D), exist_ok=True)
     rows = []
     for w in todo:
         tried, note, got, failed = [], "", None, []
@@ -203,8 +198,7 @@ def main():
                     continue
                 if isinstance(res, bytes):
                     got = u
-                    with open(os.path.join(OUT, f"{w['id']}.pdf"), "wb") as f:
-                        f.write(res)
+                    write_bytes(shortlist.pdf_path(D, w["id"]), res)
                     break
             if got or scholar_done:
                 break
