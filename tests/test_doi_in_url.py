@@ -49,9 +49,11 @@ class DoiInUrl(SearchDir):
         self.assertEqual(urls, [f"https://api.crossref.org/works/{SENT}/transform/application/x-bibtex"])
 
     def test_versions_hunt(self):
-        write(self.dir / "included.jsonl", [{**WORK, "status": "unres"}])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [{**WORK, "status": "unres"}])
 
-        urls = self.asked("lit_versions.py", [str(self.dir)], Response({}))
+        urls = self.asked_doxo(["versions", "search-2026-12-10"], review.root, Response({}))
 
         self.assertEqual(urls[0], f"https://api.openalex.org/works/doi:{SENT}")
 

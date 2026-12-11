@@ -4,7 +4,7 @@ Each test runs a whole stage on a small search directory, with the network faked
 """
 import unittest
 
-from fake_network import ENV, Response, SearchDir, run, run_doxo, throwaway_review, write
+from fake_network import ENV, Response, run_doxo, throwaway_review, write
 
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -219,9 +219,15 @@ PDF = f"%PDF\n{TITLE} Ada Lovelace"
 COPY = "https://repo.example/copy.pdf"
 
 
-class Versions(SearchDir):
+class Versions(unittest.TestCase):
+    """`doxo versions` on a Review: a failed hunt is a row, never a stop."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         self.works("W0001")
         self.asked = []
 
@@ -243,7 +249,7 @@ class Versions(SearchDir):
             answer = hosts[request.url.split("/")[2].split(".")[0]]
             return answer(request) if callable(answer) else answer
 
-        self.printed = run("lit_versions.py", [str(self.dir)], serve)
+        self.printed = run_doxo(["versions", self.SEARCH], self.review.root, serve).printed
         for secret in ENV.values():
             self.assertNotIn(secret, self.printed)
         rows = (self.dir / "versions.tsv").read_text().splitlines()[1:]
@@ -287,7 +293,7 @@ class Versions(SearchDir):
                 return Response(PDF)
             return Response({})
 
-        run("lit_versions.py", [str(self.dir)], serve)
+        run_doxo(["versions", self.SEARCH], self.review.root, serve)
 
         self.assertTrue((self.dir / "fulltext" / "W0001.pdf").exists())
 

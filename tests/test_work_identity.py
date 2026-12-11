@@ -108,6 +108,12 @@ class OpenCopies(SearchDir):
         write(self.dir / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])
 
     def test_version_hunting_takes_the_scholar_result(self):
+        # The class stays a SearchDir for the stages that still take a folder path, so this run
+        # builds the Review it names its Search in.
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])
+
         def serve(request):
             if "serpapi" in request.url:
                 return Response({"organic_results": [
@@ -116,9 +122,9 @@ class OpenCopies(SearchDir):
                 return Response(f"%PDF\n{PLAIN}\nAda Lovelace")
             return Response({})
 
-        run("lit_versions.py", [str(self.dir)], serve)
+        run_doxo(["versions", "search-2026-12-10"], review.root, serve)
 
-        self.assertTrue((self.dir / "fulltext" / "W0001.pdf").exists())
+        self.assertTrue((search / "fulltext" / "W0001.pdf").exists())
 
     def test_access_lookup_takes_the_core_copy(self):
         def serve(request):

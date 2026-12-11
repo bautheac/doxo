@@ -95,7 +95,11 @@ class FullDisk(SearchDir):
 
 class Downloading(SearchDir):
     def test_a_download_cut_short_leaves_no_copy(self):
-        write(self.dir / "included.jsonl", [work("W0001", access_route="none found")])
+        # The class stays a SearchDir for the stages that still take a folder path, so this run
+        # builds the Review it names its Search in.
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", access_route="none found")])
 
         def serve(request):
             if "openalex" in request.url:
@@ -104,10 +108,10 @@ class Downloading(SearchDir):
                 return Response("%PDF\nTitle of W0001 Ada Lovelace")
             return Response({})
 
-        with full_disk(self.dir), self.assertRaises(OSError):
-            run("lit_versions.py", [str(self.dir)], serve)
+        with full_disk(search), self.assertRaises(OSError):
+            run_doxo(["versions", "search-2026-12-10"], review.root, serve)
 
-        self.assertEqual(list((self.dir / "fulltext").iterdir()), [])
+        self.assertEqual(list((search / "fulltext").iterdir()), [])
 
 
 class Adding(unittest.TestCase):

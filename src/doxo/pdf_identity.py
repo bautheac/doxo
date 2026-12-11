@@ -1,6 +1,6 @@
 """Decide whether the first pages of a PDF identify a given work.
 
-Shared by lit_versions.py and lit_inbox.py, so that both file a PDF under a
+Shared by the versions and inbox stages, so that both file a PDF under a
 work ID on the same evidence.
 """
 from doxo.work_identity import norm

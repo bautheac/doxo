@@ -3,7 +3,7 @@
 W0002 is marked merged into W0001 in works.jsonl. Each test runs a whole stage on a
 throwaway search folder, with the network faked.
 """
-import json, unittest
+import json, shutil, unittest
 
 from doxo.check import check
 from doxo.review import find
@@ -121,16 +121,20 @@ class Copies(Merged):
 
     def test_version_hunting_does_not_hunt_the_later_row(self):
         self.shortlist(first(access_route="arXiv"), later(access_route="none found"))
+        review = throwaway_review(self, self.dir.name)  # the folder as Merged.setUp and this test made it
+        shutil.copytree(str(self.dir), str(review.search(self.dir.name)), dirs_exist_ok=True)
 
-        printed = run("lit_versions.py", [str(self.dir)], offline)
+        printed = run_doxo(["versions", self.dir.name], review.root, offline).printed
 
         self.assertIn("found 0 of 0", printed)
 
     def test_a_pdf_held_under_the_later_id_is_a_copy_of_the_work(self):
         self.shortlist(first(access_route="none found"))
         self.pdf("W0002", OTHER)
+        review = throwaway_review(self, self.dir.name)  # the folder, its shortlist and its held PDF
+        shutil.copytree(str(self.dir), str(review.search(self.dir.name)), dirs_exist_ok=True)
 
-        printed = run("lit_versions.py", [str(self.dir)], offline)
+        printed = run_doxo(["versions", self.dir.name], review.root, offline).printed
 
         self.assertIn("found 0 of 0", printed)
 
@@ -157,6 +161,12 @@ class AnyDescription(Merged):
         return sorted(p.name for p in (self.dir / "fulltext").glob("*.pdf"))
 
     def versions(self, title):
+        # Merged stays a SearchDir class for the stages still run by path, so the hunt runs on a copy
+        # of this folder inside a throwaway Review: the same rows, the same shortlist.
+        review = throwaway_review(self, self.dir.name)
+        search = review.search(self.dir.name)
+        shutil.copytree(str(self.dir), str(search), dirs_exist_ok=True)
+
         def serve(request):
             if "openalex" in request.url:
                 return Response({"locations": [{"pdf_url": "https://repo.example/paper.pdf"}]})
@@ -164,8 +174,8 @@ class AnyDescription(Merged):
                 return Response(f"%PDF\n{title} Ada Lovelace")
             return Response({})
 
-        run("lit_versions.py", [str(self.dir)], serve)
-        return sorted(p.name for p in (self.dir / "fulltext").glob("*.pdf"))
+        run_doxo(["versions", self.dir.name], review.root, serve)
+        return sorted(p.name for p in (search / "fulltext").glob("*.pdf"))
 
     def test_the_inbox_takes_the_later_row_s_title(self):
         self.shortlist(first(access_route="none found"))
