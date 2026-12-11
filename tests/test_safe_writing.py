@@ -2,7 +2,7 @@
 import builtins, contextlib, json, pathlib, unittest
 from unittest import mock
 
-from fake_network import Response, SearchDir, offline, run, work, write
+from fake_network import Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
 
 
 @contextlib.contextmanager
@@ -36,6 +36,15 @@ class FullDisk(SearchDir):
         self.assertEqual(path.read_text(), before)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), files)  # no part file left behind
 
+    def assert_kept_doxo(self, folder, name, argv, cwd, serve):
+        """The same for a run of the `doxo` command in the Review of `cwd`, working on `folder`."""
+        path = folder / name
+        before, files = path.read_text(), sorted(p.name for p in folder.iterdir())
+        with full_disk(folder), self.assertRaises(OSError):
+            run_doxo(argv, cwd, serve)
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), files)  # no part file left behind
+
     def test_access_keeps_the_shortlist(self):
         write(self.dir / "included.jsonl", [work("W0001", arxiv="2501.00001")])
 
@@ -49,10 +58,12 @@ class FullDisk(SearchDir):
         self.assert_kept("included.jsonl", "lit_add.py", [str(self.dir)], offline)
 
     def test_merge_keeps_the_works(self):
-        write(self.dir / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "A paper", "doi": "10.1/a"}])
-        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "A paper", "doi": "10.1/a"}])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "A paper", "doi": "10.1/a"}])
+        write(search / "works.jsonl", [{"id": "W0001", "title": "A paper", "doi": "10.1/a"}])
 
-        self.assert_kept("works.jsonl", "lit_dedupe.py", [str(self.dir)], offline)
+        self.assert_kept_doxo(search, "works.jsonl", ["dedupe", "search-2026-12-10"], review.root, offline)
 
     def test_snowball_keeps_the_round(self):
         write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED"}])

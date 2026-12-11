@@ -4,7 +4,7 @@ Each test runs a whole stage on a throwaway search folder, with the network fake
 """
 import json, unittest
 
-from fake_network import Library, Response,SearchDir, offline, run, work, write
+from fake_network import Library, Response,SearchDir, offline, run, run_doxo, throwaway_review, work, write
 
 # One title, as two sources might spell it.
 ACCENTED = "Na\u00efve na\u00efvet\u00e9 in analysts' r\u00e9sum\u00e9 forecasts"
@@ -42,11 +42,19 @@ class Inbox(SearchDir):
                                    "Manoeuvres in Sorensen, Lukasiewicz and Yildiz filings\nAda Lovelace"))
 
 
-class Merge(SearchDir):
+class Merge(unittest.TestCase):
+    """`doxo dedupe` folds accents the same way in a title and in a merge key."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_records_whose_titles_differ_only_in_accents_are_one_work(self):
         write(self.dir / "records.jsonl", [record(ACCENTED), record(PLAIN, source="core")])
 
-        run("lit_dedupe.py", [str(self.dir)], offline)
+        run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline)
 
         self.assertEqual([w["n_records"] for w in rows(self.dir / "works.jsonl")], [2])
 
@@ -148,11 +156,13 @@ class Identifiers(SearchDir):
     """A DOI is the same DOI in either case, and arXiv writes its own as "10.48550/arXiv.<id>"."""
 
     def test_records_whose_dois_differ_only_in_case_are_one_work(self):
-        write(self.dir / "records.jsonl", [record("One title", doi="10.1/ABC"), record("Another", doi="10.1/abc")])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "records.jsonl", [record("One title", doi="10.1/ABC"), record("Another", doi="10.1/abc")])
 
-        run("lit_dedupe.py", [str(self.dir)], offline)
+        run_doxo(["dedupe", "search-2026-12-10"], review.root, serve=offline)
 
-        self.assertEqual([w["n_records"] for w in rows(self.dir / "works.jsonl")], [2])
+        self.assertEqual([w["n_records"] for w in rows(search / "works.jsonl")], [2])
 
     def test_expansion_knows_a_work_by_its_doi_in_either_case(self):
         def serve(request):
