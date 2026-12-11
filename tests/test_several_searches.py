@@ -516,10 +516,10 @@ class SharedTitleUnderOneId(Screened):
                   second={"authors": ["Alan Turing"]})
         before = (self.second / "included.jsonl").read_text()
 
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_access.py", [str(self.second)], offline)
+        printed, code = run_doxo(["access", self.second.name], self.root, serve=offline)
 
-        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
         self.assertEqual((self.second / "included.jsonl").read_text(), before)
 
         (self.second / "included.jsonl").unlink()
@@ -678,7 +678,7 @@ class AccessRoutes(Screened):
     def test_the_lookup_takes_the_route_too(self):
         write(self.second / "included.jsonl", [work("W0001", access_route="none found")])
 
-        run("lit_access.py", [str(self.second)], offline)
+        run_doxo(["access", self.second.name], self.root, serve=offline)
 
         self.assertEqual(self.route(), ("ACL Anthology", "https://example.org/1.pdf"))
 

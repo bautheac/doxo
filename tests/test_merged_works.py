@@ -106,11 +106,18 @@ class Copies(Merged):
         self.assertNotIn("% W0002", bib)
 
     def test_the_access_lookup_leaves_the_later_row_alone(self):
-        self.shortlist(first(access_route="arXiv"), later(access_route="none found"))
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "works.jsonl", [
+            {"id": "W0001", "title": TITLE, "doi": "10.1/w0001", "arxiv": None, "authors": ["Ada Lovelace"]},
+            {"id": "W0002", "title": OTHER, "doi": "10.1/w0002", "arxiv": None, "authors": ["Ada Lovelace"],
+             "merged_into": "W0001"}])
+        write(search / "included.jsonl", [first(access_route="arXiv"), later(access_route="none found")])
 
-        run("lit_access.py", [str(self.dir)], offline)
+        run_doxo(["access", "search-2026-12-10"], review.root, offline)
 
-        self.assertEqual(self.shortlisted()[1], later(access_route="none found"))
+        self.assertEqual([json.loads(l) for l in (search / "included.jsonl").read_text().splitlines()][1],
+                         later(access_route="none found"))
 
     def test_version_hunting_does_not_hunt_the_later_row(self):
         self.shortlist(first(access_route="arXiv"), later(access_route="none found"))

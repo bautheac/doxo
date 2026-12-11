@@ -32,10 +32,12 @@ class DoiInUrl(SearchDir):
         return urls
 
     def test_open_copy_lookup(self):
-        write(self.dir / "included.jsonl", [WORK])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [WORK])
 
-        urls = self.asked("lit_access.py", [str(self.dir)],
-                          Response({"best_oa_location": {"url": "https://repo.example/a.pdf"}}))
+        urls = self.asked_doxo(["access", "search-2026-12-10"], review.root,
+                               Response({"best_oa_location": {"url": "https://repo.example/a.pdf"}}))
 
         self.assertEqual(urls, [f"https://api.unpaywall.org/v2/{SENT}"])
 
