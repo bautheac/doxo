@@ -8,3 +8,5 @@ This repository is mid-move. The scripts and their history have just arrived fro
 - [`docs/protocol.md`](docs/protocol.md): the search protocol.
 
 Run every offline check with `bash scripts/check.sh`.
+
+Enable the pre-commit hook once per clone: `git config core.hooksPath .githooks`. It scans staged content for credential values, then runs the checks on the staged tree.
