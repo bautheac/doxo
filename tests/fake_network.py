@@ -8,8 +8,13 @@ are not reached.
 
 pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
 Anything else is unreadable. Library is an in-memory Altero for lit_altero.py.
+
+run(script, args, serve) runs an old stage script; run_doxo(argv, cwd, serve) runs the
+`doxo` command in this process, from a folder of the test's choosing, and returns what
+it printed and its exit code. Both install the same offline world, faked(serve).
+throwaway_review(case, ...) builds the throwaway Review those runs work on.
 """
-import contextlib, email.message, hashlib, io, json, os, pathlib, runpy, shutil, sys, tempfile, time, types, unittest
+import collections, contextlib, email.message, hashlib, importlib, io, json, os, pathlib, runpy, shutil, sys, tempfile, time, types, unittest
 import urllib.parse, urllib.request, urllib.response
 from unittest import mock
 
@@ -152,6 +157,24 @@ class Library:
 
 def run(script, args, serve):
     """Run scripts/<script> and return what it printed."""
+    with faked(serve) as printed, mock.patch.object(sys, "argv", [script, *args]), \
+         mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+        runpy.run_path(str(SCRIPTS / script), run_name="__main__")
+    return printed.getvalue()
+
+
+Run = collections.namedtuple("Run", "printed code")
+
+
+@contextlib.contextmanager
+def faked(serve, stderr=False):
+    """Install the offline world for the code inside, and yield the buffer it prints into.
+
+    Every urllib request asks `serve` for an answer, `requests` cannot be imported, pypdf is the
+    fake reader, `time.sleep` costs nothing, and the credential variables hold values a test can
+    assert are never printed. With `stderr`, error output joins the transcript, as it does on a
+    terminal. Each use starts afresh: patch.dict forgets the modules the run imported.
+    """
     def urllib_open(handler, req):
         answer = serve(Request(req.get_method(), req.full_url, headers=dict(req.header_items()), body=req.data))
         headers = email.message.Message()
@@ -164,14 +187,54 @@ def run(script, args, serve):
     pypdf = types.ModuleType("pypdf")
     pypdf.PdfReader = PdfReader
     printed = io.StringIO()
-    # patch.dict also forgets the modules a run imports, so each run starts afresh.
-    with mock.patch.dict(sys.modules, {"requests": None, "pypdf": pypdf}), mock.patch.dict(os.environ, ENV), \
-         mock.patch.object(urllib.request.HTTPSHandler, "https_open", urllib_open), \
-         mock.patch.object(urllib.request.HTTPHandler, "http_open", urllib_open), \
-         mock.patch.object(sys, "argv", [script, *args]), mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]), \
-         mock.patch.object(time, "sleep"), contextlib.redirect_stdout(printed):
-        runpy.run_path(str(SCRIPTS / script), run_name="__main__")
-    return printed.getvalue()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(contextlib.redirect_stdout(printed))
+        if stderr:
+            stack.enter_context(contextlib.redirect_stderr(printed))
+        stack.enter_context(mock.patch.dict(sys.modules, {"requests": None, "pypdf": pypdf}))
+        stack.enter_context(mock.patch.dict(os.environ, ENV))
+        stack.enter_context(mock.patch.object(urllib.request.HTTPSHandler, "https_open", urllib_open))
+        stack.enter_context(mock.patch.object(urllib.request.HTTPHandler, "http_open", urllib_open))
+        stack.enter_context(mock.patch.object(time, "sleep"))
+        yield printed
+
+
+@contextlib.contextmanager
+def chdir(path):
+    """Work in `path` for the code inside, then go back. None leaves the folder alone."""
+    if path is None:
+        yield
+        return
+    came_from = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(came_from)
+
+
+def run_doxo(argv, cwd=None, serve=offline):
+    """Run the `doxo` command in this process, and return what it printed and its exit code.
+
+    argv is the words after the command name; cwd is the folder the researcher runs from, inside
+    the Review. A stage that stops with `sys.exit("why")` gives code 1 and that message in the
+    transcript, as it does on a terminal; an exception still escapes, so a request `serve` has no
+    answer for fails the test.
+    """
+    with faked(serve, stderr=True) as printed:
+        code = 0
+        with chdir(cwd):
+            try:
+                importlib.import_module("doxo.cli").main(list(argv))
+            except SystemExit as stopped:
+                if isinstance(stopped.code, int):
+                    code = stopped.code
+                elif stopped.code is None:
+                    code = 0
+                else:
+                    print(stopped.code, file=sys.stderr)
+                    code = 1
+    return Run(printed.getvalue(), code)
 
 
 def write(path, rows):
@@ -206,3 +269,74 @@ class SearchDir(unittest.TestCase):
             self.assertIn(expected, message)
         for secret in ENV.values():
             self.assertNotIn(secret, message)
+
+
+# The fields of a Review config, as the spec's example has them for the first research project.
+# Paths are relative to doxo.toml, so the Review works wherever it is cloned.
+REVIEW_CONFIG = {"format": 1, "searches": "docs/research",
+                 "bibliography": "docs/research/references.bib", "collection": "Digital Financial Analyst"}
+
+
+def review_toml(fields):
+    """The text of doxo.toml: one `name = value` line each. JSON quotes strings as TOML does."""
+    lines = []
+    for name, value in fields.items():
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        elif isinstance(value, (str, list)):
+            value = json.dumps(value)
+        elif not isinstance(value, int):
+            raise TypeError(f"doxo.toml holds no {name} = {value!r}")
+        lines.append(f"{name} = {value}")
+    return "".join(f"{line}\n" for line in lines)
+
+
+class Review:
+    """A throwaway Review on disk: its doxo.toml, its searches folder, its Search folders.
+
+    The paths are this Review's, absolute for the test to work in; doxo.toml keeps them relative
+    to itself, as doxo reads them. `fields` are the fields the file holds, or None when there is no
+    file. A field left out still counts as its default here, so a test knows where the folders are.
+    """
+
+    def __init__(self, root, fields):
+        self.root = root
+        self.config = root / "doxo.toml"
+        self.fields = fields
+        held = {**REVIEW_CONFIG, **(fields or {})}
+        self.searches = root / held["searches"]
+        self.bibliography = root / held["bibliography"]
+        self.collection = held["collection"]
+        self.format = held["format"]
+
+    def search(self, name):
+        """The folder of one Search of this Review."""
+        return self.searches / name
+
+
+def throwaway_review(case, *searches, no_config=False, **fields):
+    """Build a throwaway Review in a folder of its own; the TestCase `case` deletes it afterwards.
+
+    Each name in `searches` is a Search folder inside the Review's searches folder, holding a copy
+    of the fixture search.toml, so each Search is defined as the current one is.
+
+    doxo.toml holds REVIEW_CONFIG, unless a keyword says otherwise: another format (`format=2`), a
+    field left out (`collection=None`), a field doxo does not know (`collection_name="Test"`), a
+    searches folder of another name (`searches="papers"`), or no file at all (`no_config=True`).
+    """
+    tmp = tempfile.TemporaryDirectory()
+    case.addCleanup(tmp.cleanup)
+    root = pathlib.Path(tmp.name, "review")
+    root.mkdir()
+    written = {name: value for name, value in {**REVIEW_CONFIG, **fields}.items() if value is not None}
+    review = Review(root, None if no_config else written)
+    if not no_config:
+        review.config.write_text(review_toml(written))
+    review.searches.mkdir(parents=True)
+    review.bibliography.parent.mkdir(parents=True, exist_ok=True)
+    for name in searches:
+        folder = review.search(name)
+        folder.mkdir()
+        shutil.copy(DEFINITION, folder)
+    return review
+

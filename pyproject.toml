@@ -1,0 +1,13 @@
+[project]
+name = "doxo"
+version = "0.1.0"
+description = "A repeatable, auditable literature search for one research question: one command, one subcommand per stage."
+requires-python = ">=3.11"
+license = "MIT"
+
+[project.scripts]
+doxo = "doxo.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<2"]
+build-backend = "uv_build"
