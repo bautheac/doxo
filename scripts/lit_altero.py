@@ -33,7 +33,9 @@ its shortlist row, keeping any other field and Extra line the user added, and an
 creator who is not an author (editor, translator and so on). A dry run shows
 the old and new value of each field it would change, shortened.
 Where two works are marked as one (merged_into), only one is a target, and neither a
-second item for it nor a change to the later one's item is made.
+second item for it nor a change to the later one's item is made. Where several searches
+have such a work, the one item it has in the library follows the row that speaks for it
+across them, tags and PDF included, and keeps its own lit-id.
 An item whose lit-id is on no search's shortlist (a record since merged or
 removed) is reported and left untouched.
 """
@@ -205,6 +207,25 @@ def collection_items(coll):
     return have
 
 
+def items_followed(have, combined, merged):
+    """{lit-id of each item to bring in line: the shortlist row it follows}. The rest are left
+    as they are: unknown, excluded, or a second item of a work."""
+    followed = {}
+    for w in combined.works:
+        if shortlist.excluded(w):
+            continue
+        if w["id"] in combined.shared:
+            # One item: under the speaking row's ID, else the first ID, else another of the work's.
+            first = first_of(merged, w["id"])
+            mine = [i for i in have if i in combined.by_id and first_of(merged, i) == first]
+            lid = min(mine, key=lambda i: (i != w["id"], i != first, i), default=None)
+        else:
+            lid = w["id"] if w["id"] in have else None
+        if lid:
+            followed[lid] = w
+    return followed
+
+
 class Change(NamedTuple):
     lid: str
     item: dict  # as read
@@ -257,20 +278,21 @@ def plan(d, name):
         print("reusing collection", coll)
     have = collection_items(coll) if coll else {}
 
+    merged = merged_ids(d)
+    followed = items_followed(have, combined, merged)
     changes = []
-    excluded = {lid for lid, w in by_id.items() if shortlist.excluded(w)}
-    later = by_id.keys() - {w["id"] for w in ones}
-    left_alone = excluded | later
     for lid, i in have.items():
         if lid not in by_id:
             print(f"unknown lit-id {lid}: item left as is")
-        elif lid in left_alone:
-            print(f"{'excluded' if lid in excluded else 'merged'} work {lid}: item left as is")
-        # A work that only one search has is not retagged: that tag may have been removed by hand.
-        elif changed := change(i, by_id[lid], tags[lid] if lid in combined.shared else []):
-            changes.append(Change(lid, i, *changed))
+        elif lid not in followed:
+            print(f"{'excluded' if shortlist.excluded(by_id[lid]) else 'merged'} work {lid}: item left as is")
+        else:
+            w = followed[lid]
+            # A work that only one search has is not retagged: that tag may have been removed by hand.
+            wanted = tags[w["id"]] if w["id"] in combined.shared else []
+            if changed := change(i, {**w, "id": lid}, wanted):
+                changes.append(Change(lid, i, *changed))
 
-    merged = merged_ids(d)
     in_library = {first_of(merged, lid): lid for lid in have}
     new = []
     for w, reason in targets:
@@ -282,8 +304,8 @@ def plan(d, name):
 
     uploads = []
     for lid, i in have.items():
-        pdf = held.get(lid)  # held lists no unknown lit-id
-        if lid in left_alone or not pdf:
+        pdf = held.get(followed[lid]["id"]) if lid in followed else None
+        if not pdf:
             continue
         # A web link is not a PDF, whatever it points at.
         pdfs = [k["data"] for k in every(f"/items/{i['key']}/children")

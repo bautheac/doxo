@@ -11,10 +11,10 @@ first screen's exclusions and some from its passes.
 import json, random, sys
 
 from shared import search_definition
+from shared.kept_rows import work_id
 
 D = sys.argv[1]
 SAMPLE = search_definition.read(D, "agreement")["agreement"]
-wid = lambda n: f"W{int(n):04d}" if n.isdigit() else n  # a work another search numbered keeps its ID
 
 
 def rows(name):
@@ -30,10 +30,10 @@ def kappa(pairs):
 
 
 second = rows("screening-second.txt")
-title_keep = {wid(n) for r in second if r[0] == "title" for n in r[1:]}
-abstract2 = {wid(r[0]): r[1:] for r in second if r[0] != "title"}
-first_title = {wid(n) for n in open(f"{D}/title_pass.txt").read().split()}
-first_abs = {wid(r[0]): r[1:] for r in rows("screening_decisions.txt")}
+title_keep = {work_id(n) for r in second if r[0] == "title" for n in r[1:]}
+abstract2 = {work_id(r[0]): r[1:] for r in second if r[0] != "title"}
+first_title = {work_id(n) for n in open(f"{D}/title_pass.txt").read().split()}
+first_abs = {work_id(r[0]): r[1:] for r in rows("screening_decisions.txt")}
 
 # Rows marked merged_into stay in: they were works when the sample was drawn.
 works = {w["id"] for w in map(json.loads, open(f"{D}/works.jsonl"))}

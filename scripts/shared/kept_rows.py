@@ -9,11 +9,12 @@ The searches in the folders beside this one share its IDs (docs/adr/0002). A wor
 only another search holds comes into this file under the ID it has there, with what is
 stored of it there, and a new work takes the next number that no search has used. The
 files of other searches are only read. Nothing here gives a work the ID it has in another
-file of the same search.
+file of the same search: there one work can get two IDs, which falls short of ADR 0002.
 
 A DOI, arXiv ID or source ID is evidence that two descriptions are one work. A title is
 weak evidence: it finds a row only where no identifier both carry differs, and it never
-marks two rows as one.
+marks two rows as one. For a work that only another search holds it is weaker still, and
+Kept.by_title asks more of it.
 lit_check.py does not use this (docs/adr/0001).
 """
 import glob
@@ -21,9 +22,10 @@ import itertools
 import json
 import os
 import re
+from typing import NamedTuple
 
 from shared.safe_write import write_jsonl
-from shared.work_identity import arxiv_in_doi, norm_doi, title_key, unversioned
+from shared.work_identity import arxiv_in_doi, norm_doi, surnames, title_key, unversioned
 
 # What a work brings with it from another search. Counts and provenance are this run's own.
 FROM_ELSEWHERE = ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract",
@@ -74,6 +76,11 @@ def blank(value):
 
 def number(wid):
     return int(re.search(r"\d+$", wid)[0])
+
+
+def work_id(token):
+    """The ID a screen or title list names. A bare number is a W ID."""
+    return f"W{int(token):04d}" if token.isdigit() else token
 
 
 def first_of(merged, wid):
@@ -131,11 +138,20 @@ def clash(search, ids):
                 title = title_key(r.get("title"))
                 keys.update(sure_keys(r), [f"title:{title}"] if title else [])
     for wid, by_search in sorted(held.items()):
-        named = [(name, keys) for name, keys in by_search.items() if keys]
-        for (a, ours), (b, theirs) in itertools.combinations(named, 2):
+        with_keys = [(name, keys) for name, keys in by_search.items() if keys]
+        for (a, ours), (b, theirs) in itertools.combinations(with_keys, 2):
             if not ours & theirs:
                 return f"{wid} names different works in {a} and {b}"
     return None
+
+
+class Place(NamedTuple):
+    """Sort key of a work among those that could be reused: the lowest is taken."""
+
+    search: str  # name of the earliest search folder that holds it
+    rank: int    # minus the best RANK on that search's shortlist, 1 if it is on none
+    file: tuple  # file_order of the earliest file there
+    number: int  # of its first ID
 
 
 class Elsewhere:
@@ -144,18 +160,22 @@ class Elsewhere:
     def __init__(self, search):
         merged = merged_ids(search)
         self.rows = {}    # the work's first ID -> its rows
-        self.place = {}   # the work's first ID -> sort key: earliest search, best shortlisted, earliest file
+        self.place = {}   # the work's first ID -> its Place
         self.ids = set()  # every ID in use there
         for s in searches(search):
             if s == search:
                 continue
             name, held = os.path.basename(s), list(rows_with_ids(s))
-            shortlisted = {first_of(merged, r["id"]): -RANK[r["status"]] for _, r in held if r.get("status")}
+            shortlisted = {}  # the work's first ID -> minus the best rank among its rows
+            for _, r in held:
+                if r.get("status"):
+                    wid = first_of(merged, r["id"])
+                    shortlisted[wid] = min(-RANK[r["status"]], shortlisted.get(wid, 0))
             for path, r in held:
                 wid = first_of(merged, r["id"])
                 self.ids.add(r["id"])
                 self.rows.setdefault(wid, []).append(r)
-                place = (name, shortlisted.get(wid, 1), file_order(path), number(wid))
+                place = Place(name, shortlisted.get(wid, 1), file_order(path), number(wid))
                 self.place[wid] = min(place, self.place.get(wid, place))
 
     def stored(self, wid):
@@ -182,8 +202,8 @@ class Kept:
     def __init__(self, path, id_form, keys_of, provenance, held_here=()):
         self.path, self.id_form, self.keys_of, self.provenance = path, id_form, keys_of, provenance
         self.rows, self.by_id, self.by_key = [], {}, {}
-        self.brought = {}  # ID -> a work of another search that has not joined rows
-        self.foreign = set()  # IDs that only another search held when this run began
+        self.waiting = {}  # ID -> a work of another search that has not joined rows
+        self.only_elsewhere = set()  # IDs that only another search held when this run began
         self.noted = {}  # row ID -> the records this run has put in it
         self.moved = dict.fromkeys(COUNTS, 0)
         if os.path.exists(path):
@@ -199,24 +219,24 @@ class Kept:
 
     def _bring(self, held_here):
         """Make the other searches' works findable here."""
-        def named(rows):
+        def keys_naming(rows):
             return {k for r in rows for k in (r["id"], *sure_keys(r), *title_keys(r))}
 
-        here = named(held_here)
+        here = keys_naming(held_here)
         for wid, theirs in self.elsewhere.rows.items():
             row = self.by_id.get(wid)
             if row is None:
-                if here & named(theirs):
+                if here & keys_naming(theirs):
                     continue
-                row = self.by_id[wid] = self.brought[wid] = self.elsewhere.stored(wid)
-                self.foreign.add(wid)
+                row = self.by_id[wid] = self.waiting[wid] = self.elsewhere.stored(wid)
+                self.only_elsewhere.add(wid)
             for r in theirs:
                 self.note(row, r, joins=False)
                 self._index(row, self.keys_of(r))
 
     def _join_rows(self, row):
-        if self.brought.get(row["id"]) is row:
-            del self.brought[row["id"]]
+        if self.waiting.get(row["id"]) is row:
+            del self.waiting[row["id"]]
             self.rows.append(row)
 
     def _index(self, row, keys):
@@ -227,9 +247,9 @@ class Kept:
 
     def _place(self, wid):
         """Sort key: the work of the earlier search first, then the lower number."""
-        if wid in self.foreign:
+        if wid in self.only_elsewhere:
             return self.elsewhere.place[wid]
-        here = (self.name, -RANK["inc"], (0, ""), number(wid))
+        here = Place(self.name, -RANK["inc"], (0, ""), number(wid))
         return min(here, self.elsewhere.place.get(wid, here))
 
     def _hold(self, row):
@@ -257,8 +277,25 @@ class Kept:
 
     def by_title(self, keys, records, taken=()):
         """The first work not in taken that holds one of these title keys and differs from
-        records in no identifier, or None."""
-        return next((w for w in self.matching(keys) if w["id"] not in taken and not self.differs(w, records)), None)
+        records in no identifier, or None. A work that only another search holds must also
+        pass _same_title_elsewhere."""
+        return next((w for w in self.matching(keys) if w["id"] not in taken and not self.differs(w, records)
+                     and (w["id"] not in self.only_elsewhere or self._same_title_elsewhere(w["id"], records))), None)
+
+    def _same_title_elsewhere(self, wid, records):
+        """Whether a shared title is enough to take records for another search's work. A short
+        title needs the same year and no DOI or arXiv ID on either side. Authors, where both
+        sides name any, must have a family name in common; where one side names none, years
+        more than one apart tell the two apart."""
+        theirs = [*self.elsewhere.rows[wid], *self.noted.get(wid, [])]
+        years, their_years = ({r["year"] for r in side if r.get("year")} for side in (records, theirs))
+        if not any(title_keys(r) for r in records):
+            if any(doi_keys(r) for r in (*records, *theirs)) or not years & their_years:
+                return False
+        names, their_names = (set().union(*(surnames(r.get("authors")) for r in side)) for side in (records, theirs))
+        if names and their_names:
+            return bool(names & their_names)
+        return not (years and their_years) or any(abs(a - b) <= 1 for a in years for b in their_years)
 
     def note(self, row, record, joins=True):
         """Remember that record is of this row, so its identifiers find the row from now on."""

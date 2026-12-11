@@ -2,7 +2,8 @@
 """Stage 7: export included works (status inc) to BibTeX. DOIs via Crossref content negotiation; arXiv-only works as @misc.
 One bibliography holds the included works of every search: <search dir> and the search-*
 folders beside it. A work with neither DOI nor arXiv ID takes its hand-made entry from a
-search's manual.bib, the earliest that has one.
+search's manual.bib, the earliest that has one. An entry made under another ID of the same
+work (merged_into) serves it, under the key of the row exported.
 A request that still fails after retries stops the run before <out.bib> is written.
 The head of <out.bib> names the "log" of each search.toml, and each search folder beside it.
 
@@ -13,6 +14,7 @@ Usage:
 import html, os, re, sys
 
 from shared import search_definition, shortlist
+from shared.kept_rows import first_of, merged_ids
 from shared.safe_write import write_text
 from shared.source_fetch import Failed, fetch, in_path, stop_unwritten
 from shared.work_identity import arxiv_in_doi
@@ -49,11 +51,11 @@ def clean_fields(bib):
 
 combined = shortlist.across_searches(D)
 works = [w for w in combined.works if shortlist.included(w)]
-logs, keys_in = [], []
+logs, shortlists = [], []
 for search in combined.searches:
     log = search_definition.read(search, "log")["log"]
     logs.append(log)
-    keys_in.append(os.path.join(os.path.dirname(log), os.path.basename(os.path.abspath(search)), "included.jsonl"))
+    shortlists.append(os.path.join(os.path.dirname(log), os.path.basename(os.path.abspath(search)), "included.jsonl"))
 
 manual = {}
 for search in reversed(combined.searches):  # so that the earliest search's entry stays
@@ -62,6 +64,19 @@ for search in reversed(combined.searches):  # so that the earliest search's entr
             m = re.match(r"% (\S+)\n(@.*)", block, re.S)
             if m:
                 manual[m[1]] = m[2].strip()
+merged = merged_ids(D)
+
+
+def by_hand(wid):
+    """The entry made by hand for wid's work, keyed to wid, or None."""
+    if wid in manual:
+        return manual[wid]
+    first = first_of(merged, wid)
+    other = min((i for i in manual if first_of(merged, i) == first), key=lambda i: (i != first, i), default=None)
+    key = wid.replace("-", "_")
+    return other and re.sub(r"^(@\w+\{)[^,]*,", lambda m: f"{m[1]}{key},", manual[other], count=1)
+
+
 entries, failed = [], []
 for w in works:
     doi = w.get("doi")
@@ -82,8 +97,8 @@ for w in works:
         bib = (f"@misc{{{w['id']},\n  title = {{{w['title']}}},\n  author = {{{authors}}},\n  year = {{{w.get('year') or ''}}},\n"
                + (f"  eprint = {{{w['arxiv']}}},\n  archivePrefix = {{arXiv}},\n" if w.get("arxiv") else f"  doi = {{{doi}}},\n")
                + f"  url = {{{url}}}\n}}")
-    if not bib and w["id"] in manual:
-        entries.append(f"% {w['id']} {w.get('code')}\n{manual[w['id']]}")  # already LaTeX-clean
+    if not bib and (entry := by_hand(w["id"])):
+        entries.append(f"% {w['id']} {w.get('code')}\n{entry}")  # already LaTeX-clean
         continue
     if not bib:
         failed.append(w["id"]); continue
@@ -98,6 +113,6 @@ for w in works:
     bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
     entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
 searched = "search" if len(logs) == 1 else "searches"
-head = f"% Included set of the literature {searched} logged in {', '.join(logs)}\n% Keys are the work ids in {', '.join(keys_in)}\n\n"
+head = f"% Included set of the literature {searched} logged in {', '.join(logs)}\n% Keys are the work ids in {', '.join(shortlists)}\n\n"
 write_text(OUT, head + "\n\n".join(entries) + "\n")
 print(f"{len(entries)} entries; failed: {failed}")

@@ -24,16 +24,17 @@ Each script's header holds its usage line. This file holds what the headers cann
 | --- | --- | --- |
 | `[queries.<name>]` | One query family: `boolean`, `plain` and `arxiv` strings. `lit_expand.py` records the part of `<name>` before the first `_`, so give each family its own | `lit_search.py`, `lit_expand.py` (`plain`) |
 | `from_year` | The seed search asks for nothing published earlier | `lit_search.py` |
+| `[topic_rule]` | `topic`, `ai` and `role`: regular expressions, case ignored. A snowball candidate passes if its title and abstract match `topic`, and `ai` or `role` | `lit_snowball.py` |
 | `semantic_scholar_seeds` | IDs of seed works that OpenAlex lacks, or `[]` | `lit_expand.py` |
 | `tag` | Tag on each library item of a work this search has and does not exclude. Items of a work no other search has are tagged only when created, so a later change does not retag them | `lit_altero.py` |
-| `log` | Path of the search log, named at the head of the bibliography with those of the other searches | `lit_bibtex.py` |
+| `log` | Path of the search log, named at the head of the bibliography with those of the other searches. Keep it beside the search folders: the head's paths to each `included.jsonl` are built from the log's folder | `lit_bibtex.py` |
 | `[agreement]` | How the second screener's sample was drawn. Add it once there is one | `lit_agreement.py` |
 
 ## Starting a new search
 
-1. Make `docs/research/search-<date>/` and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year` and the queries, set `semantic_scholar_seeds = []`, and delete `[agreement]`.
+1. Make `docs/research/search-<date>/` and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year`, the queries and `[topic_rule]`, set `semantic_scholar_seeds = []`, and delete `[agreement]`.
 2. Run steps 1 and 2 above, then screen by hand into `screening_decisions.txt`.
-3. Write the included IDs to `seeds-1.txt` and run step 3. Put any seed it prints as unresolved in OpenAlex into `semantic_scholar_seeds`. The topic rule in `lit_snowball.py` (`TOPIC`, `AI`, `ROLE`) is written for the current research question: a search on another question needs its own.
+3. Write the included IDs to `seeds-1.txt` and run step 3. Put any seed it prints as unresolved in OpenAlex into `semantic_scholar_seeds`.
 4. Run step 5, `lit_add.py`, **before** step 4: `lit_expand.py` reads `included.jsonl`, which only `lit_add.py` creates.
 5. Run step 4, screen, and run step 5 again. Then go on from step 6.
 
@@ -41,10 +42,12 @@ Each script's header holds its usage line. This file holds what the headers cann
 
 The searches are the `search-*` folders that sit side by side, and they share one set of work IDs ([ADR 0002](../docs/adr/0002-one-id-space-across-searches.md)). So a folder of that name beside them is taken for a search: put a scratch copy elsewhere, and copy all the search folders into it, or it numbers works as if the others did not exist.
 
-- Steps 2 to 4 give a paper another search holds, in any of its files, the ID and stored values it has there; the row goes into this search's file for screening. A new paper takes the next number no search has used. The other searches' files are only read.
-- A title screen or seed list names such a paper by its whole ID (`E-0042`), which a bare number does not.
-- `hand.jsonl` is numbered by hand: give a paper any search holds that ID, and a new one an `H-####` that no search's files use.
-- Each search has its own screens and `included.jsonl`. Steps 8 and 9 read them all: a work is included if any search includes it, and its row comes from the earliest search that does. To drop a work, set `exc` in every shortlist that has it.
+- Steps 2 to 4 give a work another search holds, in any of its files, the ID and stored values it has there; the row goes into this search's file for screening. A new work takes the next number no search has used. The other searches' files are only read.
+- A title alone finds another search's work only where it is long, or short with the same year and no DOI or arXiv ID on either side, and only where no family name or, with no authors to compare, no year within one tells the two apart. A work this misses gets a second ID: set `merged_into` on its row.
+- A title screen or seed list names such a work by its whole ID (`E-0042`), which a bare number does not.
+- `hand.jsonl` is numbered by hand: give a work any search holds that ID, and a new one an `H-####` that no search's files use.
+- Each search has its own screens and `included.jsonl`. Steps 8 and 9 read them all: a work is included if any search includes it, and its row comes from the earliest search that does. To drop a work, set `exc` in every shortlist that has it. `lit_add.py` says when its screens and another search's shortlist disagree on excluding a work.
+- An access route that any search records counts for the work in every one: steps 5 and 6 copy it instead of looking one up, and steps 7 and 9 judge by it. No stage writes to another search's files.
 - A PDF in one search's `fulltext/` serves them all.
 - Steps 8 and 9 stop, writing nothing, if one ID names two different works, and `lit_check.py` reports it.
 

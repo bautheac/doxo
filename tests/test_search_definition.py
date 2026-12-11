@@ -2,7 +2,7 @@
 
 Each test runs a whole stage on a small search directory, with the network faked.
 """
-import unittest
+import json, unittest
 
 from fake_network import Library, Response, SearchDir, offline, run, work, write
 
@@ -81,6 +81,39 @@ class Expand(Another):
         self.assertEqual([r.params["query.bibliographic"] for r in asked if "crossref" in r.url],
                          ["tides and the moon"] * 2)  # SSRN, then NBER
         self.assertIn('"via": ["ssrn:Q1", "nber:Q1"]', (self.dir / "expand.jsonl").read_text())
+
+
+class Snowball(Another):
+    def setUp(self):
+        super().setUp()
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Tides", "openalex": "WSEED"}])
+        (self.dir / "seeds-1.txt").write_text("W0001\n")
+        self.args = [str(self.dir), "1", str(self.dir / "seeds-1.txt")]
+
+    def test_the_topic_rule_is_the_definition_s(self):
+        titles = {"W1": "Spring TIDES and the Moon", "W2": "Tides and the sun", "W3": "Tides that predict harbours",
+                  "W4": "Analyst reports and language models"}
+
+        def serve(request):
+            if request.url.endswith("/works/WSEED"):
+                return Response({"referenced_works": list(titles)})
+            if request.params["filter"].startswith("cites:"):
+                return Response({"results": [], "meta": {}})
+            return Response({"results": [{"id": i, "title": t} for i, t in titles.items()]})
+
+        with (self.dir / "search.toml").open("a") as f:
+            f.write("[topic_rule]\ntopic = 'tide'\nai = '\\bmoon\\b'\nrole = 'predict'\n")
+
+        run("lit_snowball.py", self.args, serve)
+
+        passed = {r["openalex"]: r["passes_rule"] for r in map(json.loads, open(self.dir / "snowball-1.jsonl"))}
+        self.assertEqual(passed, {"W1": True, "W2": False, "W3": True, "W4": False})
+
+    def test_a_definition_with_no_topic_rule_stops_before_any_request(self):
+        with self.assertRaises(SystemExit) as stopped:
+            run("lit_snowball.py", self.args, offline)
+
+        self.assertIn("lacks topic_rule", str(stopped.exception.code))
 
 
 class LibrarySync(Another):

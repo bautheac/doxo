@@ -23,6 +23,11 @@ def title_key(title):
     return norm(title)[:120]
 
 
+def surnames(authors):
+    """The family names among authors, each written "Given Family" or "Family, Given"."""
+    return {words[-1] for a in authors or [] if (words := norm(a.split(",")[0]).split())}
+
+
 def norm_doi(doi):
     """A DOI bare and lower case, or None."""
     doi = (doi or "").strip().lower()

@@ -4,6 +4,7 @@ A stage reads it before it asks anything or writes anything. scripts/README.md
 describes the keys.
 """
 import os
+import re
 import sys
 import tomllib
 
@@ -22,3 +23,17 @@ def read(search, *needed):
     if missing:
         sys.exit(f"{path} lacks {', '.join(missing)}")
     return definition
+
+
+def topic_rule(search):
+    """The patterns of [topic_rule], compiled to ignore case: (topic, ai, role). Exits if one
+    is missing or is no regular expression."""
+    rule = read(search, "topic_rule")["topic_rule"]
+    path, names = os.path.join(search, "search.toml"), ("topic", "ai", "role")
+    missing = [f"topic_rule.{k}" for k in names if k not in rule]
+    if missing:
+        sys.exit(f"{path} lacks {', '.join(missing)}")
+    try:
+        return tuple(re.compile(rule[k], re.I) for k in names)
+    except re.error as e:
+        sys.exit(f"{path}: topic_rule: {e}")

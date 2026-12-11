@@ -202,6 +202,79 @@ class Expanding(Searches):
                          {"W0001": "10.2139/1", "E-0005": "10.2139/5", "E-0006": "10.2139/6"})
 
 
+class TitleAlone(Searches):
+    """The first search holds W0001, known by an OpenAlex ID only. The second finds a paper
+    of the same title that carries a DOI."""
+
+    def first_holds(self, title, **extra):
+        write(self.first / "works.jsonl", [{"id": "W0001", "title": title, "year": 2019, "authors": ["Old Author"],
+                                            "openalex": "WOLD", "doi": None, "arxiv": None, "venue": None, **extra}])
+        write(self.second / "works.jsonl", [{"id": "W0002", "title": "Seed", "openalex": "WSEED2"}])
+        write(self.second / "included.jsonl", [])
+
+    def expand(self, title, authors=("New Person",), year=2025):
+        def serve(request):
+            if request.url.endswith("api.crossref.org/works"):
+                ssrn = request.params["filter"] == "prefix:10.2139"
+                names = [dict(zip(("given", "family"), a.split())) for a in authors]
+                return Response({"message": {"items": [
+                    {"title": [title], "DOI": "10.2139/new", "author": names,
+                     "issued": {"date-parts": [[year]]}}] if ssrn else []}})
+            if request.url.endswith("/paper/batch"):
+                return Response([])
+            if request.url.endswith("/papers/"):
+                return Response({"recommendedPapers": []})
+            return Response({}, 404)
+
+        toml = self.second / "search.toml"
+        toml.write_text(toml.read_text().replace('["W0035", "W0047", "W1141"]', "[]"))
+        run("lit_expand.py", [str(self.second)], serve)
+        return {i: r["doi"] for i, r in rows(self.second / "expand.jsonl").items()}
+
+    def test_a_short_title_does_not_give_another_search_s_id_to_a_new_paper(self):
+        self.first_holds("Financial Analysts")
+
+        self.assertEqual(self.expand("Financial Analysts"), {"E-0001": "10.2139/new"})
+
+    def test_a_long_title_with_other_authors_is_another_paper(self):
+        self.first_holds(KNOWN)
+
+        self.assertEqual(self.expand(KNOWN), {"E-0001": "10.2139/new"})
+
+    def test_a_long_title_with_an_author_in_common_is_the_same_paper_years_apart(self):
+        self.first_holds(KNOWN)
+
+        self.assertEqual(self.expand(KNOWN, authors=("Old Author", "New Person")), {"W0001": "10.2139/new"})
+
+    def test_a_long_title_with_no_authors_to_compare_needs_years_close_together(self):
+        self.first_holds(KNOWN)
+
+        self.assertEqual(self.expand(KNOWN, authors=()), {"E-0001": "10.2139/new"})
+
+    def test_a_short_title_and_year_do_not_join_another_search_s_work_of_other_authors(self):
+        self.first_holds("Financial Analysts")
+
+        self.merge(self.second, record(1, title="Financial Analysts", doi=None, year=2019, authors=["New Person"]))
+
+        self.assertEqual(rows(self.second / "works.jsonl")["W0003"]["authors"], ["New Person"])
+
+    def test_a_snowball_candidate_of_the_same_long_title_and_other_authors_is_new(self):
+        self.first_holds(KNOWN, openalex=None, s2="S2OLD")
+        (self.second / "seeds-1.txt").write_text("W0002\n")
+
+        def serve(request):
+            if request.url.endswith("/works/WSEED2"):
+                return Response({"referenced_works": ["WNEW"]})
+            if request.params["filter"].startswith("cites:"):
+                return Response({"results": [], "meta": {}})
+            return Response({"results": [{"id": "WNEW", "title": KNOWN, "publication_year": 2025,
+                                          "authorships": [{"author": {"display_name": "New Person"}}]}]})
+
+        run("lit_snowball.py", [str(self.second), "1", str(self.second / "seeds-1.txt")], serve)
+
+        self.assertEqual(sorted(rows(self.second / "snowball-1.jsonl")), ["S1-0001"])
+
+
 def preprint(n):
     """A record whose work needs no request to be added or exported."""
     return record(n, doi=None, arxiv=f"2501.0000{n}", abstract="An abstract.")
@@ -279,7 +352,7 @@ class Bibliography(Screened):
         self.assertIn("@book{W0001,", text)
         self.assertIn("@book{W0009,", text)
 
-    def test_the_data_check_misses_a_work_of_either_search(self):
+    def test_the_data_check_reports_a_work_of_the_second_search_the_bibliography_lacks(self):
         self.export(self.first)
         self.run_second()
 
@@ -381,6 +454,116 @@ class LibrarySync(Screened):
         self.sync()
 
         self.assertEqual(self.items()["W0002"], before)
+
+
+class ExcludedUnderItsFirstId(Screened):
+    """The first search's W0001 reached the library. The second includes W0002, marked as the
+    same work, and the first then excludes it."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.first / "included.jsonl", [work("W0001", access_route="none found")])
+        write(self.first / "works.jsonl", [{"id": "W0001", "title": "Title of W0001", "doi": "10.1/w0001"},
+                                           {"id": "W0002", "title": "As published", "merged_into": "W0001"}])
+        self.sync(self.first)
+        write(self.first / "included.jsonl", [work("W0001", status="exc", code="E1", access_route="none found")])
+        write(self.second / "works.jsonl", [{"id": "W0002", "title": "As published", "merged_into": "W0001"}])
+        write(self.second / "included.jsonl",
+              [work("W0002", title="As published", doi="10.1/published", access_route="none found")])
+
+    def test_the_item_takes_the_included_row_its_tag_and_its_pdf_and_keeps_its_id(self):
+        self.pdf(self.second, "W0002", 2)
+
+        self.sync()
+
+        self.assertEqual(list(self.items()), ["W0001"])
+        item = self.items()["W0001"]
+        self.assertEqual((item["title"], item["extra"], [t["tag"] for t in item["tags"]]), (
+            "As published", "lit-id: W0001\nlit-status: inc I1",
+            ["lit-search-2026-12-10", "needs-fulltext", "lit-search-2027-03-01"]))
+        self.assertEqual([d["filename"] for d in self.library.items.values() if d.get("md5")], ["W0002.pdf"])
+        self.assertIn("items synced 0", self.sync())
+
+    def test_an_entry_made_by_hand_under_the_first_id_serves_the_work(self):
+        write(self.second / "included.jsonl", [work("W0002", title="As published", doi=None)])
+        (self.first / "manual.bib").write_text("% W0001\n@book{W0001,\n  author = {Ada Lovelace}\n}\n")
+
+        text = self.export()
+
+        self.assertIn("% W0002 I1\n@book{W0002,\n  author = {Ada Lovelace}\n}\n", text)
+        self.assertEqual(check(self.root), ([], 1))
+
+
+class AccessRoutes(Screened):
+    """The first search's shortlist has a route set by hand for W0001."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.first / "included.jsonl",
+              [work("W0001", access_route="ACL Anthology", oa_url="https://example.org/1.pdf")])
+        write(self.second / "works.jsonl", [{"id": "W0001", "title": "Title of W0001", "doi": "10.1/w0001"}])
+
+    def route(self):
+        w = rows(self.second / "included.jsonl")["W0001"]
+        return w["access_route"], w["oa_url"]
+
+    def test_adding_the_work_to_another_search_takes_the_route_and_asks_nothing(self):
+        (self.second / "screening_decisions.txt").write_text("1 inc I1\n")
+
+        run("lit_add.py", [str(self.second)], offline)
+
+        self.assertEqual(self.route(), ("ACL Anthology", "https://example.org/1.pdf"))
+
+    def test_the_lookup_takes_the_route_too(self):
+        write(self.second / "included.jsonl", [work("W0001", access_route="none found")])
+
+        run("lit_access.py", [str(self.second)], offline)
+
+        self.assertEqual(self.route(), ("ACL Anthology", "https://example.org/1.pdf"))
+
+    def test_the_inbox_and_the_sync_agree_that_it_needs_no_copy(self):
+        write(self.second / "included.jsonl", [work("W0001", access_route="none found")])
+        (self.second / "fulltext" / "inbox").mkdir(parents=True)
+
+        for folder in (self.first, self.second):
+            with self.subTest(folder.name):
+                (folder / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
+                self.assertEqual(run("lit_inbox.py", [str(folder)], offline), "still missing: none\n")
+        self.assertIn("targets=0", self.sync(None, "--dry-run"))
+
+
+class Disagreements(Screened):
+    def test_adding_a_work_another_search_excludes_says_so(self):
+        write(self.first / "included.jsonl", [work("W0001", status="exc", code="E1", doi=None, arxiv="2501.00001")])
+        self.merge(self.second, preprint(1))
+        (self.second / "screening_decisions.txt").write_text("1 inc I1\n")
+
+        printed = run("lit_add.py", [str(self.second)], offline)
+
+        self.assertIn("W0001: excluded in search-2026-12-10, inc here: it counts as inc", printed)
+
+    def test_excluding_a_work_another_search_includes_says_so(self):
+        self.merge(self.second, preprint(1), preprint(3))
+        (self.second / "screening_decisions.txt").write_text("1 exc E1\n3 inc I1\n")
+
+        printed = run("lit_add.py", [str(self.second)], offline)
+
+        self.assertIn("W0001: inc in search-2026-12-10, excluded here: it counts as inc", printed)
+
+
+class ReusedIds(Searches):
+    def test_a_work_counts_as_shortlisted_by_its_best_row(self):
+        write(self.first / "works.jsonl", [
+            {"id": "W0001", "title": "As merged", "doi": "10.1/x"},
+            {"id": "W0002", "title": "Merged by hand", "merged_into": "W0001"}])
+        write(self.first / "expand.jsonl", [{"id": "E-0004", "title": "Judged apart", "doi": "10.1/x"}])
+        write(self.first / "included.jsonl", [
+            work("W0001", doi="10.1/x"), work("E-0004", status="unres", doi="10.1/x"),
+            work("W0002", status="exc", doi=None)])
+
+        self.merge(self.second, record(1, doi="10.1/x"))
+
+        self.assertEqual(rows(self.second / "works.jsonl")["W0001"]["found_by"], ["openalex:Q1"])
 
 
 class FullText(Screened):
