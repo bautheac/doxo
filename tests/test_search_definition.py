@@ -4,7 +4,7 @@ Each test runs a whole stage on a small search directory, with the network faked
 """
 import json, unittest
 
-from fake_network import Library, Response, SearchDir, offline, run, work, write
+from fake_network import Library, Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
 
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -29,7 +29,15 @@ class Another(SearchDir):
         (self.dir / "search.toml").write_text(ANOTHER)
 
 
-class SeedSearch(Another):
+class SeedSearch(unittest.TestCase):
+    """The seed search of a Search that shares nothing with the current one, through `doxo search`."""
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review; its Search holds ANOTHER definition."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
+        (self.dir / "search.toml").write_text(ANOTHER)
+
     def test_the_queries_and_years_sent_are_the_definition_s(self):
         asked = {}
 
@@ -39,7 +47,7 @@ class SeedSearch(Another):
                 return Response(EMPTY_FEED)
             return Response({"results": [], "meta": {"count": 0}, "total": 0})
 
-        run("lit_search.py", [str(self.dir)], serve)
+        run_doxo(["search", self.dir.name], self.review.root, serve)
 
         openalex, s2 = asked["api.openalex.org"], asked["api.semanticscholar.org"]
         self.assertEqual((openalex["search"], openalex["filter"]),
@@ -53,10 +61,10 @@ class SeedSearch(Another):
         (self.dir / "search.toml").unlink(missing_ok=True)
         (self.dir / "records.jsonl").write_text("earlier\n")
 
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_search.py", [str(self.dir)], offline)
+        printed, code = run_doxo(["search", self.dir.name], self.review.root, offline)
 
-        self.assertIn("search.toml", str(stopped.exception.code))
+        self.assertEqual(code, 1)
+        self.assertIn("search.toml", printed)
         self.assertEqual((self.dir / "records.jsonl").read_text(), "earlier\n")
 
 
