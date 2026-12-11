@@ -20,14 +20,23 @@ def record(title, **extra):
             "abstract": "", "authors": ["Ada Lovelace"], **extra}
 
 
-class Inbox(SearchDir):
+class Inbox(unittest.TestCase):
+    """`doxo inbox` on a throwaway Review: what a PDF's first pages must say to be filed."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def filed(self, title, page):
         """Whether the inbox files a PDF whose first page reads as page, for a work of that title."""
         write(self.dir / "included.jsonl", [work("W0001", title=title, access_route="none found")])
         inbox = self.dir / "fulltext" / "inbox"
         inbox.mkdir(parents=True)
         (inbox / "download.pdf").write_text(f"%PDF\n{page}")
-        run("lit_inbox.py", [str(self.dir)], offline)
+        run_doxo(["inbox", self.SEARCH], self.review.root, serve=offline)
         return (self.dir / "fulltext" / "W0001.pdf").exists()
 
     def test_a_title_extracted_with_ligatures_is_filed(self):

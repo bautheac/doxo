@@ -37,6 +37,7 @@ STAGES = (
     ("expand", "expand", "look up the sources the earlier stages left out of one Search, keeping every earlier row, its ID and its values"),
     ("add", "add", "append the works one Search's screens judge eligible to its shortlist, creating that shortlist for a new Search"),
     ("access", "access", "look up an open-access route for each included work of one Search, leaving every route already settled, including one set by hand, as it is"),
+    ("inbox", "inbox", "file one Search's hand-downloaded PDFs under their work IDs, only where a PDF's first pages identify the work, removing exact byte duplicates and leaving every other file in the inbox"),
     ("agreement", "agreement", "report how far one Search's second screener agrees with the first screen"),
     ("check", "check", "check that the committed search data of the Review agrees with itself"),
 )

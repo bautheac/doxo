@@ -50,14 +50,30 @@ class WhichWorksNeedACopy(SearchDir):
         self.assertEqual([r.split("\t")[0] for r in rows], ["W0001", "W0002"])
 
     def test_inbox_files_only_works_that_need_a_copy(self):
+        """The stage takes a Search name, so it runs on a Review holding setUp's rows and copies."""
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [
+            shortlisted("W0001", access_route="none found"),
+            shortlisted("W0002", status="unres", access_route="Unpaywall (publisher)"),
+            shortlisted("W0003", status="exc", code="E2", access_route="none found"),
+            shortlisted("W0004", status="exc", code="E2", access_route="arXiv"),
+            shortlisted("W0005", access_route="arXiv"),
+            shortlisted("W0006", access_route="none found"),
+        ])
+        fulltext = search / "fulltext"
+        inbox = fulltext / "inbox"
+        inbox.mkdir(parents=True)
+        for wid in ("W0004", "W0006"):
+            (fulltext / f"{wid}.pdf").write_text(pdf(wid))
         for wid in ("W0001", "W0002", "W0003"):
-            (self.fulltext / "inbox" / f"download-{wid}.pdf").write_text(pdf(wid))
+            (inbox / f"download-{wid}.pdf").write_text(pdf(wid))
 
-        printed = run("lit_inbox.py", [str(self.dir)], offline)
+        printed = run_doxo(["inbox", "search-2026-12-10"], review.root, serve=offline).printed
 
-        self.assertEqual(sorted(p.name for p in self.fulltext.glob("*.pdf")),
+        self.assertEqual(sorted(p.name for p in fulltext.glob("*.pdf")),
                          ["W0001.pdf", "W0002.pdf", "W0004.pdf", "W0006.pdf"])
-        self.assertEqual([p.name for p in (self.fulltext / "inbox").iterdir()], ["download-W0003.pdf"])
+        self.assertEqual([p.name for p in inbox.iterdir()], ["download-W0003.pdf"])
         self.assertIn("still missing: none", printed)
 
     def test_library_gets_no_excluded_work(self):
@@ -91,7 +107,16 @@ class WhichWorksNeedACopy(SearchDir):
         self.assertEqual([json.loads(l) for l in (search / "included.jsonl").read_text().splitlines()], rows)
 
 
-class Inbox(SearchDir):
+class Inbox(unittest.TestCase):
+    """`doxo inbox` on a throwaway Review: a file it cannot read is reported, the rest still filed."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_files_it_cannot_read_are_reported_and_the_rest_still_filed(self):
         write(self.dir / "included.jsonl", [shortlisted("W0001", access_route="none found")])
         inbox = self.dir / "fulltext" / "inbox"
@@ -100,7 +125,7 @@ class Inbox(SearchDir):
         (inbox / "b-folder").mkdir()
         (inbox / "c-paper.pdf").write_text(pdf("W0001"))
 
-        printed = run("lit_inbox.py", [str(self.dir)], offline)
+        printed = run_doxo(["inbox", self.SEARCH], self.review.root, serve=offline).printed
 
         self.assertTrue((self.dir / "fulltext" / "W0001.pdf").exists())
         self.assertEqual(sorted(p.name for p in inbox.iterdir()), ["a-login-page.pdf", "b-folder"])

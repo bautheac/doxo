@@ -136,13 +136,18 @@ class Copies(Merged):
 
     def test_the_inbox_files_nothing_under_the_later_id(self):
         self.shortlist(first(access_route="arXiv"), later(access_route="none found"))
-        inbox = self.dir / "fulltext" / "inbox"
+        # The stage takes a Search name, so the files this folder holds go into a Review's Search.
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        for name in ("works.jsonl", "included.jsonl"):
+            (search / name).write_bytes((self.dir / name).read_bytes())
+        inbox = search / "fulltext" / "inbox"
         inbox.mkdir(parents=True)
         (inbox / "download.pdf").write_text(f"%PDF\n{OTHER} Ada Lovelace")
 
-        run("lit_inbox.py", [str(self.dir)], offline)
+        run_doxo(["inbox", "search-2026-12-10"], review.root, serve=offline)
 
-        self.assertFalse((self.dir / "fulltext" / "W0002.pdf").exists())
+        self.assertFalse((search / "fulltext" / "W0002.pdf").exists())
 
 
 class AnyDescription(Merged):
@@ -150,11 +155,19 @@ class AnyDescription(Merged):
     and is filed under the first work's ID."""
 
     def inbox(self, title):
-        inbox = self.dir / "fulltext" / "inbox"
+        """`doxo inbox` on a Review holding this folder's works and shortlist, with a PDF whose page
+        reads as `title` in its inbox. Returns the PDFs left under fulltext/."""
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        for name in ("works.jsonl", "included.jsonl"):
+            (search / name).write_bytes((self.dir / name).read_bytes())
+        inbox = search / "fulltext" / "inbox"
         inbox.mkdir(parents=True)
         (inbox / "download.pdf").write_text(f"%PDF\n{title} Ada Lovelace")
-        run("lit_inbox.py", [str(self.dir)], offline)
-        return sorted(p.name for p in (self.dir / "fulltext").glob("*.pdf"))
+
+        run_doxo(["inbox", "search-2026-12-10"], review.root, serve=offline)
+
+        return sorted(p.name for p in (search / "fulltext").glob("*.pdf"))
 
     def versions(self, title):
         def serve(request):

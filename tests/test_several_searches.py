@@ -689,7 +689,8 @@ class AccessRoutes(Screened):
         for folder in (self.first, self.second):
             with self.subTest(folder.name):
                 (folder / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
-                self.assertEqual(run("lit_inbox.py", [str(folder)], offline), "still missing: none\n")
+                self.assertEqual(run_doxo(["inbox", folder.name], self.root, offline).printed,
+                                 "still missing: none\n")
         self.assertIn("targets=0", self.sync(None, "--dry-run"))
 
 
@@ -741,7 +742,7 @@ class FullText(Screened):
     def test_version_hunting_and_the_inbox_leave_the_work_alone(self):
         (self.second / "fulltext" / "inbox").mkdir(parents=True)
 
-        printed = run("lit_inbox.py", [str(self.second)], offline)
+        printed = run_doxo(["inbox", self.second.name], self.root, offline).printed
 
         self.assertEqual(printed, "still missing: W0003\n")
 
