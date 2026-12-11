@@ -17,11 +17,13 @@ stores and the install route are checked over the docs and the package, because 
 and `.githooks/pre-commit` are this repository's own tooling, and the spec lets a hook keep a default
 path to the file it scans.
 
-`src/doxo/` is in the pointer check as far as its docstrings go: one stop line still names the deleted
-file, and what a stage prints is output, which a docs ticket may not change. `tests/fixtures/search.toml`
-is exempt for the same reason it still holds old script names: it is fixture data, not documentation.
+`src/doxo/` is in the pointer check whole: a stop line is output, but it is still a pointer, and the
+last one that named the deleted file was corrected when the old layout went away. The tests are checked
+too, for a pointer of their own and for any path into the scripts folder: a test runs `doxo` in this
+process, and nothing runs a stage as a file again. `tests/fixtures/search.toml` is exempt because it is
+fixture data, not documentation, and its comments keep the old script names as part of that data.
 """
-import ast, os, pathlib, re, unittest
+import os, pathlib, re, unittest
 
 from fake_network import ENV, offline, run_doxo
 
@@ -193,6 +195,32 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
                 self.assertTrue(text[:match.start()].endswith("Uploaded by "),
                                 f"{path.name} names {match.group()} as a stage")
 
+    def test_no_test_refers_to_a_stage_script(self):
+        """The tests run the `doxo` command, and nothing reaches a stage by path any more.
+
+        The suite used to run each stage as a file under the scripts folder. `doxo` in this process is
+        the only way to run a stage now, for a researcher and for a test alike, so a test naming a path
+        there would bring the deleted layout back. The folder is forbidden by name too, because that is
+        how the old helper reached it. `tests/fixtures/search.toml` is not a test: it keeps old script
+        names in its comments as fixture data.
+        """
+        for path in sorted((ROOT / "tests").rglob("*.py")):
+            if path == OWN:  # this file forbids these names, so it has to spell them out
+                continue
+            text = path.read_text()
+            for gone in ("scripts/", "SCRIPTS"):
+                lines = [f"{path.name}:{n}" for n, line in enumerate(text.splitlines(), 1) if gone in line]
+                self.assertFalse(lines, f"{path.relative_to(ROOT)} names the scripts folder at {lines}")
+            for match in re.finditer(r"lit_\w+\.py", text):
+                self.assertTrue(text[:match.start()].endswith("Uploaded by "),
+                                f"{path.name} names {match.group()} as a stage")
+
+    def test_the_scripts_folder_holds_only_this_repository_s_tooling(self):
+        """The stages left the scripts folder for good. What is there now is this repository's own tooling,
+        and a stage script put back there fails this check by name."""
+        self.assertEqual(sorted(p.name for p in (ROOT / "scripts").iterdir()),
+                         ["check.sh", "pr-review.sh", "secret_scan.py"])
+
 
 class LinksResolve(unittest.TestCase):
     """Every link a reader can follow out of the README and the protocol goes somewhere."""
@@ -218,11 +246,11 @@ class LinksResolve(unittest.TestCase):
                 continue
             self.assertNotIn("scripts/README", path.read_text(encoding="utf-8", errors="replace"),
                              f"{path.relative_to(ROOT)} points at a deleted file")
-        # In the package only its docstrings are instructions: a stage's stop line is output, and the
-        # ticket forbids changing what a stage prints.
+        # In the package the whole file is checked, not only its docstrings: a stage's stop line is a
+        # pointer too, and the last one that named the deleted file was corrected when the scripts went.
         for path in sorted(PACKAGE.glob("*.py")):
-            doc = ast.get_docstring(ast.parse(path.read_text())) or ""
-            self.assertNotIn("scripts/README", doc, f"{path.name}'s docstring points at a deleted file")
+            text = path.read_text()
+            self.assertNotIn("scripts/README", text, f"{path.name} points at a deleted file")
 
 
 if __name__ == "__main__":

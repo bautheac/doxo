@@ -78,9 +78,9 @@ class Figures(unittest.TestCase):
         self.assertIn("abstract: n=2", printed)
 
     def test_the_report_is_the_old_script_s_lines_for_the_same_files(self):
-        """Every line, in order, as `python3 scripts/lit_agreement.py <dir>` printed them at the
-        integration tip for these files: the figures, both kinds of disagreement, and the blank-free
-        tail. The script is gone; what it printed is the contract this stage must keep."""
+        """Every line, in order, as the agreement stage printed them at the integration tip for these
+        files: the figures, both kinds of disagreement, and the blank-free tail. The script is gone;
+        what it printed is the contract this stage must keep."""
         review = throwaway_review(self, "search-2026-12-10")
         search = review.search("search-2026-12-10")
         sampled(search, '[agreement]\nrandom_seed = 7\nabstract = 3\ntitle_excluded = 3\n'

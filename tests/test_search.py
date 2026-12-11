@@ -105,10 +105,10 @@ class WrittenBytes(unittest.TestCase):
     """What the stage leaves behind, byte for byte, for one Search and these answers."""
 
     def test_the_lines_and_files_are_the_old_script_s(self):
-        """Every printed line and written byte `python3 scripts/lit_search.py <dir>` left at the
-        integration tip for this Search and these answers. The script is gone; what it wrote is the
-        contract, including the OpenAlex row that says failed:500 because its second page did not
-        answer, and the arXiv hit published before from_year and so dropped."""
+        """Every printed line and written byte the seed-search stage left at the integration tip for
+        this Search and these answers. The script is gone; what it wrote is the contract, including
+        the OpenAlex row that says failed:500 because its second page did not answer, and the arXiv
+        hit published before from_year and so dropped."""
         review = golden(self)
         search = review.search(NAME)
 

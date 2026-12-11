@@ -1,9 +1,9 @@
 """`doxo check` reports a bibliography that does not hold a real entry for each included work, and
 every other way a Review's committed data disagrees with itself.
 
-The checker's tests, moved off `scripts/lit_check.py` onto the `doxo` command with their assertions
-unchanged, plus the exit codes the script never had. What a Review config must hold, and what it
-points the checker at, is in tests/test_review.py.
+The checker's tests, moved onto the `doxo check` command with their assertions unchanged, plus the exit
+codes the script never had. What a Review config must hold, and what it points the checker at, is in
+tests/test_review.py.
 """
 import unittest
 

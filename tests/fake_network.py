@@ -7,19 +7,17 @@ faked below its redirect and error handling, so those run for real. Importing
 are not reached.
 
 pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
-Anything else is unreadable. Library is an in-memory Altero for lit_altero.py.
+Anything else is unreadable. Library is an in-memory Altero for `doxo sync`.
 
-run(script, args, serve) runs an old stage script; run_doxo(argv, cwd, serve) runs the
-`doxo` command in this process, from a folder of the test's choosing, and returns what
-it printed and its exit code. Both install the same offline world, faked(serve).
-throwaway_review(case, ...) builds the throwaway Review those runs work on.
+run_doxo(argv, cwd, serve) runs the `doxo` command in this process, from a folder of the test's
+choosing, and returns what it printed and its exit code. It installs the offline world with
+faked(serve). throwaway_review(case, ...) builds the throwaway Review those runs work on.
 """
-import collections, contextlib, email.message, hashlib, importlib, io, json, os, pathlib, runpy, shutil, sys, tempfile, time, types, unittest
+import collections, contextlib, email.message, hashlib, importlib, io, json, os, pathlib, shutil, sys, tempfile, time, types
 import urllib.parse, urllib.request, urllib.response
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SCRIPTS = ROOT / "scripts"
 DEFINITION = pathlib.Path(__file__).parent / "fixtures/search.toml"
 # Distinct values, so a test can assert that none is ever printed.
 ENV = {name: f"SECRET-{name}" for name in (
@@ -62,7 +60,7 @@ class PdfReader:
 
 
 class Library:
-    """An in-memory Altero, as far as lit_altero.py uses it. items maps each key to that item's data.
+    """An in-memory Altero, as far as `doxo sync` uses it. items maps each key to that item's data.
 
     Listings are paged as Zotero pages them: 25 unless limit asks for more, never over 100.
     A PUT replaces the item and is refused (412) if the item changed since the version it names.
@@ -155,14 +153,6 @@ class Library:
                          "prefix": "<", "suffix": ">", "uploadKey": upload})
 
 
-def run(script, args, serve):
-    """Run scripts/<script> and return what it printed."""
-    with faked(serve) as printed, mock.patch.object(sys, "argv", [script, *args]), \
-         mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
-        runpy.run_path(str(SCRIPTS / script), run_name="__main__")
-    return printed.getvalue()
-
-
 Run = collections.namedtuple("Run", "printed code")
 
 
@@ -245,30 +235,6 @@ def work(wid, **extra):
     """An included work, as a row of included.jsonl."""
     return {"id": wid, "status": "inc", "code": "I1", "title": f"Title of {wid}", "year": 2025,
             "authors": ["Ada Lovelace"], "doi": f"10.1/{wid.lower()}", "arxiv": None, **extra}
-
-
-class SearchDir(unittest.TestCase):
-    """A throwaway search folder in self.dir, defined as the current search is."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        # Folders named search-* beside it are searches too, so it gets a parent of its own.
-        self.dir = pathlib.Path(tmp.name, "search-under-test")
-        self.dir.mkdir()
-        shutil.copy(DEFINITION, self.dir)
-
-    def assert_stops(self, script, args, serve, path, *named):
-        """The stage exits, leaves path as it was and names what failed, without keys."""
-        before = path.read_text() if path.exists() else None
-        with self.assertRaises(SystemExit) as stopped:
-            run(script, args, serve)
-        self.assertEqual(path.read_text() if path.exists() else None, before)
-        message = str(stopped.exception.code)
-        for expected in (*named, path.name, "not written"):
-            self.assertIn(expected, message)
-        for secret in ENV.values():
-            self.assertNotIn(secret, message)
 
 
 # The fields of a Review config, as the spec's example has them for the first research project.
