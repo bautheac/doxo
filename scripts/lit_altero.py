@@ -61,6 +61,10 @@ def raw(method, url, body, headers):
         return r.read()
 
 
+# Kept by the server on every attachment item this script makes. A filename proves nothing.
+MARKER = "Uploaded by lit_altero.py"
+
+
 def attach_pdf(parent, path, key=None):
     """Zotero file-upload flow: attachment item, upload authorization, upload, register.
 
@@ -72,7 +76,7 @@ def attach_pdf(parent, path, key=None):
         res = call("POST", "/items", [{
             "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
             "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
-            "tags": [], "relations": {},
+            "note": MARKER, "tags": [], "relations": {},
         }])
         if res.get("failed"):
             raise RuntimeError(json.dumps(res["failed"]))
@@ -236,7 +240,7 @@ def plan(d, name):
             continue
         # Without it, the one this script made is an upload that stopped halfway.
         # Any other is the user's, and is not touched.
-        ours = next((k["key"] for k in kids if k.get("linkMode") == "imported_file"
+        ours = next((k["key"] for k in kids if MARKER in (k.get("note") or "")
                      and k.get("filename") == os.path.basename(pdf)), None)
         attach.append((lid, i["key"], pdf, ours))
     attach += [(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]

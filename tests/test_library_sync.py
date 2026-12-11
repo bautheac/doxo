@@ -8,13 +8,23 @@ def pdf(wid):
     return f"%PDF\nTitle of {wid}"
 
 
+def digest(wid):
+    return hashlib.md5(pdf(wid).encode()).hexdigest()
+
+
 class Sync(SearchDir):
     """A search folder, and a library whose collection "Test" is self.coll."""
 
     def setUp(self):
         super().setUp()
         (self.dir / "fulltext").mkdir()
+        self.new_library()
+
+    def new_library(self, *others):
+        """A fresh library holding the collections others, then "Test"."""
         self.library = Library()
+        for name in others:
+            self.library.add_collection(name)
         self.coll = self.library.add_collection("Test")
 
     def shortlist(self, *works):
@@ -50,10 +60,7 @@ class Paging(Sync):
         self.assertEqual(len(self.lit_ids()), 101)
 
     def test_a_collection_past_the_first_page_is_reused(self):
-        self.library = Library()
-        for n in range(100):
-            self.library.add_collection(f"Another {n}")
-        self.coll = self.library.add_collection("Test")
+        self.new_library(*(f"Another {n}" for n in range(100)))
         self.shortlist(work("W0001", access_route="none found"))
 
         self.sync()
@@ -81,7 +88,8 @@ class DryRun(Sync):
             self.pdf(wid)
         self.item("W0002")
         self.item("W0003")
-        self.attachment(self.item("W0004"), filename="W0004.pdf")  # an upload that stopped halfway
+        # An upload of the script's that stopped halfway.
+        self.attachment(self.item("W0004"), filename="W0004.pdf", note="Uploaded by lit_altero.py")
 
     def test_nothing_is_written(self):
         before = copy.deepcopy((self.library.collections, self.library.items))
@@ -148,7 +156,7 @@ class Writes(Sync):
             "collections": [self.coll], "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": "needs-fulltext"}]})
         attachment, = self.children(key)
         self.assertEqual((attachment["filename"], attachment["md5"]),
-                         ("W0001.pdf", hashlib.md5(pdf("W0001").encode()).hexdigest()))
+                         ("W0001.pdf", digest("W0001")))
         self.assertEqual(list(self.library.files.values()), [pdf("W0001").encode()])
 
     def test_an_update_keeps_the_owner_s_tags_notes_collections_and_fields(self):
@@ -189,7 +197,7 @@ class Writes(Sync):
 
         printed = self.sync()
 
-        self.assertEqual([c["md5"] for c in self.children(parent)], [hashlib.md5(pdf("W0001").encode()).hexdigest()])
+        self.assertEqual([c["md5"] for c in self.children(parent)], [digest("W0001")])
         self.assertIn("pdfs attached 1", printed)
         self.assertIn("pdfs attached 0", self.sync())
 
@@ -207,15 +215,14 @@ class Writes(Sync):
         self.sync()
 
         key, = (k for k, d in self.library.items.items() if "extra" in d)
-        self.assertEqual([c["md5"] for c in self.children(key)], [hashlib.md5(pdf("W0001").encode()).hexdigest()])
+        self.assertEqual([c["md5"] for c in self.children(key)], [digest("W0001")])
 
     def test_an_attachment_of_the_owner_s_without_a_file_is_not_uploaded_to(self):
         """A link to a PDF on the web, or the owner's own PDF still on its way up."""
         for theirs in ({"linkMode": "linked_url", "url": "https://owner.example/paper.pdf"},
                        {"linkMode": "imported_file", "filename": "Lovelace - 2025.pdf"}):
             with self.subTest(theirs["linkMode"]):
-                self.library = Library()
-                self.coll = self.library.add_collection("Test")
+                self.new_library()
                 self.shortlist(work("W0001"))
                 self.pdf("W0001")
                 parent = self.item("W0001")
@@ -226,6 +233,16 @@ class Writes(Sync):
 
                 self.assertEqual(self.library.items[key], before)
                 self.assertEqual([c["filename"] for c in self.children(parent) if c.get("md5")], ["W0001.pdf"])
+
+    def test_the_owner_s_unfinished_upload_of_the_same_filename_is_not_uploaded_to(self):
+        self.shortlist(work("W0001"))
+        self.pdf("W0001")
+        key = self.attachment(self.item("W0001"), filename="W0001.pdf", title="Full Text PDF")
+        before = dict(self.library.items[key])
+
+        self.sync()
+
+        self.assertEqual(self.library.items[key], before)
 
     def test_an_item_of_an_unknown_lit_id_gets_no_pdf(self):
         self.shortlist(work("W0001"))
