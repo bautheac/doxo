@@ -70,6 +70,10 @@ for w in works:
     if not bib:
         failed.append(w["id"]); continue
     bib = clean_fields(bib)
+    # Some Crossref records lack a title or authors (e.g. 10.23977/infse.2026.070108): take ours.
+    for field, value in (("title", w.get("title")), ("author", " and ".join(w.get("authors") or []))):
+        if value and not re.search(rf"\b{field}\s*=", bib, re.I):
+            bib = re.sub(r"^(@\w+\{[^,]*,)", lambda m: f"{m[1]} {field}={{{clean(value)}}},", bib, count=1)
     # Some Crossref records list an author twice (e.g. 10.18653/v1/2025.finnlp-2.18).
     bib = re.sub(r"(\bauthor\s*=\s*\{)(.*?)(\}\s*[,}\n])",
                  lambda m: m[1] + " and ".join(dict.fromkeys(m[2].split(" and "))) + m[3], bib, count=1)

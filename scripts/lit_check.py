@@ -5,7 +5,8 @@ Usage: python3 scripts/lit_check.py [repo root]
 Checks, for docs/research/search-*/ and docs/research/references.bib:
   - IDs are unique in included.jsonl, and so are the DOIs and titles of included works
   - references.bib holds exactly the included works, with the same inclusion codes
-  - each entry names the same first author as included.jsonl
+  - under each marker line there is one entry, keyed to that work, with the same
+    first author as included.jsonl
   - every ID in a screening or seed file has a record. An excluded hand-search hit
     may instead carry its title and arXiv ID on the decision line
 Prints one line per problem and exits 1 if there is any.
@@ -44,14 +45,24 @@ def bib_entries(path):
     return {parts[i]: (parts[i + 1], parts[i + 2]) for i in range(1, len(parts), 3)}
 
 
-def first_author_differs(authors, entry):
-    m = re.search(r"\bauthor\s*=\s*\{(.*?)\}\s*[,}\n]", entry, re.I | re.S)
-    if not m or not authors:
-        return False
-    first = m[1].split(" and ")[0]
+def entry_problem(wid, authors, text):
+    """What is wrong with the text under a work's marker line, or None."""
+    keys = [k.replace("_", "-") for k in re.findall(r"^@\w+\{([^,\s]*),", text, re.M)]
+    if keys != [wid]:
+        return f"{wid} needs one entry keyed {wid}, found {', '.join(keys) or 'none'}"
+    m = re.search(r"\bauthor\s*=\s*\{(.*?)\}\s*[,}\n]", text, re.I | re.S)
+    if not m:
+        return f"{wid} entry has no author"
+    if authors and first_author_differs(authors[0], m[1]):
+        return f"{wid} first author differs from included.jsonl"
+    return None
+
+
+def first_author_differs(expected, field):
+    first = field.split(" and ")[0]
     first = re.sub(r"\\[a-zA-Z'\"`^~=.]|[{}]", "", first)  # LaTeX accents
     family = first.split(",")[0] if "," in first else first.split()[-1]
-    return letters(family) not in letters(authors[0])
+    return letters(family) not in letters(expected)
 
 
 def screened_ids(search):
@@ -103,8 +114,9 @@ def check(root):
         code, entry = bib[wid]
         if code != included[wid].get("code"):
             problems.append(f"references.bib: {wid} is coded {code}, included.jsonl says {included[wid].get('code')}")
-        if first_author_differs(included[wid].get("authors"), entry):
-            problems.append(f"references.bib: {wid} first author differs from included.jsonl")
+        problem = entry_problem(wid, included[wid].get("authors"), entry)
+        if problem:
+            problems.append(f"references.bib: {problem}")
     return problems, len(included)
 
 
