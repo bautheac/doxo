@@ -9,7 +9,7 @@ Usage:
 """
 import html, json, os, re, sys
 
-from shared.source_fetch import Failed, fetch
+from shared.source_fetch import Failed, fetch, in_path
 
 D, OUT = sys.argv[1], sys.argv[2]
 RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
@@ -55,7 +55,7 @@ for w in works:
     bib = None
     if doi:
         try:
-            r = fetch(f"https://api.crossref.org/works/{doi}/transform/application/x-bibtex",
+            r = fetch(f"https://api.crossref.org/works/{in_path(doi)}/transform/application/x-bibtex",
                       params={"mailto": os.environ["crossref_mailto"]})
             if r:
                 bib = r.text.strip()

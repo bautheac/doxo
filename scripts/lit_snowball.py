@@ -12,7 +12,7 @@ A request that still fails after retries stops the run before that file is writt
 """
 import json, os, re, sys
 
-from shared.source_fetch import Failed, fetch, require
+from shared.source_fetch import Failed, fetch, in_path, require
 
 D, ROUND, SEEDS = sys.argv[1], sys.argv[2], sys.argv[3]
 KEY = os.environ["openalex_api_key"]
@@ -40,7 +40,7 @@ def resolve(w):
     if w.get("openalex"):
         return w["openalex"]
     if w.get("doi"):
-        j = oa(f"works/doi:{w['doi']}", select="id")
+        j = oa(f"works/doi:{in_path(w['doi'])}", select="id")
         if j:
             return j["id"].rsplit("/", 1)[-1]
     if w.get("arxiv"):

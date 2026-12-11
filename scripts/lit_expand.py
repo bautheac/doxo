@@ -115,7 +115,9 @@ for wid in MISSING_SEEDS:
     for route, key in (("references", "citedPaper"), ("citations", "citingPaper")):
         offset, n = 0, 0
         while offset is not None:
-            j = get(f"https://api.semanticscholar.org/graph/v1/paper/{pid}/{route}", fetch, headers=S2,
+            # Only a first page can mean "not found": a later one was promised by "next".
+            j = get(f"https://api.semanticscholar.org/graph/v1/paper/{pid}/{route}",
+                    require if offset else fetch, headers=S2,
                     params={"fields": FIELDS, "limit": 500, "offset": offset})
             for row in (j or {}).get("data") or []:
                 if row[key].get("title"):

@@ -5,7 +5,7 @@ Shared by lit_access.py and lit_add.py.
 import os
 
 from lit_match import norm
-from shared.source_fetch import Failed, fetch
+from shared.source_fetch import Failed, fetch, in_path
 
 
 def look_up(w):
@@ -16,7 +16,7 @@ def look_up(w):
     if w.get("arxiv"):
         route, url = "arXiv", f"https://arxiv.org/abs/{w['arxiv']}"
     elif w.get("doi"):
-        r = fetch(f"https://api.unpaywall.org/v2/{w['doi']}", params={"email": os.environ["unpaywall_email"]})
+        r = fetch(f"https://api.unpaywall.org/v2/{in_path(w['doi'])}", params={"email": os.environ["unpaywall_email"]})
         loc = r and r.json().get("best_oa_location")
         if loc:
             route, url = f"Unpaywall ({loc.get('host_type')})", loc.get("url_for_pdf") or loc.get("url")

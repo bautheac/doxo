@@ -77,6 +77,23 @@ class Redirects(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(Redirects)
 
 
+def in_path(identifier):
+    """An identifier made safe to put in a URL's path: a "#" or "?" in a DOI would end the path early."""
+    return urllib.parse.quote(identifier, safe="/:;,()@!$&'*+=")
+
+
+def check(url):
+    """Raise ValueError for a link that no request could be made to, such as a relative one."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        parts.port  # raises if the port is not a number
+        if parts.scheme in ("http", "https") and parts.hostname and parts.hostname.encode("idna"):
+            return
+    except ValueError:
+        pass
+    raise ValueError("bad url")  # without the URL, which can hold a key
+
+
 def named(url):
     """(name of the source at url, seconds to wait after a request to it)"""
     host = urllib.parse.urlsplit(url).hostname
@@ -97,10 +114,13 @@ def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True,
     opener replaces the default, e.g. to refuse some redirects; build it on a
     subclass of Redirects, so that headers are still dropped. What its handlers
     raise, other than urllib's errors, reaches the caller. retry=False tries once,
-    for a link where there are others to try. limit caps the bytes read.
+    for a link where there are others to try. limit caps the bytes read. A url that
+    is not an absolute HTTP link raises ValueError: nothing was asked, so it has no
+    outcome.
     """
+    check(url)
     source, pause = named(url)
-    url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%")  # DOIs can hold < > and spaces
+    url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%")  # download links can hold spaces
     if params:
         url += "?" + urllib.parse.urlencode(params)
     headers = {"User-Agent": "lit-search/1.0", **(headers or {})}
@@ -113,6 +133,11 @@ def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True,
         try:
             with (opener or _opener).open(urllib.request.Request(url, data, headers), timeout=90) as r:
                 content = r.read(limit)
+                # read(limit) returns a body that was cut short without raising.
+                length = r.headers.get("Content-Length", "")
+                wanted = int(length) if length.isdigit() else 0
+                if len(content) < (wanted if limit is None else min(wanted, limit)):
+                    raise http.client.IncompleteRead(content)
         except urllib.error.HTTPError as e:
             status = e.code
         except (OSError, http.client.HTTPException) as e:

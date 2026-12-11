@@ -86,6 +86,35 @@ class Expand(Stops):
         self.expansion_stops(serve, "Semantic Scholar", "429")
 
 
+    def paging(self, first_page):
+        """Semantic Scholar answers every seed's first page of references with
+        first_page, and 404 to any later page."""
+        def serve(request):
+            url = request.url
+            if "crossref" in url:
+                return Response({"message": {"items": []}})
+            if url.endswith("/paper/batch"):
+                return Response([])
+            if url.endswith("/papers/"):
+                return Response({"recommendedPapers": []})
+            if url.endswith("/search/match"):
+                return Response({"data": [{"paperId": "p1"}]})
+            if request.params["offset"] != "0":
+                return Response({}, 404)
+            return first_page if url.endswith("/references") else Response({"data": []})
+        return serve
+
+    def test_missing_later_page_writes_nothing(self):
+        first = Response({"data": [{"citedPaper": {"title": "New"}}], "next": 500})
+
+        self.expansion_stops(self.paging(first), "Semantic Scholar", "404")
+
+    def test_missing_first_page_means_the_paper_is_not_there(self):
+        printed = run("lit_expand.py", [str(self.dir)], self.paging(Response({}, 404)))
+
+        self.assertIn("W0035 references: 0", printed)
+
+
 class Authors(Stops):
     SIX, SEVEN = list("ABCDEF"), list("ABCDEFG")
 
@@ -269,9 +298,24 @@ class Versions(SearchDir):
         self.assertEqual(self.hunt(openalex=self.copy_listed(), repo=Response("", 503)), {"W0001": "failed"})
         self.assertIn("repo.example failed: HTTP 503", self.printed)
 
+    def test_download_cut_short_is_failed_not_none(self):
+        cut = Response(PDF[:20], headers={"Content-Length": str(len(PDF))})
+
+        self.assertEqual(self.hunt(openalex=self.copy_listed(), repo=cut), {"W0001": "failed"})
+        self.assertIn("repo.example failed: IncompleteRead", self.printed)
+
     def test_download_the_host_does_not_have_or_refuses_is_none(self):
         for status in (403, 404):
             self.assertEqual(self.hunt(openalex=self.copy_listed(), repo=Response("", status)), {"W0001": "none"})
+
+    def test_link_that_cannot_be_requested_is_none(self):
+        for link in ("/relative.pdf", "repo.example/copy.pdf", "ftp://repo.example/copy.pdf", "https:///copy.pdf",
+                     "http://[bad", "https://repo.example:port/copy.pdf", "https://repo..example/copy.pdf"):
+            with self.subTest(link):
+                listed = Response({"locations": [{"pdf_url": link}]})
+
+                self.assertEqual(self.hunt(openalex=listed), {"W0001": "none"})
+                self.assertNotIn("failed:", self.printed)
 
     def test_found_copy_wins_over_a_failed_lookup(self):
         found = self.hunt(openalex=self.copy_listed(), s2=Response({}, 500), repo=Response(PDF))

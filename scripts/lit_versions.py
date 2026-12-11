@@ -33,7 +33,7 @@ import urllib.request
 from pypdf import PdfReader
 
 from lit_match import mismatch
-from shared.source_fetch import Failed, Redirects, fetch, require
+from shared.source_fetch import Failed, Redirects, fetch, in_path, require
 
 D = sys.argv[1]
 OUT = os.path.join(D, "fulltext")
@@ -102,7 +102,7 @@ def openalex_urls(w):
     if w.get("openalex"):
         path = f"works/{w['openalex']}"
     elif w.get("doi"):
-        path = f"works/doi:{w['doi']}"
+        path = f"works/doi:{in_path(w['doi'])}"
     else:
         return []
     r = lookup(f"https://api.openalex.org/{path}", params={"select": "locations", "api_key": key})
