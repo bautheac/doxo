@@ -1,5 +1,5 @@
 """lit_altero.py run whole against the in-memory library."""
-import contextlib, copy, hashlib, io, unittest, urllib.error
+import contextlib, copy, hashlib, io, json, unittest, urllib.error
 
 from fake_network import Library, Response, SearchDir, run, work, write
 
@@ -335,6 +335,22 @@ class Writes(Sync):
                              '2 collections are named "Test" (C1, C2): rename all but one. Nothing written.')
 
         self.assertEqual((self.library.collections, self.library.items), before)
+
+    def test_a_work_whose_item_is_not_created_is_named_with_the_pdf_left_out(self):
+        self.shortlist(work("W0001", access_route="none found"), work("W0002", access_route="none found"))
+        self.pdf("W0002")
+
+        def serve(request):
+            if request.method == "POST" and request.url.endswith("/items"):
+                first = self.library.add_item(json.loads(request.body)[0])
+                return Response({"successful": {"0": {"key": first}},
+                                 "failed": {"1": {"code": 400, "message": "Bad date"}}})
+            return self.library(request)
+
+        printed = self.sync(serve=serve).splitlines()
+
+        self.assertIn("not created W0002: 400 Bad date; W0002.pdf not attached", printed)
+        self.assertIn("pdfs attached 0", printed)
 
     def test_a_failed_read_stops_the_run_before_anything_is_written(self):
         self.shortlist(work("W0001", title="A better title"), work("W0002", access_route="none found"))

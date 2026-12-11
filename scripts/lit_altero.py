@@ -317,8 +317,11 @@ def send(todo, name):
     for i in range(0, len(todo.new), 50):
         batch = todo.new[i : i + 50]
         res = call("POST", "/items", [to_item(w, coll, reason) for w, reason in batch])
-        if res.get("failed"):
-            print("failed:", json.dumps(res["failed"]))
+        for n, why in res.get("failed", {}).items():
+            lid = batch[int(n)][0]["id"]
+            left_out = "".join(f"; {os.path.basename(pdf)} not attached"
+                               for a, _, pdf, _ in todo.attach if a == lid)
+            print(f"not created {lid}: {why.get('code')} {why.get('message')}{left_out}")
         for n, item in res.get("successful", {}).items():
             created[batch[int(n)][0]["id"]] = item["key"]
         print("posted", len(res.get("successful", {})), "items")
