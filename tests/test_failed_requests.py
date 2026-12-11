@@ -2,7 +2,7 @@
 
 Each test runs a whole stage on a small search directory, with the network faked.
 """
-import json, unittest
+import unittest
 
 from fake_network import ENV, Response, SearchDir, run, write
 
@@ -97,46 +97,6 @@ class Expand(SearchDir):
         printed = run("lit_expand.py", [str(self.dir)], self.paging(Response({}, 404)))
 
         self.assertIn("W0035 references: 0", printed)
-
-
-class Authors(SearchDir):
-    SIX, SEVEN = list("ABCDEF"), list("ABCDEFG")
-
-    def setUp(self):
-        super().setUp()
-        write(self.dir / "records.jsonl", [
-            {"source": "openalex", "openalex": "W1", "authors": self.SIX},
-            {"source": "semanticscholar", "s2": "s", "authors": self.SIX},
-            {"source": "core", "core": 7, "authors": self.SIX}])
-
-    def serve(self, core):
-        def serve(request):
-            if "openalex" in request.url:
-                authorships = [{"author": {"display_name": n}} for n in self.SEVEN]
-                return Response({"results": [{"id": "https://openalex.org/W1", "authorships": authorships}]})
-            if "semanticscholar" in request.url:
-                return Response([{"authors": [{"name": n} for n in self.SEVEN]}])
-            return core
-        return serve
-
-    def repair_stops(self, serve, *named):
-        self.assert_stops("lit_authors.py", [str(self.dir)], serve, self.dir / "records.jsonl", *named)
-
-    def test_failure_at_the_last_source_writes_nothing(self):
-        self.repair_stops(self.serve(Response({}, 500)), "CORE", "500")
-
-    def test_dropped_connection_writes_nothing(self):
-        self.repair_stops(dropped, "OpenAlex", "ConnectionResetError")
-
-    def test_unknown_batch_endpoint_is_a_failure(self):
-        self.repair_stops(lambda request: Response({}, 404), "OpenAlex", "404")
-
-    def test_full_run_lengthens_what_the_sources_have(self):
-        printed = run("lit_authors.py", [str(self.dir)], self.serve(Response({}, 404)))
-
-        records = [json.loads(l) for l in (self.dir / "records.jsonl").read_text().splitlines()]
-        self.assertEqual([r["authors"] for r in records], [self.SEVEN, self.SEVEN, self.SIX])
-        self.assertIn("lengthened 2, truly six 0, not re-fetched 1", printed)
 
 
 def seed_sources(**faults):

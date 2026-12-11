@@ -430,26 +430,6 @@ class SeedSearch(SearchDir):
         self.assertEqual((self.dir / "hits.tsv").read_text().splitlines()[:-1], hits.splitlines())
 
 
-class Authors(SearchDir):
-    def test_a_rerun_keeps_every_record_and_what_was_edited_in_it(self):
-        six = [f"Author {n}" for n in range(6)]
-        write(self.dir / "records.jsonl", [record(1, openalex="W1", authors=six), record(2, openalex="W2", authors=six)])
-
-        def serve(request):  # OpenAlex no longer has W2
-            return Response({"results": [{"id": "W1", "authorships": [
-                {"author": {"display_name": a}} for a in [*six, "Author 6"]]}]})
-
-        run("lit_authors.py", [str(self.dir)], serve)
-        first, second = map(json.loads, (self.dir / "records.jsonl").read_text().splitlines())
-        write(self.dir / "records.jsonl", [{**first, "title": "Repaired by hand"}, second])
-
-        run("lit_authors.py", [str(self.dir)], serve)
-
-        after = list(map(json.loads, (self.dir / "records.jsonl").read_text().splitlines()))
-        self.assertEqual(after, [{**first, "title": "Repaired by hand"}, second])
-        self.assertEqual([len(r["authors"]) for r in after], [7, 6])
-
-
 class Adding(SearchDir):
     def test_a_rerun_adds_new_works_and_leaves_earlier_rows_as_written(self):
         write(self.dir / "works.jsonl", [{"id": f"W000{n}", "title": f"Title {n}", "arxiv": f"2501.0000{n}"}

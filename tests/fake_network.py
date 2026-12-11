@@ -15,7 +15,7 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
-DEFINITION = ROOT / "docs/research/search-2026-12-10/search.toml"
+DEFINITION = pathlib.Path(__file__).parent / "fixtures/search.toml"
 # Distinct values, so a test can assert that none is ever printed.
 ENV = {name: f"SECRET-{name}" for name in (
     "openalex_api_key", "semantic_scholar_api_key", "core_api_key", "serpapi_key",

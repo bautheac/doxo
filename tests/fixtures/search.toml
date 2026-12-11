@@ -1,0 +1,72 @@
+# What is particular to this search. The stages read it: see scripts/README.md.
+
+tag = "lit-search-2026-12-10"  # put on each library item the sync creates
+log = "docs/research/search-log-2026-12-10.md"  # named at the head of the bibliography
+from_year = 2018  # the seed search asks for nothing published earlier
+
+# Seeds that OpenAlex lacks: lit_expand.py takes their references and citations from Semantic Scholar.
+semantic_scholar_seeds = ["W0035", "W0047", "W1141"]
+
+# lit_snowball.py marks a candidate as passing if its title and abstract match topic, and ai or
+# role besides. Each is a regular expression, matched without regard to case.
+[topic_rule]
+topic = 'analyst|equity research|earnings call|conference call|sell-side|investment research|financial report'
+ai = 'language model|llm|gpt|chatgpt|generative|artificial intelligence|\bai\b|agent|machine learning|nlp|transformer|bert'
+role = 'information discovery|interpretation role|discovery role|information intermediar|information processing|private information'
+
+# Query families, sent in this order. boolean goes to OpenAlex and CORE ("title:" asks OpenAlex
+# for a title filter), plain to Semantic Scholar and Crossref, arxiv to arXiv.
+
+[queries.Q1_llm_analyst_report]
+boolean = '("large language model" OR LLM OR GPT OR "generative AI") AND ("analyst report" OR "equity research" OR "sell-side")'
+plain = 'large language model analyst report generation equity research'
+arxiv = '(abs:"large language model" OR abs:LLM OR abs:GPT) AND (abs:"analyst report" OR abs:"equity research" OR abs:"sell-side")'
+
+[queries.Q2_llm_earnings_call]
+boolean = '("large language model" OR LLM OR GPT OR ChatGPT) AND ("earnings call" OR "conference call" OR "earnings conference call")'
+plain = 'large language model earnings call transcripts analysis'
+arxiv = '(abs:"large language model" OR abs:LLM OR abs:GPT) AND (abs:"earnings call" OR abs:"conference call")'
+
+[queries.Q3_analyst_discovery_interpretation]
+boolean = 'analyst AND ("information discovery" OR "information interpretation" OR "discovery and interpretation")'
+plain = 'analyst information discovery interpretation roles earnings conference calls'
+arxiv = 'abs:analyst AND (abs:"information discovery" OR abs:"interpretation")'
+
+[queries.Q4_llm_context_disclosures]
+boolean = '("large language model" OR LLM) AND (filings OR "corporate disclosure" OR "10-K" OR "earnings call") AND (context OR "historical" OR temporal OR retrieval)'
+plain = 'LLM financial disclosures historical context temporal evidence retrieval filings'
+arxiv = '(abs:"large language model" OR abs:LLM) AND (abs:filings OR abs:disclosure OR abs:"earnings call") AND (abs:context OR abs:temporal OR abs:historical)'
+
+[queries.Q5_ai_vs_human_analyst]
+boolean = '("large language model" OR "artificial intelligence" OR AI OR ChatGPT OR GPT-4 OR "multi-agent") AND ("financial analyst" OR "financial analysts" OR "sell-side analyst" OR "professional analyst" OR "professional analysts" OR "analyst forecast" OR "analyst reports")'
+plain = 'can AI match professional financial analysts reports comparison'
+arxiv = '(abs:"large language model" OR abs:ChatGPT OR abs:GPT OR abs:AI) AND (abs:"financial analyst" OR abs:"sell-side" OR abs:"professional analysts" OR abs:"analyst forecasts" OR abs:"analyst reports")'
+
+[queries.Q6_llm_financial_insight_eval]
+boolean = '("large language model" OR LLM) AND ("financial insight" OR "investment insight" OR "financial analysis") AND (evaluation OR benchmark)'
+plain = 'evaluating LLM generated financial insights benchmark financial analysis'
+arxiv = '(abs:"large language model" OR abs:LLM) AND (abs:"financial analysis" OR abs:"investment insight") AND (abs:benchmark OR abs:evaluation)'
+
+[queries.Q7_llm_agent_earnings_forecast]
+boolean = '("large language model" OR LLM OR agent OR agents) AND ("earnings forecast" OR "earnings forecasting" OR "earnings prediction" OR "EPS forecast") AND (filings OR transcripts OR "earnings call" OR news)'
+plain = 'LLM agents earnings forecasting filings earnings call transcripts benchmark'
+arxiv = '(abs:"large language model" OR abs:LLM OR abs:agent OR abs:agents) AND (abs:"earnings forecasting" OR abs:"earnings forecast" OR abs:"earnings prediction")'
+
+# Title-field search: catches records with no abstract, which relevance ranking buries.
+[queries.Q8_title_ai_analyst]
+boolean = 'title:(analyst OR analysts OR "equity research") AND (AI OR LLM OR LLMs OR "language model" OR "language models" OR GPT OR ChatGPT OR "multi-agent" OR "generative")'
+plain = 'AI LLM analyst'
+arxiv = '(ti:analyst OR ti:analysts OR ti:"equity research") AND (ti:AI OR ti:LLM OR ti:LLMs OR ti:"language model" OR ti:"language models" OR ti:GPT OR ti:ChatGPT)'
+
+# The second screener's sample, so that lit_agreement.py can draw it again.
+[agreement]
+random_seed = 20261210
+abstract = 50  # title passes drawn for the abstract sample, which was drawn first
+title_excluded = 100
+title_passed = 30
+# Named in the log, so already visible to the second screener and not sampled.
+already_seen = [
+    "W0006", "W0019", "W0058", "W0106", "W0128", "W0131", "W0148", "W0157", "W0166",
+    "W0543", "W0742", "W0783", "W0828", "W0829", "W0838", "W0839", "W0902", "W0932",
+    "W1008", "W1098", "W1141", "W1179", "W1184", "W0001", "W0035", "W0047",
+]
