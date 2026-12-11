@@ -1,6 +1,6 @@
 # Literature search scripts
 
-Each script's header holds its usage line. This file holds what the headers cannot: the order, and what can destroy data.
+Each script's header holds its usage line. This file holds what the headers cannot: the order, and what can destroy data. The method and screening rules are in the [protocol](../docs/research/literature-search-protocol.md).
 
 ## Order
 

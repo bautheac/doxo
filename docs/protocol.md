@@ -4,6 +4,12 @@
 
 This protocol defines a repeatable, auditable search of the academic literature for one research question. It extends the method in the [literature search](literature-search.md), which used public web search and no credentials. Each stage has fixed inputs, outputs, and an exit condition. All decisions go in a search log so a reviewer can rerun or audit the search.
 
+## Bulk reading
+
+When an agent runs this protocol, screening (Stages 3 and 4) goes to subagents in batches, and full-text reading (Stages 5 and 6) to one subagent per paper. Running the protocol is the request to start them.
+
+Give each subagent the Stage 0 criteria and its records. A screener writes one decision line per record to its own file in a scratch directory, and returns the counts and the uncertain cases. A reader returns the Stage 6 fields. The main agent joins the files into the screening table.
+
 ## Stage 0. Define the protocol
 
 **Input:** the research question.
