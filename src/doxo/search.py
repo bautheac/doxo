@@ -1,31 +1,27 @@
-#!/usr/bin/env python3
 """Seed search (protocol Stage 1) across OpenAlex, Semantic Scholar, CORE and arXiv.
 
 Usage:
-  sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
-    'python3 scripts/lit_search.py docs/research/search-2026-12-10'
+  doxo search <search>
+  doxo search <search> source:query
 
-The queries and years come from <out>/search.toml.
-Optional third argument "source:query" reruns one pair and appends its results.
+The queries and years come from the Search's own search.toml. The optional second argument
+"source:query" reruns one pair and appends its results.
 
-Writes <out>/records.jsonl (one normalised record per hit) and <out>/hits.tsv
-(source, query, http, hits reported, records kept). Never prints keys.
+Writes <search>/records.jsonl (one normalised record per hit) and <search>/hits.tsv
+(source, query, http, hits reported, records kept). A run with no source:query truncates both.
+Asks with the openalex_api_key, semantic_scholar_api_key and core_api_key variables, and never
+prints a key.
 A query that still fails after retries, on any page, has "failed:<status or error>"
 under http, and the run goes on. Its records, if any, are partial.
 """
-import json, os, sys
+import argparse, json, os
 
 from doxo import search_definition
+from doxo.review import find
 from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
 
-OUT = sys.argv[1]
 PER_QUERY = 50
-DEFINITION = search_definition.read(OUT, "from_year", "queries")
-FROM_YEAR = DEFINITION["from_year"]
-# Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar),
-# arXiv search_query.
-QUERIES = {qid: (q["boolean"], q["plain"], q["arxiv"]) for qid, q in DEFINITION["queries"].items()}
 
 
 def inv_abstract(inv):
@@ -38,8 +34,8 @@ def inv_abstract(inv):
     return " ".join(pos[i] for i in sorted(pos))
 
 
-def openalex(qid, q):
-    flt = f"from_publication_date:{FROM_YEAR}-01-01"
+def openalex(q, from_year):
+    flt = f"from_publication_date:{from_year}-01-01"
     params = {"per-page": PER_QUERY, "api_key": os.environ["openalex_api_key"]}
     if q.startswith("title:"):
         # A title filter has no relevance ranking, so keep every hit (up to 400).
@@ -71,9 +67,9 @@ def openalex(qid, q):
     return code, total, recs
 
 
-def s2(qid, q):
+def s2(q, from_year):
     j = require("https://api.semanticscholar.org/graph/v1/paper/search", params={
-        "query": q, "limit": PER_QUERY, "year": f"{FROM_YEAR}-",
+        "query": q, "limit": PER_QUERY, "year": f"{from_year}-",
         "fields": "title,year,externalIds,venue,authors,abstract,citationCount,publicationTypes",
     }, headers={"x-api-key": os.environ.get("semantic_scholar_api_key", "")}).json()
     total = j["total"]
@@ -89,9 +85,9 @@ def s2(qid, q):
     return 200, total, recs
 
 
-def core(qid, q):
+def core(q, from_year):
     j = require("https://api.core.ac.uk/v3/search/works/", params={
-        "q": f"({q}) AND yearPublished>={FROM_YEAR}", "limit": PER_QUERY,
+        "q": f"({q}) AND yearPublished>={from_year}", "limit": PER_QUERY,
     }, headers={"Authorization": f"Bearer {os.environ['core_api_key']}"}).json()
     recs = []
     for w in j["results"]:
@@ -106,7 +102,7 @@ def core(qid, q):
     return 200, j.get("totalHits"), recs
 
 
-def arxiv(qid, q):
+def arxiv(q, from_year):
     root = require("https://export.arxiv.org/api/query", params={
         "search_query": q, "max_results": PER_QUERY, "sortBy": "relevance",
     }).atom()
@@ -116,7 +112,7 @@ def arxiv(qid, q):
     for e in root.findall("a:entry", ns):
         aid = arxiv_from(e.findtext("a:id", namespaces=ns))
         year = int(e.findtext("a:published", namespaces=ns)[:4])
-        if year < FROM_YEAR:
+        if year < from_year:
             continue
         doi = e.find("{http://arxiv.org/schemas/atom}doi")
         recs.append(dict(
@@ -130,21 +126,55 @@ def arxiv(qid, q):
 
 SOURCES = {"openalex": (openalex, 0), "semanticscholar": (s2, 1), "core": (core, 0), "arxiv": (arxiv, 2)}
 
-ONLY = sys.argv[2] if len(sys.argv) > 2 else None
-mode = "a" if ONLY else "w"
-with open(f"{OUT}/records.jsonl", mode) as rec_f, open(f"{OUT}/hits.tsv", mode) as hit_f:
-    if not ONLY:
-        hit_f.write("source\tquery\thttp\thits_reported\trecords_kept\n")
-    for qid, strings in QUERIES.items():
-        for name, (fn, idx) in SOURCES.items():
-            if ONLY and ONLY != f"{name}:{qid}":
-                continue
-            try:
-                code, total, recs = fn(qid, strings[idx])
-            except Exception as e:  # record the failure, keep going
-                why = e.status if isinstance(e, Failed) else type(e).__name__
-                code, total, recs = f"failed:{why}", None, []
-            for rank, rec in enumerate(recs, 1):
-                rec_f.write(json.dumps(dict(source=name, query=qid, rank=rank, **rec)) + "\n")
-            hit_f.write(f"{name}\t{qid}\t{code}\t{total}\t{len(recs)}\n")
-            print(name, qid, code, total, len(recs), flush=True)
+
+def ask(search, only, definition):
+    """Ask every source of every query family, and write the Search's records and hits files.
+
+    `only` is a "source:query" pair to rerun, or None for the whole Search. Without it both files
+    are opened for writing, so an earlier run's rows go; with it they are appended to, and the
+    header line is not written again. A pair that still fails after retries is written up under
+    `failed:` and the run goes on, leaving partial records.
+    """
+    from_year = definition["from_year"]
+    # Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar),
+    # arXiv search_query.
+    queries = {qid: (q["boolean"], q["plain"], q["arxiv"]) for qid, q in definition["queries"].items()}
+    mode = "a" if only else "w"
+    with open(search / "records.jsonl", mode) as rec_f, open(search / "hits.tsv", mode) as hit_f:
+        if not only:
+            hit_f.write("source\tquery\thttp\thits_reported\trecords_kept\n")
+        for qid, strings in queries.items():
+            for name, (fn, idx) in SOURCES.items():
+                if only and only != f"{name}:{qid}":
+                    continue
+                try:
+                    code, total, recs = fn(strings[idx], from_year)
+                except Exception as e:  # record the failure, keep going
+                    why = e.status if isinstance(e, Failed) else type(e).__name__
+                    code, total, recs = f"failed:{why}", None, []
+                for rank, rec in enumerate(recs, 1):
+                    rec_f.write(json.dumps(dict(source=name, query=qid, rank=rank, **rec)) + "\n")
+                hit_f.write(f"{name}\t{qid}\t{code}\t{total}\t{len(recs)}\n")
+                print(name, qid, code, total, len(recs), flush=True)
+
+
+def main(argv):
+    """Run the seed search of the Search named, in the Review of the current folder."""
+    parser = argparse.ArgumentParser(
+        prog="doxo search",
+        description="Run the seed search across OpenAlex, Semantic Scholar, CORE and arXiv. Writes "
+                    "<search>/records.jsonl (one normalised record per hit) and <search>/hits.tsv "
+                    "(source, query, http, hits reported, records kept); with no source:query it "
+                    "truncates both. The queries and years come from the Search's own search.toml. "
+                    "A query that still fails after retries is written as \"failed:<status or error>\" "
+                    "under http and the run goes on, so its records are partial. Never prints keys.",
+    )
+    parser.add_argument("search", metavar="<search>",
+                        help="name of the Search folder inside the Review's searches folder, "
+                             "such as search-2026-12-10; not a path")
+    parser.add_argument("source_query", metavar="source:query", nargs="?",
+                        help="rerun one source and query family and append its results, "
+                             "such as openalex:Q1_llm_analyst_report; the whole Search runs without it")
+    args = parser.parse_args(argv)
+    search = find().search(args.search)  # find() first: a bad format or name stops before any read
+    ask(search, args.source_query, search_definition.read(search, "from_year", "queries"))

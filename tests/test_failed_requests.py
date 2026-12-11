@@ -4,7 +4,7 @@ Each test runs a whole stage on a small search directory, with the network faked
 """
 import unittest
 
-from fake_network import ENV, Response, SearchDir, run, write
+from fake_network import ENV, Response, SearchDir, run, run_doxo, throwaway_review, write
 
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -115,10 +115,17 @@ def seed_sources(**faults):
     return serve
 
 
-class Search(SearchDir):
+class Search(unittest.TestCase):
+    """The seed search, run through `doxo search` on a throwaway Review of its own."""
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
+
     def search(self, serve):
         """hits.tsv as {(source, query family): (http, hits_reported, records_kept)}"""
-        self.printed = run("lit_search.py", [str(self.dir)], serve)
+        self.printed = run_doxo(["search", self.dir.name], self.review.root, serve).printed
         rows = [l.split("\t") for l in (self.dir / "hits.tsv").read_text().splitlines()]
         return {(r[0], r[1].split("_")[0]): tuple(r[2:]) for r in rows if r[0] != "source"}
 

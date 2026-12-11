@@ -4,7 +4,7 @@ Each test runs the real script on a small search directory, with the network fak
 """
 import json, unittest
 
-from fake_network import Response, SearchDir, offline, run, work, write
+from fake_network import Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
 
 
 def rows(path):
@@ -411,14 +411,19 @@ class Expand(SearchDir):
                 self.assertEqual(self.marked(), {})
 
 
-class SeedSearch(SearchDir):
+class SeedSearch(unittest.TestCase):
     """A full run truncates its two files (see scripts/README.md): a rerun of one pair must not."""
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
 
     def search(self, wid):
         def serve(request):
             return Response({"results": [{"id": wid, "title": f"Title of {wid}"}], "meta": {"count": 1}})
 
-        run("lit_search.py", [str(self.dir), "openalex:Q1_llm_analyst_report"], serve)
+        run_doxo(["search", self.dir.name, "openalex:Q1_llm_analyst_report"], self.review.root, serve)
 
     def test_rerunning_one_pair_keeps_every_earlier_line(self):
         self.search("W10")
