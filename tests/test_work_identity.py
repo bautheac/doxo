@@ -64,6 +64,7 @@ class KnownWorks(unittest.TestCase):
     SEARCH = "search-2026-12-10"
 
     def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
         self.review = throwaway_review(self, self.SEARCH)
         self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl",
@@ -95,7 +96,7 @@ class KnownWorks(unittest.TestCase):
             return Response({}, 404)
 
         write(self.dir / "included.jsonl", [])
-        run("lit_expand.py", [str(self.dir)], serve)
+        run_doxo(["expand", self.SEARCH], self.review.root, serve)
 
         self.assertEqual(rows(self.dir / "expand.jsonl"), [])
 
@@ -177,13 +178,15 @@ class Identifiers(SearchDir):
                 return Response({"recommendedPapers": []})
             return Response({}, 404)
 
-        write(self.dir / "works.jsonl", [
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "works.jsonl", [
             {"id": w, "title": f"Seed {w}", "doi": d, "arxiv": None}
             for w, d in (("W0035", "10.2139/SSRN.1"), ("W0047", None), ("W1141", None))])
-        write(self.dir / "included.jsonl", [])
-        run("lit_expand.py", [str(self.dir)], serve)
+        write(search / "included.jsonl", [])
+        run_doxo(["expand", "search-2026-12-10"], review.root, serve)
 
-        self.assertEqual(rows(self.dir / "expand.jsonl"), [])
+        self.assertEqual(rows(search / "expand.jsonl"), [])
 
     def test_access_lookup_reads_the_arxiv_id_from_its_doi(self):
         write(self.dir / "included.jsonl", [work("W0001", doi="10.48550/arXiv.2501.00001")])

@@ -199,7 +199,7 @@ class Expanding(Searches):
                 return Response({"recommendedPapers": []})
             return Response({}, 404)
 
-        run("lit_expand.py", [str(self.second)], serve)
+        run_doxo(["expand", self.second.name], self.root, serve)
 
         self.assertEqual({i: r["doi"] for i, r in rows(self.second / "expand.jsonl").items()},
                          {"W0001": "10.2139/1", "E-0005": "10.2139/5", "E-0006": "10.2139/6"})
@@ -231,7 +231,7 @@ class TitleAlone(Searches):
 
         toml = self.second / "search.toml"
         toml.write_text(toml.read_text().replace('["W0035", "W0047", "W1141"]', "[]"))
-        run("lit_expand.py", [str(self.second)], serve)
+        run_doxo(["expand", self.second.name], self.root, serve)
         return {i: r["doi"] for i, r in rows(self.second / "expand.jsonl").items()}
 
     def test_a_short_title_does_not_give_another_search_s_id_to_a_new_paper(self):
@@ -303,7 +303,7 @@ class SharedTitle(Searches):
 
         toml = self.second / "search.toml"
         toml.write_text(toml.read_text().replace('["W0035", "W0047", "W1141"]', "[]"))
-        run("lit_expand.py", [str(self.second)], serve)
+        run_doxo(["expand", self.second.name], self.root, serve)
         return {i: r["doi"] for i, r in rows(self.second / "expand.jsonl").items()}
 
     def snowball(self, **candidate):

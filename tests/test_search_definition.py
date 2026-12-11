@@ -68,7 +68,15 @@ class SeedSearch(unittest.TestCase):
         self.assertEqual((self.dir / "records.jsonl").read_text(), "earlier\n")
 
 
-class Expand(Another):
+class Expand(unittest.TestCase):
+    """`doxo expand` on a Search that shares nothing with the current one."""
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review; its Search holds ANOTHER definition."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
+        (self.dir / "search.toml").write_text(ANOTHER)
+
     def test_a_new_search_asks_its_own_queries_and_seeds_only(self):
         write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Tides", "doi": "10.1/tides", "arxiv": None}])
         write(self.dir / "included.jsonl", [work("W0001")])
@@ -84,7 +92,7 @@ class Expand(Another):
                 return Response({"recommendedPapers": []})
             raise AssertionError(f"unexpected request to {request.url}")  # none about a seed
 
-        run("lit_expand.py", [str(self.dir)], serve)
+        run_doxo(["expand", self.dir.name], self.review.root, serve)
 
         self.assertEqual([r.params["query.bibliographic"] for r in asked if "crossref" in r.url],
                          ["tides and the moon"] * 2)  # SSRN, then NBER

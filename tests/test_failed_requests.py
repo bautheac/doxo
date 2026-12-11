@@ -77,16 +77,31 @@ class Snowball(unittest.TestCase):
         self.round_stops(dropped, "ConnectionResetError")
 
 
-class Expand(SearchDir):
+class Expand(unittest.TestCase):
+    """`doxo expand` stops on a request that still fails, and writes nothing."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl",
               [{"id": w, "title": f"Seed {w}", "doi": None, "arxiv": None} for w in ("W0035", "W0047", "W1141")])
         write(self.dir / "included.jsonl", [])
         (self.dir / "expand.jsonl").write_text('{"id": "E-0001", "title": "Old", "doi": null, "arxiv": null}\n')
 
     def expansion_stops(self, serve, *named):
-        self.assert_stops("lit_expand.py", [str(self.dir)], serve, self.dir / "expand.jsonl", *named)
+        path = self.dir / "expand.jsonl"
+        before = path.read_text()
+
+        printed, code = run_doxo(["expand", self.SEARCH], self.review.root, serve=serve)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(path.read_text(), before)
+        for expected in (*named, path.name, "not written"):
+            self.assertIn(expected, printed)
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed)
 
     def test_dropped_connection_writes_nothing(self):
         self.expansion_stops(dropped, "Crossref", "ConnectionResetError")
@@ -124,7 +139,8 @@ class Expand(SearchDir):
         self.expansion_stops(self.paging(first), "Semantic Scholar", "404")
 
     def test_missing_first_page_means_the_paper_is_not_there(self):
-        printed = run("lit_expand.py", [str(self.dir)], self.paging(Response({}, 404)))
+        printed = run_doxo(["expand", self.SEARCH], self.review.root,
+                           serve=self.paging(Response({}, 404))).printed
 
         self.assertIn("W0035 references: 0", printed)
 
