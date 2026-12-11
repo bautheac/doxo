@@ -4,6 +4,8 @@
 order, the arguments each takes, the variables each asks with, the way a project installs and pins doxo,
 and nothing about the owner's machine. A claim nothing checks does rot: the scripts README this ticket
 deleted named a library host, a secret file, and two stage names that were never in this repository.
+`CODING_STANDARDS.md` is in the list for the same reason: it names the stages, the module that decides
+whether a PDF is a copy, and the rerun tests a reviewer asks for.
 
 The stage order, the arguments and the variables come from the `doxo` command itself, run in-process with
 the network faked, so a stage ticket that adds a row to `doxo --help` cannot leave the README behind. The
@@ -35,7 +37,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OWN = pathlib.Path(__file__).resolve()
 README = ROOT / "README.md"
 PACKAGE = ROOT / "src" / "doxo"
-DOCS = [README, ROOT / "AGENTS.md", *sorted((ROOT / "docs").rglob("*.md"))]
+# The documents a reviewer and a researcher read, in the order they meet them. Every markdown file at the
+# root belongs here: a document no guard reads goes stale behind its own heading, which is how
+# CODING_STANDARDS.md came to describe the script layout this branch deleted.
+DOCS = [README, ROOT / "CODING_STANDARDS.md", ROOT / "GLOSSARY.md", ROOT / "AGENTS.md",
+        *sorted((ROOT / "docs").rglob("*.md"))]
 
 # What the docs and the package must never name: a place keys live, a path to one, a package index.
 STORES = ("/srv", "sops", "homelab", "exec-env", "keyring", "vault", "1password", "pypi")
@@ -53,6 +59,10 @@ SUFFIXES = {".md", ".py", ".sh", ".toml", ".json", ".yml", ".yaml"}
 STAGE_ROW = re.compile(r"^\d+\.\s+\*\*`doxo (\S+)([^`]*)`\*\*")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$", re.M)
+
+# A stage script the package no longer has. The one that stays in the docs is the note `doxo sync` writes
+# into the library, which a document quotes as data; see the two tests that look for it.
+STAGE_SCRIPT = re.compile(r"lit_\w+\.py")
 
 # A claim that a library item is left untouched, and the condition that makes such a claim true. Both must
 # sit in the one clause: see SyncSparesOnlyWhatItSays.
@@ -214,9 +224,26 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         for path in (README, ROOT / "docs" / "protocol.md"):
             text = path.read_text()
             self.assertNotIn("scripts/lit_", text, f"{path.name} runs a stage as a script")
-            for match in re.finditer(r"lit_\w+\.py", text):
+            for match in STAGE_SCRIPT.finditer(text):
                 self.assertTrue(text[:match.start()].endswith("Uploaded by "),
                                 f"{path.name} names {match.group()} as a stage")
+
+    def test_no_other_doc_names_a_stage_as_the_script_it_replaced(self):
+        """The rule above, over every document it does not already read.
+
+        A stage is a `doxo` subcommand, so a document that runs it by path describes the layout the
+        packaging deleted. CODING_STANDARDS.md did exactly that, in its own body and in ADR 0001's, for as
+        long as the stages took turns landing, because no guard opened either file. `shared/` goes with
+        them: it was the folder the shared modules came out of, and they are in the package now.
+        """
+        for path in [doc for doc in DOCS if doc not in (README, ROOT / "docs" / "protocol.md")]:
+            text = path.read_text()
+            document = path.relative_to(ROOT).as_posix()
+            for match in STAGE_SCRIPT.finditer(text):
+                with self.subTest(document=document, named=match.group()):
+                    self.assertTrue(text[:match.start()].endswith("Uploaded by "),
+                                    f"{document} names {match.group()} as a stage")
+            self.assertNotIn("shared/", text, f"{document} names the folder the modules came out of")
 
     def test_no_test_refers_to_a_stage_script(self):
         """The tests run the `doxo` command, and nothing reaches a stage by path any more.
@@ -267,6 +294,20 @@ class SyncSparesOnlyWhatItSays(unittest.TestCase):
                     self.assertTrue(EXCLUSION.search(clause),
                                     "promises a library item is left untouched without naming the "
                                     "exclusion that makes it true")
+
+
+class EveryRootDocumentIsRead(unittest.TestCase):
+    """A markdown file at the root is in DOCS, the list every doc guard walks.
+
+    The guards below iterate DOCS rather than the tree, so a file left out of it is checked by nothing:
+    CODING_STANDARDS.md was merged for a whole ticket's worth of merges still naming the scripts the branch
+    had deleted, because no check opened it. `docs/` is walked whole, so a new document there is seen.
+    """
+
+    def test_no_markdown_file_at_the_root_sits_outside_the_list(self):
+        for path in sorted(ROOT.glob("*.md")):
+            with self.subTest(document=path.name):
+                self.assertIn(path, DOCS, f"{path.name} is a document no guard reads")
 
 
 class LinksResolve(unittest.TestCase):
