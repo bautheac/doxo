@@ -7,6 +7,10 @@ import json, unittest
 from fake_network import Response, SearchDir, offline, run, write
 
 
+def rows(path):
+    return {r["id"]: r for r in map(json.loads, path.read_text().splitlines())}
+
+
 def ids(path, key):
     return {r[key]: r["id"] for r in map(json.loads, path.read_text().splitlines())}
 
@@ -29,6 +33,68 @@ class Dedupe(SearchDir):
 
         self.assertEqual({d: after[d] for d in before}, before)
         self.assertEqual(after["10.1/0"], "W0003")
+
+    def merge(self, *records):
+        write(self.dir / "records.jsonl", records)
+        return run("lit_dedupe.py", [str(self.dir)], offline)
+
+    def works(self):
+        return rows(self.dir / "works.jsonl")
+
+    def test_a_work_no_source_returns_stays_and_its_number_is_not_given_again(self):
+        self.merge(record(1), record(2))
+        earlier = self.works()["W0002"]
+        self.merge(record(1))
+        self.merge(record(1), record(3))
+        self.merge(record(4))
+
+        works = self.works()
+        self.assertEqual(works["W0002"], earlier)
+        self.assertEqual({i: w["doi"] for i, w in works.items()},
+                         {"W0001": "10.1/1", "W0002": "10.1/2", "W0003": "10.1/3", "W0004": "10.1/4"})
+
+    def test_a_hand_repair_survives_and_the_differing_value_is_printed(self):
+        self.merge(record(1, venue=None, openalex="W9"))
+        repaired = {**self.works()["W0001"], "title": "The title as the publisher prints it", "doi": "10.9/right"}
+        write(self.dir / "works.jsonl", [repaired])
+
+        printed = self.merge(record(1, venue="Journal of Tests", openalex="W9", s2="abc"),
+                             record(1, venue="Journal of Tests", query="Q2"))
+
+        self.assertEqual(self.works(), {"W0001": {
+            **repaired, "venue": "Journal of Tests", "s2": "abc",
+            "found_by": ["openalex:Q1", "openalex:Q2"], "n_records": 2}})
+        self.assertIn("W0001 doi: kept '10.9/right', found '10.1/1'", printed)
+        self.assertIn("W0001 title: kept 'The title as the publisher prints it', "
+                      "found 'A sufficiently long paper title number 1'", printed)
+
+    def test_a_repaired_title_without_a_doi_does_not_become_a_second_work(self):
+        self.merge(record(1, doi=None, openalex="W9"))
+        write(self.dir / "works.jsonl", [{**self.works()["W0001"], "title": "A title repaired out of all recognition"}])
+
+        self.merge(record(1, doi=None, openalex="W9"))
+
+        self.assertEqual(list(self.works()), ["W0001"])
+
+    def test_two_works_that_turn_out_to_be_one_both_stay(self):
+        preprint = record(1, doi=None, arxiv="2501.00001", title="What the preprint of this paper was called",
+                          abstract="An abstract.")
+        journal = record(2, source="core")
+        self.merge(preprint)
+        self.merge(preprint, journal)
+
+        # A new record carries both identifiers, which shows they are one work.
+        printed = self.merge(preprint, journal, record(2, source="semanticscholar", arxiv="2501.00001"))
+
+        works = self.works()
+        self.assertEqual(sorted(works), ["W0001", "W0002"])
+        self.assertEqual(works["W0002"]["merged_into"], "W0001")
+        self.assertNotIn("merged_into", works["W0001"])
+        self.assertEqual(works["W0001"]["doi"], "10.1/2")
+        self.assertIn("W0002 is the same work as W0001", printed)
+
+        self.merge(preprint, journal)
+        self.assertEqual(sorted(self.works()), ["W0001", "W0002"])
 
 
 class Snowball(SearchDir):
@@ -69,6 +135,74 @@ class Snowball(SearchDir):
         self.assertEqual((self.dir / "snowball-1.jsonl").read_text(), before)
 
 
+    def round(self, *candidates):
+        """Run round 1 with OpenAlex citing candidates, each a dict of an OpenAlex work."""
+        works = {c["id"]: {"title": f"A sufficiently long candidate title, {c['id']}", **c} for c in candidates}
+
+        def serve(request):
+            if request.url.endswith("/works/WSEED"):
+                return Response({"referenced_works": list(works)})
+            if request.params["filter"].startswith("cites:"):
+                return Response({"results": [], "meta": {}})
+            return Response({"results": [works[i] for i in request.params["filter"].split(":", 1)[1].split("|")]})
+
+        return run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+
+    def candidates(self):
+        return rows(self.dir / "snowball-1.jsonl")
+
+    def test_a_candidate_no_longer_returned_stays_and_its_number_is_not_given_again(self):
+        self.round({"id": "W10"}, {"id": "W11"})
+        earlier = self.candidates()["S1-0002"]
+        self.round({"id": "W10"})
+        self.round({"id": "W10"}, {"id": "W12"})
+        self.round({"id": "W13"})
+
+        candidates = self.candidates()
+        self.assertEqual(candidates["S1-0002"], earlier)
+        self.assertEqual({i: c["openalex"] for i, c in candidates.items()},
+                         {"S1-0001": "W10", "S1-0002": "W11", "S1-0003": "W12", "S1-0004": "W13"})
+
+    def test_a_hand_repair_survives_and_the_differing_value_is_printed(self):
+        self.round({"id": "W10", "publication_year": 2024})
+        repaired = {**self.candidates()["S1-0001"], "year": 2023}
+        write(self.dir / "snowball-1.jsonl", [repaired])
+
+        printed = self.round({"id": "W10", "publication_year": 2024, "doi": "https://doi.org/10.1/x"})
+
+        self.assertEqual(self.candidates(), {"S1-0001": {**repaired, "doi": "10.1/x"}})
+        self.assertIn("S1-0001 year: kept 2023, found 2024", printed)
+
+    def test_a_candidate_the_search_now_holds_elsewhere_stays_and_gains_its_provenance(self):
+        self.round({"id": "W10"})
+        write(self.dir / "works.jsonl", [
+            {"id": "W0001", "title": "Seed", "openalex": "WSEED", "doi": None},
+            {"id": "W0002", "title": "A sufficiently long candidate title, W10", "openalex": "W10", "doi": None}])
+        (self.dir / "seeds-1.txt").write_text("W0001\nW0002\n")
+        def serve(request):
+            if request.url.endswith(("/works/WSEED", "/works/W10")):
+                return Response({"referenced_works": ["W10"]})
+            if request.params["filter"].startswith("cites:"):
+                return Response({"results": [], "meta": {}})
+            return Response({"results": [{"id": "W10", "title": "A sufficiently long candidate title, W10"}]})
+
+        run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+
+        self.assertEqual({i: c["via"] for i, c in self.candidates().items()},
+                         {"S1-0001": ["back:W0001", "back:W0002"]})
+
+    def test_two_candidates_that_turn_out_to_be_one_both_stay(self):
+        self.round({"id": "W10"}, {"id": "W11", "doi": "10.1/x"})
+
+        # OpenAlex has folded W11 into W10, which now carries its DOI.
+        printed = self.round({"id": "W10", "doi": "10.1/x"})
+
+        candidates = self.candidates()
+        self.assertEqual(sorted(candidates), ["S1-0001", "S1-0002"])
+        self.assertEqual(candidates["S1-0002"]["merged_into"], "S1-0001")
+        self.assertIn("S1-0002 is the same work as S1-0001", printed)
+
+
 class Expand(SearchDir):
     def sources(self, ssrn_titles):
         def serve(request):
@@ -95,6 +229,56 @@ class Expand(SearchDir):
         after = ids(self.dir / "expand.jsonl", "title")
 
         self.assertEqual(after, {**before, "third": "E-0003"})
+
+    def expand(self, *items):
+        """Run the stage with Crossref giving items, each (title, DOI) with an optional abstract."""
+        def serve(request):
+            if request.url.endswith("api.crossref.org/works"):
+                ssrn = request.params["filter"] == "prefix:10.2139"
+                return Response({"message": {"items": [
+                    {"title": [t], "DOI": d, "abstract": "".join(a)} for t, d, *a in items] if ssrn else []}})
+            return self.sources([])(request)
+
+        if not (self.dir / "works.jsonl").exists():
+            write(self.dir / "works.jsonl", [{"id": w, "title": f"Seed {w}", "doi": None, "arxiv": None}
+                                             for w in ("W0035", "W0047", "W1141")])
+            write(self.dir / "included.jsonl", [])
+        return run("lit_expand.py", [str(self.dir)], serve)
+
+    def records(self):
+        return rows(self.dir / "expand.jsonl")
+
+    def test_numbers_are_not_given_again_across_runs(self):
+        self.expand(("first", "10.2139/1"), ("second", "10.2139/2"))
+        self.expand()
+        self.expand(("third", "10.2139/3"))
+        self.expand(("fourth", "10.2139/4"))
+
+        self.assertEqual({i: r["title"] for i, r in self.records().items()},
+                         {"E-0001": "first", "E-0002": "second", "E-0003": "third", "E-0004": "fourth"})
+
+    def test_a_hand_repair_survives_and_the_differing_value_is_printed(self):
+        self.expand(("A sufficiently long recorded title", "10.2139/1"))
+        repaired = {**self.records()["E-0001"], "title": "The title as the author gives it", "abstract": "Short."}
+        write(self.dir / "expand.jsonl", [repaired])
+
+        printed = self.expand(("A sufficiently long recorded title", "10.2139/1", "A much longer abstract."))
+
+        self.assertEqual(self.records(), {"E-0001": repaired})
+        self.assertIn("E-0001 title: kept 'The title as the author gives it', "
+                      "found 'A sufficiently long recorded title'", printed)
+        self.assertIn("E-0001 abstract: kept 'Short.', found 'A much longer abstract.'", printed)
+
+    def test_two_records_that_turn_out_to_be_one_both_stay(self):
+        title = "A sufficiently long title that both rows come to hold"
+        self.expand((title, "10.2139/1"), ("Another sufficiently long title altogether", "10.2139/2"))
+
+        printed = self.expand((title, "10.2139/2"))
+
+        records = self.records()
+        self.assertEqual(sorted(records), ["E-0001", "E-0002"])
+        self.assertEqual(records["E-0002"]["merged_into"], "E-0001")
+        self.assertIn("E-0002 is the same work as E-0001", printed)
 
 
 if __name__ == "__main__":

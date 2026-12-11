@@ -12,12 +12,13 @@ Usage:
     'python3 scripts/lit_expand.py docs/research/search-2026-12-10'
 
 Any request that still fails after retries stops the run before anything is written.
-A rerun keeps every earlier row and its ID (E-####) and adds only what is new.
+A rerun keeps every earlier row, its ID (E-####) and its stored values, as
+shared/kept_rows.py describes, and prints where the sources differ from them.
 """
 import glob, json, os, re, sys
 
 from shared import shortlist
-from shared.safe_write import write_jsonl
+from shared.kept_rows import Kept, blank, first_of, identifiers, merged_ids, source_ids
 from shared.source_fetch import fetch, require, stop_unwritten
 from shared.work_identity import norm_doi, title_key, unversioned
 
@@ -64,7 +65,8 @@ def ident(w):
 
 known = [json.loads(l) for p in sorted(glob.glob(f"{D}/*.jsonl")) if not p.endswith(("expand.jsonl", "included.jsonl"))
          for l in open(p)]
-included = [w for w in shortlist.read(D) if shortlist.included(w)]
+included = [w for w in shortlist.live(D) if shortlist.included(w)]
+merged = merged_ids(D)
 by_id = {w["id"]: w for w in known if "id" in w}
 by_id.update({w["id"]: w for w in included})
 found = []  # (record, route)
@@ -100,8 +102,8 @@ for wid, pid in resolved.items():
     found += [(from_s2(p), f"s2rec:{wid}") for p in (j or {}).get("recommendedPapers", [])]
 
 for wid in MISSING_SEEDS:
-    w = by_id[wid]
-    pid = resolved.get(wid)
+    w = by_id[first_of(merged, wid)]
+    pid = resolved.get(w["id"])
     if not pid:
         j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", fetch, headers=S2,
                 params={"query": w["title"], "fields": "paperId"})
@@ -126,40 +128,43 @@ for wid in MISSING_SEEDS:
 known_doi = {norm_doi(w.get("doi")) for w in known} - {None}
 known_ax = {unversioned(w.get("arxiv")) for w in known} - {None}
 known_t = {title_key(w.get("title")) for w in known}
+
+
+def any_title_key(w):
+    t = title_key(w.get("title"))
+    return [f"anytitle:{t}"] if t else []
+
+
 # Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
 # even when a source stops returning one or a later search finds the same work.
-rows = [json.loads(l) for l in open(f"{D}/expand.jsonl")] if os.path.exists(f"{D}/expand.jsonl") else []
-n = max((int(w["id"].split("-")[1]) for w in rows), default=0)
-seen = {}  # ("t" | "doi" | "arxiv", value) -> row
-
-
-def index(w):
-    for k in (("t", title_key(w["title"])), ("doi", norm_doi(w["doi"])), ("arxiv", unversioned(w["arxiv"]))):
-        if k[1]:
-            seen.setdefault(k, w)
-
-
-for w in rows:
-    index(w)
-added = 0
+rows = Kept(f"{D}/expand.jsonl", "E-{:04d}", lambda w: source_ids(w) + identifiers(w) + any_title_key(w), "via")
+hits, added = {}, set()  # ID -> what this run's records say of it; IDs new in this run
 for r, route in found:
     t = title_key(r["title"])
-    ax = unversioned(r["arxiv"])
-    cur = seen.get(("t", t)) or seen.get(("doi", r["doi"])) or seen.get(("arxiv", ax))
-    if cur is None:
-        if not t or t in known_t or r["doi"] in known_doi or ax in known_ax:
-            continue
-        n, added = n + 1, added + 1
-        cur = {"id": f"E-{n:04d}", **r, "via": []}
-        rows.append(cur)
-        index(cur)
-    cur["abstract"] = max(cur["abstract"], r["abstract"], key=len)
-    if route not in cur["via"]:
-        cur["via"].append(route)
+    # A short title finds a row only when nothing surer does, and never shows two rows to be one.
+    matches = rows.matching(source_ids(r) + identifiers(r)) or rows.matching(any_title_key(r))
+    if matches:
+        row = rows.one_work(matches)
+    elif not t or t in known_t or r["doi"] in known_doi or unversioned(r["arxiv"]) in known_ax:
+        continue
+    else:
+        row = rows.new({"id": None, **r, "via": []})
+        added.add(row["id"])
+    hit = hits.setdefault(row["id"], {"via": []})
+    for field, value in r.items():
+        if blank(hit.get(field)) or (field == "abstract" and len(value) > len(hit[field])):
+            hit[field] = value
+    if route not in hit["via"]:
+        hit["via"].append(route)
 
-write_jsonl(f"{D}/expand.jsonl", rows)
+for wid, hit in hits.items():
+    if wid in added:
+        rows.by_id[wid].update(hit)
+    else:
+        rows.fill(rows.by_id[wid], hit)
+rows.write()
 routes = {}
 for r, route in found:
     k = route.split(":")[0]
     routes[k] = routes.get(k, 0) + 1
-print("hits by route", routes, "| added", added, "| records", len(rows))
+print("hits by route", routes, "| added", len(added), "| records", len(rows.rows))

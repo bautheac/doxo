@@ -6,6 +6,7 @@ import html
 import json
 import os
 
+from shared.kept_rows import first_of, merged_ids
 from shared.safe_write import jsonl, write_jsonl, write_text
 
 # What a new row takes from the work's record, in the order the fields are written.
@@ -31,6 +32,19 @@ def _lines(search):
 
 def ids(search):
     return {json.loads(l)["id"] for l in _lines(search)}
+
+
+def live(search):
+    """The rows that speak for their work: where several rows are one work, one of them,
+    the first work's own row if it has one. read() gives them all, to be written back."""
+    works, merged = read(search), merged_ids(search)
+    speaks = {}  # the work's first ID -> the ID of the row that speaks for it
+    for w in works:
+        first = first_of(merged, w["id"])
+        if first not in speaks or w["id"] == first:
+            speaks[first] = w["id"]
+    speaking = set(speaks.values())
+    return [w for w in works if w["id"] in speaking]
 
 
 def new_row(wid, status, code, record, note=None):
