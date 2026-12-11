@@ -12,9 +12,9 @@ import os
 import sys
 from typing import NamedTuple
 
-from shared.kept_rows import RANK, clash, first_of, merged_ids, rows_with_ids, searches
-from shared.safe_write import jsonl, write_jsonl, write_text
-from shared.work_identity import arxiv_in_doi
+from doxo.kept_rows import RANK, clash, first_of, merged_ids, rows_with_ids, searches
+from doxo.safe_write import jsonl, write_jsonl, write_text
+from doxo.work_identity import arxiv_in_doi
 
 # What a new row takes from the work's record, in the order the fields are written.
 FROM_RECORD = ("title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted")

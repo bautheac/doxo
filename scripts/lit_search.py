@@ -15,9 +15,9 @@ under http, and the run goes on. Its records, if any, are partial.
 """
 import json, os, sys
 
-from shared import search_definition
-from shared.source_fetch import Failed, require
-from shared.work_identity import arxiv_from, norm_doi
+from doxo import search_definition
+from doxo.source_fetch import Failed, require
+from doxo.work_identity import arxiv_from, norm_doi
 
 OUT = sys.argv[1]
 PER_QUERY = 50

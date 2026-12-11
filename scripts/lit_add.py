@@ -22,10 +22,10 @@ Usage:
 """
 import glob, json, os, sys
 
-from shared import shortlist
-from shared.kept_rows import RANK, first_of, merged_ids, work_id
-from shared.open_copy import look_up
-from shared.source_fetch import stop_unwritten
+from doxo import shortlist
+from doxo.kept_rows import RANK, first_of, merged_ids, work_id
+from doxo.open_copy import look_up
+from doxo.source_fetch import stop_unwritten
 
 D = sys.argv[1]
 LATER = ("screening-rescreen.txt", "screening-extra.txt")  # rows from these say so in a note

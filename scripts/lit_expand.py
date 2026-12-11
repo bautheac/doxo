@@ -15,14 +15,14 @@ Usage:
 
 Any request that still fails after retries stops the run before anything is written.
 A rerun keeps every earlier row, its ID (E-####) and its stored values, as
-shared/kept_rows.py describes, and prints where the sources differ from them.
+src/doxo/kept_rows.py describes, and prints where the sources differ from them.
 """
 import glob, json, os, re, sys
 
-from shared import search_definition, shortlist
-from shared.kept_rows import Kept, blank, first_work, merged_ids, sure_keys
-from shared.source_fetch import fetch, require, stop_unwritten
-from shared.work_identity import norm_doi, title_key, unversioned
+from doxo import search_definition, shortlist
+from doxo.kept_rows import Kept, blank, first_work, merged_ids, sure_keys
+from doxo.source_fetch import fetch, require, stop_unwritten
+from doxo.work_identity import norm_doi, title_key, unversioned
 
 D = sys.argv[1]
 S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}

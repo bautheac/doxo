@@ -4,15 +4,15 @@
 Usage: python3 scripts/lit_dedupe.py <search dir>
 Reads records*.jsonl, writes works.jsonl (one line per work, with every source
 and query that found it). Fills missing arXiv metadata from the arXiv API.
-A rerun keeps every earlier row, its ID and its stored values, as shared/kept_rows.py
+A rerun keeps every earlier row, its ID and its stored values, as src/doxo/kept_rows.py
 describes, and prints where the records differ from them.
 A request that still fails after retries stops the run before works.jsonl is written.
 """
 import glob, json, re, sys
 
-from shared.kept_rows import Kept, doi_keys, sure_keys, title_keys
-from shared.source_fetch import require, stop_unwritten
-from shared.work_identity import arxiv_in_doi, norm_doi, published, title_key, unversioned
+from doxo.kept_rows import Kept, doi_keys, sure_keys, title_keys
+from doxo.source_fetch import require, stop_unwritten
+from doxo.work_identity import arxiv_in_doi, norm_doi, published, title_key, unversioned
 
 D = sys.argv[1]
 recs = [json.loads(l) for p in sorted(glob.glob(f"{D}/records*.jsonl")) for l in open(p)]

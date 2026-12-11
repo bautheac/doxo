@@ -11,14 +11,14 @@ candidate, tagged by whether it passes the topic rule used before manual screeni
 [topic_rule] of <search dir>/search.toml.
 A request that still fails after retries stops the run before that file is written.
 A rerun of a round keeps every earlier row, its ID and its stored values, as
-shared/kept_rows.py describes, and prints where OpenAlex differs from them.
+src/doxo/kept_rows.py describes, and prints where OpenAlex differs from them.
 """
 import json, os, sys
 
-from shared import search_definition
-from shared.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
-from shared.source_fetch import fetch, in_path, require, stop_unwritten
-from shared.work_identity import norm_doi, title_key
+from doxo import search_definition
+from doxo.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
+from doxo.source_fetch import fetch, in_path, require, stop_unwritten
+from doxo.work_identity import norm_doi, title_key
 
 D, ROUND, SEEDS = sys.argv[1], sys.argv[2], sys.argv[3]
 KEY = os.environ["openalex_api_key"]
