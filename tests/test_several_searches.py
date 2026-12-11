@@ -155,7 +155,8 @@ class Snowballing(Searches):
             return Response({"results": [{"id": i, "title": f"A sufficiently long candidate title {i}"}
                                          for i in request.params["filter"].split(":", 1)[1].split("|")]})
 
-        return run("lit_snowball.py", [str(self.second), "1", str(self.second / "seeds-1.txt")], serve)
+        return run_doxo(["snowball", self.second.name, "1", str(self.second / "seeds-1.txt")], self.root,
+                        serve).printed
 
     def test_a_known_candidate_keeps_its_id_and_a_new_one_takes_the_next_free_number(self):
         self.snowball("W10", "W12")
@@ -272,7 +273,7 @@ class TitleAlone(Searches):
             return Response({"results": [{"id": "WNEW", "title": KNOWN, "publication_year": 2025,
                                           "authorships": [{"author": {"display_name": "New Person"}}]}]})
 
-        run("lit_snowball.py", [str(self.second), "1", str(self.second / "seeds-1.txt")], serve)
+        run_doxo(["snowball", self.second.name, "1", str(self.second / "seeds-1.txt")], self.root, serve)
 
         self.assertEqual(sorted(rows(self.second / "snowball-1.jsonl")), ["S1-0001"])
 
@@ -315,7 +316,7 @@ class SharedTitle(Searches):
                 return Response({"results": [], "meta": {}})
             return Response({"results": [{"id": "WNEW", "title": KNOWN, **candidate}]})
 
-        run("lit_snowball.py", [str(self.second), "1", str(self.second / "seeds-1.txt")], serve)
+        run_doxo(["snowball", self.second.name, "1", str(self.second / "seeds-1.txt")], self.root, serve)
         return {i: r["doi"] for i, r in rows(self.second / "snowball-1.jsonl").items()}
 
     def test_expansion_lists_the_first_search_s_paper_under_its_id(self):

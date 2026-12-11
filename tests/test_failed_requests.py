@@ -44,16 +44,31 @@ class Dedupe(unittest.TestCase):
         self.merge_stops(lambda request: Response("<html>Down for maintenance</html>"))
 
 
-class Snowball(SearchDir):
+class Snowball(unittest.TestCase):
+    """`doxo snowball` stops on an OpenAlex request that still fails, and writes nothing."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": None, "doi": "10.1/seed"}])
         (self.dir / "seeds-1.txt").write_text("W0001\n")
         (self.dir / "snowball-1.jsonl").write_text('{"id": "S1-0001", "openalex": "W10"}\n')
 
     def round_stops(self, serve, *named):
-        self.assert_stops("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve,
-                          self.dir / "snowball-1.jsonl", "OpenAlex", *named)
+        path = self.dir / "snowball-1.jsonl"
+        before = path.read_text()
+
+        printed, code = run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root,
+                                 serve=serve)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(path.read_text(), before)
+        for expected in ("OpenAlex", *named, path.name, "not written"):
+            self.assertIn(expected, printed)
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed)
 
     def test_refused_seed_lookup_is_not_an_unresolved_seed(self):
         self.round_stops(lambda request: Response({}, 403), "403")

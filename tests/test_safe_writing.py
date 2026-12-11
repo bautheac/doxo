@@ -66,9 +66,11 @@ class FullDisk(SearchDir):
         self.assert_kept_doxo(search, "works.jsonl", ["dedupe", "search-2026-12-10"], review.root, offline)
 
     def test_snowball_keeps_the_round(self):
-        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED"}])
-        write(self.dir / "snowball-1.jsonl", [{"id": "S1-0001", "openalex": "W10"}])
-        (self.dir / "seeds-1.txt").write_text("W0001\n")
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED"}])
+        write(search / "snowball-1.jsonl", [{"id": "S1-0001", "openalex": "W10"}])
+        (search / "seeds-1.txt").write_text("W0001\n")
 
         def serve(request):
             if request.url.endswith("/works/WSEED"):
@@ -77,7 +79,8 @@ class FullDisk(SearchDir):
                 return Response({"results": []})
             return Response({"results": [{"id": "W10", "title": "Candidate"}]})
 
-        self.assert_kept("snowball-1.jsonl", "lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        self.assert_kept_doxo(search, "snowball-1.jsonl",
+                              ["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root, serve)
 
     def test_export_keeps_the_bibliography(self):
         write(self.dir / "included.jsonl", [work("W0001", doi=None, arxiv="2501.00001")])

@@ -91,12 +91,17 @@ class Expand(Another):
         self.assertIn('"via": ["ssrn:Q1", "nber:Q1"]', (self.dir / "expand.jsonl").read_text())
 
 
-class Snowball(Another):
+class Snowball(unittest.TestCase):
+    """The snowball round of a Search that shares nothing with the current one, through `doxo snowball`."""
+
     def setUp(self):
-        super().setUp()
+        """The stage takes a Search name, so it needs a Review; its Search holds ANOTHER definition."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
+        (self.dir / "search.toml").write_text(ANOTHER)
         write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Tides", "openalex": "WSEED"}])
         (self.dir / "seeds-1.txt").write_text("W0001\n")
-        self.args = [str(self.dir), "1", str(self.dir / "seeds-1.txt")]
+        self.args = [self.dir.name, "1", str(self.dir / "seeds-1.txt")]
 
     def test_the_topic_rule_is_the_definition_s(self):
         titles = {"W1": "Spring TIDES and the Moon", "W2": "Tides and the sun", "W3": "Tides that predict harbours",
@@ -112,16 +117,16 @@ class Snowball(Another):
         with (self.dir / "search.toml").open("a") as f:
             f.write("[topic_rule]\ntopic = 'tide'\nai = '\\bmoon\\b'\nrole = 'predict'\n")
 
-        run("lit_snowball.py", self.args, serve)
+        run_doxo(["snowball", *self.args], self.review.root, serve)
 
         passed = {r["openalex"]: r["passes_rule"] for r in map(json.loads, open(self.dir / "snowball-1.jsonl"))}
         self.assertEqual(passed, {"W1": True, "W2": False, "W3": True, "W4": False})
 
     def test_a_definition_with_no_topic_rule_stops_before_any_request(self):
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_snowball.py", self.args, offline)
+        printed, code = run_doxo(["snowball", *self.args], self.review.root, offline)
 
-        self.assertIn("lacks topic_rule", str(stopped.exception.code))
+        self.assertEqual(code, 1)
+        self.assertIn("lacks topic_rule", printed)
 
 
 class LibrarySync(Another):

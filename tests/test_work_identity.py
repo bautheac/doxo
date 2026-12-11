@@ -58,11 +58,14 @@ class Merge(unittest.TestCase):
 
         self.assertEqual([w["n_records"] for w in rows(self.dir / "works.jsonl")], [2])
 
-class KnownWorks(SearchDir):
+class KnownWorks(unittest.TestCase):
     """A work already held, spelt with accents, is not a new candidate when a source leaves them off."""
 
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl",
               [{"id": w, "title": t, "openalex": o, "doi": None, "arxiv": None} for w, t, o in (
                   ("W0001", "Seed", "WSEED"), ("W0002", ACCENTED, None),
@@ -77,7 +80,7 @@ class KnownWorks(SearchDir):
             return Response({"results": [{"id": "W10", "title": PLAIN}]})
 
         (self.dir / "seeds-1.txt").write_text("W0001\n")
-        run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root, serve)
 
         self.assertEqual(rows(self.dir / "snowball-1.jsonl"), [])
 
