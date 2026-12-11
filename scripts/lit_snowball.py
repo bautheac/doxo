@@ -9,11 +9,14 @@ Seed id file: one work id per line (e.g. W0018), taken from works.jsonl or an
 earlier round's snowball file. Writes snowball-<round>.jsonl with every new
 candidate, tagged by whether it passes the topic rule used before manual screening.
 A request that still fails after retries stops the run before that file is written.
+A rerun of a round keeps every earlier row, its ID and its stored values, as
+shared/kept_rows.py describes, and prints where OpenAlex differs from them.
 """
 import json, os, re, sys
 
-from shared.safe_write import write_jsonl
+from shared.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
 from shared.source_fetch import fetch, in_path, require, stop_unwritten
+from shared.work_identity import norm_doi, title_key
 
 D, ROUND, SEEDS = sys.argv[1], sys.argv[2], sys.argv[3]
 KEY = os.environ["openalex_api_key"]
@@ -49,18 +52,15 @@ def resolve(w):
     return None
 
 
-def ntitle(t):
-    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()[:120]
-
-
 known_oa = {w.get("openalex") for w in known.values()} - {None}
-known_doi = {w.get("doi") for w in known.values()} - {None}
-known_t = {ntitle(w.get("title")) for w in known.values()}
+known_doi = {norm_doi(w.get("doi")) for w in known.values()} - {None}
+known_t = {title_key(w.get("title")) for w in known.values()}
 
 cand = {}  # openalex id -> set of (direction, seed)
 unresolved = []
+merged = merged_ids(D)
 for sid in seed_ids:
-    w = known[sid]
+    w = first_work(known, merged, sid)
     oid = resolve(w)
     if not oid:
         unresolved.append(sid)
@@ -74,7 +74,11 @@ for sid in seed_ids:
             cand.setdefault(c["id"].rsplit("/", 1)[-1], set()).add(f"fwd:{sid}")
         cursor = j.get("meta", {}).get("next_cursor") if j["results"] else None
 
-cand = {k: v for k, v in cand.items() if k not in known_oa}
+# Every earlier candidate of this round stays, under its ID: screening files, seed lists,
+# PDFs and Altero items refer to it.
+round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: sure_keys(w) + title_keys(w), "via")
+held_oa = {w.get("openalex") for w in round_rows.rows}
+cand = {k: v for k, v in cand.items() if k not in known_oa or k in held_oa}
 
 TOPIC = re.compile(r"analyst|equity research|earnings call|conference call|sell-side|investment research|financial report", re.I)
 AI = re.compile(r"language model|llm|gpt|chatgpt|generative|artificial intelligence|\bai\b|agent|machine learning|nlp|transformer|bert", re.I)
@@ -89,10 +93,8 @@ for i in range(0, len(ids), 50):
         inv = w.get("abstract_inverted_index") or {}
         pos = {p: t for t, ps in inv.items() for p in ps}
         abstract = " ".join(pos[p] for p in sorted(pos))
-        doi = (w.get("doi") or "").replace("https://doi.org/", "").lower() or None
+        doi = norm_doi(w.get("doi"))
         title = w.get("title") or ""
-        if (doi and doi in known_doi) or ntitle(title) in known_t:
-            continue
         text = f"{title} {abstract}"
         oid = w["id"].rsplit("/", 1)[-1]
         out.append(dict(
@@ -104,24 +106,35 @@ for i in range(0, len(ids), 50):
             passes_rule=bool(TOPIC.search(text) and (AI.search(text) or ROLE.search(text))),
         ))
 
-# A rerun of this round keeps its IDs: screening files, seed lists, PDFs and
-# Altero items refer to them. Only candidates not seen before get new numbers.
-old = {}
-if os.path.exists(f"{D}/snowball-{ROUND}.jsonl"):
-    for l in open(f"{D}/snowball-{ROUND}.jsonl"):
-        o = json.loads(l)
-        old[("oa", o["openalex"])] = o["id"]
-        if o.get("doi"):
-            old.setdefault(("doi", o["doi"]), o["id"])
-out.sort(key=lambda w: (not w["passes_rule"], -len(w["via"])))
-taken = {None}
-for w in out:
-    w["id"] = next((old[k] for k in (("oa", w["openalex"]), ("doi", w["doi"])) if old.get(k) not in taken), None)
-    taken.add(w["id"])
-n = max((int(i.split("-")[1]) for i in old.values()), default=0)
-for w in out:
-    if w["id"] is None:
-        n += 1
-        w["id"] = f"S{ROUND}-{n:04d}"
-write_jsonl(f"{D}/snowball-{ROUND}.jsonl", out)
-print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); new candidates {len(out)}; pass topic rule {sum(w['passes_rule'] for w in out)}")
+# A candidate is an earlier row if it has that row's OpenAlex ID or DOI. Those are
+# matched first, so that a title alone cannot take a row from its own candidate.
+taken, unmatched, new = set(), [], []
+
+
+def put(row, c):
+    taken.add(row["id"])
+    round_rows.fill(row, c)
+    round_rows.note(row, c)
+
+
+for c in out:
+    row = round_rows.join(sure_keys(c))
+    if row:
+        put(row, c)
+    else:
+        unmatched.append(c)
+for c in unmatched:
+    row = round_rows.by_title(title_keys(c), [c], taken)
+    if row:
+        put(row, c)
+    elif not ((c["doi"] and c["doi"] in known_doi) or title_key(c["title"]) in known_t):
+        new.append(c)
+for c in sorted(new, key=lambda w: (not w["passes_rule"], -len(w["via"]))):
+    round_rows.new(c)
+for c in new:  # two new candidates can be one work
+    round_rows.join(sure_keys(c))
+round_rows.write()
+works = round_rows.works()
+print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); "
+      f"candidates {len(works)}, new {sum(c in works for c in new)}; "
+      f"pass topic rule {sum(w['passes_rule'] for w in works)}")

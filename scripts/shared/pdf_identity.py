@@ -3,13 +3,9 @@
 Shared by lit_versions.py and lit_inbox.py, so that both file a PDF under a
 work ID on the same evidence.
 """
-import re
+from shared.work_identity import norm
 
 TITLE_BLOCK = 2500  # normalised characters; leaves room for cover-sheet headers
-
-
-def norm(s):
-    return " ".join(re.findall(r"[a-z0-9]+", (s or "").lower()))
 
 
 def mismatch(pages, w):

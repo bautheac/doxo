@@ -12,9 +12,10 @@ Writes <out>/records.jsonl (one normalised record per hit) and <out>/hits.tsv
 A query that still fails after retries, on any page, has "failed:<status or error>"
 under http, and the run goes on. Its records, if any, are partial.
 """
-import json, os, re, sys
+import json, os, sys
 
 from shared.source_fetch import Failed, require
+from shared.work_identity import arxiv_from, norm_doi
 
 OUT = sys.argv[1]
 PER_QUERY = 50
@@ -65,23 +66,6 @@ QUERIES = {
         '(ti:analyst OR ti:analysts OR ti:"equity research") AND (ti:AI OR ti:LLM OR ti:LLMs OR ti:"language model" OR ti:"language models" OR ti:GPT OR ti:ChatGPT)',
     ),
 }
-
-def norm_doi(d):
-    if not d:
-        return None
-    d = d.lower().strip()
-    d = re.sub(r"^https?://(dx\.)?doi\.org/", "", d)
-    return d or None
-
-
-def arxiv_from(*vals):
-    for v in vals:
-        if v:
-            m = re.search(r"(\d{4}\.\d{4,5})", str(v))
-            if m and ("arxiv" in str(v).lower() or re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?", str(v))):
-                return m.group(1)
-    return None
-
 
 def inv_abstract(inv):
     if not inv:

@@ -4,78 +4,134 @@
 Usage: python3 scripts/lit_dedupe.py <search dir>
 Reads records*.jsonl, writes works.jsonl (one line per work, with every source
 and query that found it). Fills missing arXiv metadata from the arXiv API.
+A rerun keeps every earlier row, its ID and its stored values, as shared/kept_rows.py
+describes, and prints where the records differ from them.
 A request that still fails after retries stops the run before works.jsonl is written.
 """
 import glob, json, re, sys
 
-from shared.safe_write import write_jsonl
+from shared.kept_rows import Kept, doi_keys, sure_keys, title_keys
 from shared.source_fetch import require, stop_unwritten
+from shared.work_identity import arxiv_in_doi, norm_doi, published, title_key, unversioned
 
 D = sys.argv[1]
 recs = [json.loads(l) for p in sorted(glob.glob(f"{D}/records*.jsonl")) for l in open(p)]
 
 
-def ntitle(t):
-    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()[:120] or None
-
-
 def keys(r):
-    k = []
-    doi = r.get("doi")
-    if doi and doi.startswith("10.48550/arxiv."):
-        r["arxiv"] = r.get("arxiv") or doi.split("arxiv.", 1)[1]
-        doi = None
-    if doi: k.append("doi:" + doi)
-    if r.get("arxiv"): k.append("ax:" + re.sub(r"v\d+$", "", r["arxiv"]))
-    if ntitle(r.get("title")) and len(ntitle(r["title"])) > 25: k.append("t:" + ntitle(r["title"]))
-    return k
+    doi = norm_doi(r.get("doi"))
+    if arxiv_in_doi(doi):
+        r["arxiv"] = r.get("arxiv") or arxiv_in_doi(doi)
+    return doi_keys(r) + title_keys(r)
 
-
-parent = {}
-def find(x):
-    while parent.setdefault(x, x) != x:
-        parent[x] = parent[parent[x]]; x = parent[x]
-    return x
 
 for i, r in enumerate(recs):
-    ks = keys(r) or [f"rec:{i}"]
-    r["_k"] = ks
-    for k in ks[1:]:
-        parent[find(k)] = find(ks[0])
-    find(ks[0])
-
-groups = {}
-for r in recs:
-    groups.setdefault(find(r["_k"][0]), []).append(r)
-
-# DOI prefixes of preprint servers and data repositories, not published versions.
-PREPRINT_DOI = ("10.48550/", "10.2139/ssrn", "10.5281/", "10.17605/", "10.6084/", "10.21203/", "10.31219/", "10.31235/")
+    r["_k"], r["_at"] = keys(r), i
 
 
-def published(r):
-    doi = (r.get("doi") or "").lower()
-    return bool(doi) and not doi.startswith(PREPRINT_DOI)
+def grouped(records, keys_of):
+    """records in groups: two that share a key, directly or through others, are in one."""
+    parent = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+
+    named = [keys_of(r) or [f"rec:{i}"] for i, r in enumerate(records)]
+    for ks in named:
+        for k in ks:
+            parent[find(k)] = find(ks[0])
+    groups = {}
+    for r, ks in zip(records, named):
+        groups.setdefault(find(ks[0]), []).append(r)
+    return list(groups.values())
 
 
-works = []
-for g in groups.values():
+groups = grouped(recs, lambda r: r["_k"])
+
+
+def describe(g):
+    """One work from the records of it."""
     # Records of the published version supply the metadata, then the others,
     # with arXiv-source records last.
-    g.sort(key=lambda r: (not published(r), r["source"] == "arxiv"))
+    g = sorted(g, key=lambda r: (not published(r), r["source"] == "arxiv"))
     pick = lambda f: next((r[f] for r in g if r.get(f)), None)
     w = {f: pick(f) for f in ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract", "cited_by", "retracted")}
     # An arXiv DOI only repeats the arXiv ID; keep the first other DOI instead.
-    w["doi"] = next((r["doi"] for r in g if r.get("doi") and not r["doi"].lower().startswith("10.48550/")), None)
+    w["doi"] = next((r["doi"] for r in g if r.get("doi") and not arxiv_in_doi(r["doi"])), None)
     w["abstract"] = max((r.get("abstract") or "" for r in g), key=len)
     w["found_by"] = sorted({f"{r['source']}:{r['query']}" for r in g})
     w["n_records"] = len(g)
-    works.append(w)
+    return w
+
+
+def short_title_key(w):
+    # A short title is no merge key: it finds an earlier work only with its year, and
+    # only one that has no DOI or arXiv ID.
+    t = title_key(w.get("title"))
+    return [] if doi_keys(w) or title_keys(w) else [f"short:{t}|{w.get('year')}"]
+
+
+def sure(records):
+    return [k for r in records for k in sure_keys(r)]
+
+
+# Every earlier work stays, under its ID: screening decisions, seed lists, PDF names
+# and Altero items all refer to it.
+works = Kept(f"{D}/works.jsonl", "W{:04d}", lambda w: sure_keys(w) + title_keys(w) + short_title_key(w), "found_by")
+found = {}  # ID of an earlier work -> its records in this run
+
+
+def put(w, records):
+    found.setdefault(w["id"], []).extend(records)
+    for r in records:
+        works.note(w, r)
+
+
+# A group may hang together by a title alone. So it is taken apart into the records that
+# identifiers connect, and only those can show two earlier works to be one.
+parts = [grouped(g, sure_keys) for g in groups]
+for part in (p for of_group in parts for p in of_group):
+    works.join(sure(part))
+by_title_only = []  # the groups that no identifier finds a work for
+for g, of_group in zip(groups, parts):
+    held, rest = [], []
+    for part in of_group:
+        matches = works.matching(sure(part))
+        if matches:
+            held.append((matches[0], part))
+        else:
+            rest += part
+    if not held:
+        by_title_only.append(g)
+        continue
+    for w, part in held:
+        put(w, part)
+    if rest:  # the rest of the group goes with it, to a work it does not differ from if any
+        put(next((w for w, _ in held if not works.differs(w, rest)), held[0][0]), rest)
+
+taken = set(found)  # a title alone does not take a work that has its own records
+new_groups = []     # the records of each work not held yet
+for g in by_title_only:
+    named = any(r["_k"] for r in g)  # two works of one short title stay two
+    w = works.by_title([k for r in g for k in title_keys(r)] if named else short_title_key(g[0]), g, taken)
+    if w:
+        taken.add(w["id"])
+        put(w, g)
+    else:
+        new_groups.append(g)
+
+# In the order read, which decides between records that are otherwise as good.
+described = {wid: describe(sorted(g, key=lambda r: r["_at"])) for wid, g in found.items()}
+new = [describe(g) for g in new_groups]
 
 # Fill missing title, abstract, year and authors of arXiv works (MCP and web
 # hits often carry only an ID and a title) from the arXiv API. Fields that a
-# source already gave are kept.
+# source or an earlier run already gave are not asked for.
 ARXIV_FIELDS = ("title", "abstract", "year", "authors")
-missing = [w for w in works if w["arxiv"] and not all(w.get(f) for f in ARXIV_FIELDS)]
+pairs = [(w, {}) for w in new] + [(w, works.by_id[wid]) for wid, w in described.items()]
+missing = [w for w, held in pairs if w["arxiv"] and not all(w.get(f) or held.get(f) for f in ARXIV_FIELDS)]
 ns = {"a": "http://www.w3.org/2005/Atom"}
 for i in range(0, len(missing), 50):
     batch = missing[i:i + 50]
@@ -85,7 +141,7 @@ for i in range(0, len(missing), 50):
     for e in feed.findall("a:entry", ns):
         aid = re.search(r"(\d{4}\.\d{4,5})", e.findtext("a:id", namespaces=ns)).group(1)
         for w in batch:
-            if re.sub(r"v\d+$", "", w["arxiv"]) == aid:
+            if unversioned(w["arxiv"]) == aid:
                 got = {
                     "title": " ".join(e.findtext("a:title", namespaces=ns).split()),
                     "abstract": " ".join(e.findtext("a:summary", namespaces=ns).split()),
@@ -96,34 +152,21 @@ for i in range(0, len(missing), 50):
                     w[f] = w.get(f) or got[f]
 
 # Withdrawn arXiv papers say so in the abstract or comment.
-for w in works:
-    if re.search(r"\b(withdrawn|withdraw this paper)\b", w["abstract"] or "", re.I):
+for w, held in pairs:
+    if re.search(r"\b(withdrawn|withdraw this paper)\b", w["abstract"] or held.get("abstract") or "", re.I):
         w["retracted"] = w.get("retracted") or "withdrawn?"
 
-# Keep the IDs of an earlier run: screening decisions, seed lists, PDF names and
-# Altero items all refer to them. Only works not seen before get new numbers.
-def id_keys(w):
-    # Short-titled works without DOI have no merge key; match them on title and year.
-    return keys(w) or [f"ts:{ntitle(w.get('title'))}|{w.get('year')}"]
-
-
-old = {}
-try:
-    for line in open(f"{D}/works.jsonl"):
-        o = json.loads(line)
-        for k in id_keys(o):
-            old.setdefault(k, []).append(o["id"])
-except FileNotFoundError:
-    pass
-works.sort(key=lambda w: (-len(w["found_by"]), w["title"] or ""))
-taken = {None}
-for w in works:
-    w["id"] = next((i for k in id_keys(w) for i in old.get(k, []) if i not in taken), None)
-    taken.add(w["id"])
-n = max((int(i[1:]) for ids in old.values() for i in ids), default=0)
-for w in works:
-    if w["id"] is None:
-        n += 1
-        w["id"] = f"W{n:04d}"
-write_jsonl(f"{D}/works.jsonl", works)
-print(f"records {len(recs)} -> works {len(works)}; flagged retracted/withdrawn {sum(1 for w in works if w.get('retracted'))}")
+for wid, w in described.items():
+    held, n_records = works.by_id[wid], w.pop("n_records")
+    works.fill(held, w)
+    held["n_records"] = max(held.get("n_records") or 0, n_records)  # like found_by, it never shrinks
+for w, g in sorted(zip(new, new_groups), key=lambda p: (-len(p[0]["found_by"]), p[0]["title"] or "")):
+    works.new(w)
+    for r in g:
+        works.note(w, r)
+for part in (p for g in new_groups for p in grouped(g, sure_keys)):  # two new works can be one
+    works.join(sure(part))
+works.write()
+held = works.works()
+print(f"records {len(recs)} -> works {len(held)}, new {sum(w in held for w in new)}; "
+      f"flagged retracted/withdrawn {sum(1 for w in held if w.get('retracted'))}")

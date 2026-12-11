@@ -12,13 +12,15 @@ Usage:
     'python3 scripts/lit_expand.py docs/research/search-2026-12-10'
 
 Any request that still fails after retries stops the run before anything is written.
-A rerun keeps every earlier row and its ID (E-####) and adds only what is new.
+A rerun keeps every earlier row, its ID (E-####) and its stored values, as
+shared/kept_rows.py describes, and prints where the sources differ from them.
 """
 import glob, json, os, re, sys
 
 from shared import shortlist
-from shared.safe_write import write_jsonl
+from shared.kept_rows import Kept, blank, first_work, merged_ids, sure_keys
 from shared.source_fetch import fetch, require, stop_unwritten
+from shared.work_identity import norm_doi, title_key, unversioned
 
 D = sys.argv[1]
 S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}
@@ -44,15 +46,11 @@ def get(url, request=require, **kw):
         return r and r.json()
 
 
-def ntitle(t):
-    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()[:120]
-
-
 def from_s2(p):
     x = p.get("externalIds") or {}
     return dict(title=p.get("title"), year=p.get("year"), abstract=p.get("abstract") or "",
                 authors=[a["name"] for a in p.get("authors") or []], venue=p.get("venue") or None,
-                doi=(x.get("DOI") or "").lower() or None, arxiv=x.get("ArXiv"), s2=p.get("paperId"))
+                doi=norm_doi(x.get("DOI")), arxiv=x.get("ArXiv"), s2=p.get("paperId"))
 
 
 def ident(w):
@@ -67,7 +65,8 @@ def ident(w):
 
 known = [json.loads(l) for p in sorted(glob.glob(f"{D}/*.jsonl")) if not p.endswith(("expand.jsonl", "included.jsonl"))
          for l in open(p)]
-included = [w for w in shortlist.read(D) if shortlist.included(w)]
+included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
+merged = merged_ids(D)
 by_id = {w["id"]: w for w in known if "id" in w}
 by_id.update({w["id"]: w for w in included})
 found = []  # (record, route)
@@ -79,7 +78,7 @@ for name, prefix in (("ssrn", "10.2139"), ("nber", "10.3386")):
             "mailto": os.environ["crossref_mailto"]})
         for i in j["message"]["items"]:
             found.append((dict(
-                title=" ".join(i.get("title") or []), doi=i["DOI"].lower(),
+                title=" ".join(i.get("title") or []), doi=norm_doi(i["DOI"]),
                 year=(i.get("issued", {}).get("date-parts") or [[None]])[0][0],
                 authors=[f"{a.get('given', '')} {a.get('family', '')}".strip() for a in i.get("author") or []],
                 abstract=re.sub(r"<[^>]+>", "", i.get("abstract") or ""), venue=name.upper(), arxiv=None), f"{name}:{q}"))
@@ -103,8 +102,8 @@ for wid, pid in resolved.items():
     found += [(from_s2(p), f"s2rec:{wid}") for p in (j or {}).get("recommendedPapers", [])]
 
 for wid in MISSING_SEEDS:
-    w = by_id[wid]
-    pid = resolved.get(wid)
+    w = first_work(by_id, merged, wid)
+    pid = resolved.get(w["id"])
     if not pid:
         j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", fetch, headers=S2,
                 params={"query": w["title"], "fields": "paperId"})
@@ -126,42 +125,60 @@ for wid in MISSING_SEEDS:
             offset = (j or {}).get("next")
         print(f"{wid} {route}: {n}")
 
-known_doi = {w.get("doi") for w in known} - {None}
-known_ax = {w.get("arxiv") for w in known} - {None}
-known_t = {ntitle(w.get("title")) for w in known}
+known_doi = {norm_doi(w.get("doi")) for w in known} - {None}
+known_ax = {unversioned(w.get("arxiv")) for w in known} - {None}
+known_t = {title_key(w.get("title")) for w in known}
+
+
+def any_title_key(w):
+    t = title_key(w.get("title"))
+    return [f"anytitle:{t}"] if t else []
+
+
 # Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
 # even when a source stops returning one or a later search finds the same work.
-rows = [json.loads(l) for l in open(f"{D}/expand.jsonl")] if os.path.exists(f"{D}/expand.jsonl") else []
-n = max((int(w["id"].split("-")[1]) for w in rows), default=0)
-seen = {}  # ("t" | "doi" | "arxiv", value) -> row
-
-
-def index(w):
-    for k in (("t", ntitle(w["title"])), ("doi", w["doi"]), ("arxiv", w["arxiv"])):
-        if k[1]:
-            seen.setdefault(k, w)
-
-
-for w in rows:
-    index(w)
-added = 0
-for r, route in found:
-    t = ntitle(r["title"])
-    cur = seen.get(("t", t)) or seen.get(("doi", r["doi"])) or seen.get(("arxiv", r["arxiv"]))
-    if cur is None:
-        if not t or t in known_t or r["doi"] in known_doi or r["arxiv"] in known_ax:
+rows = Kept(f"{D}/expand.jsonl", "E-{:04d}", lambda w: sure_keys(w) + any_title_key(w), "via")
+row_of, added = {}, set()  # position in found -> ID of its row; IDs new in this run
+# Records that an identifier finds an earlier row for go first, so that a title is
+# weighed against every identifier the row has.
+for i, (r, _) in enumerate(found):
+    row = rows.join(sure_keys(r))
+    if row:
+        row_of[i] = row["id"]
+        rows.note(row, r)
+for i, (r, _) in enumerate(found):
+    if i in row_of:
+        continue
+    t = title_key(r["title"])
+    row = rows.join(sure_keys(r)) or rows.by_title(any_title_key(r), [r])
+    if not row:
+        if not t or t in known_t or r["doi"] in known_doi or unversioned(r["arxiv"]) in known_ax:
             continue
-        n, added = n + 1, added + 1
-        cur = {"id": f"E-{n:04d}", **r, "via": []}
-        rows.append(cur)
-        index(cur)
-    cur["abstract"] = max(cur["abstract"], r["abstract"], key=len)
-    if route not in cur["via"]:
-        cur["via"].append(route)
+        row = rows.new({"id": None, **r, "via": []})
+        added.add(row["id"])
+    row_of[i] = row["id"]
+    rows.note(row, r)
 
-write_jsonl(f"{D}/expand.jsonl", rows)
+said = {}  # row ID -> what this run's records say of it
+for i, (r, route) in enumerate(found):
+    if i not in row_of:
+        continue
+    one = said.setdefault(row_of[i], {"via": []})
+    for field, value in r.items():
+        if blank(one.get(field)) or (field == "abstract" and len(value) > len(one[field])):
+            one[field] = value
+    if route not in one["via"]:
+        one["via"].append(route)
+
+for wid, one in said.items():
+    if wid in added:
+        rows.by_id[wid].update(one)
+    else:
+        rows.fill(rows.by_id[wid], one)
+rows.write()
 routes = {}
 for r, route in found:
     k = route.split(":")[0]
     routes[k] = routes.get(k, 0) + 1
-print("hits by route", routes, "| added", added, "| records", len(rows))
+held = rows.works()
+print("records by route", routes, "| added", sum(w["id"] in added for w in held), "| rows", len(held))

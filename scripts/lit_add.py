@@ -7,8 +7,11 @@ Reads decisions from screening_decisions.txt, screening-snowball-*.txt, screenin
 and screening-extra.txt, in that order: a later line on a work replaces an earlier one.
 screening-second.txt is the agreement sample and is not read. Metadata comes from works.jsonl
 (W ids), snowball-*.jsonl (S ids), hand.jsonl (H ids) and expand.jsonl (E ids). A search
-need not have all of these files. Existing rows are never changed. Access routes are looked
-up for the new rows alone, as lit_access.py does it.
+need not have all of these files. Existing rows are never changed. A decision on a work
+marked merged_into another counts for the first, which alone gets a row. Where the IDs of one
+work were screened differently, "inc" wins over "unres" and that over "exc", whatever the order,
+and the difference is printed. Access routes are looked up for the new rows alone, as
+lit_access.py does it.
 A lookup that still fails after retries stops the run and adds nothing.
 
 Usage:
@@ -18,6 +21,7 @@ Usage:
 import glob, json, os, sys
 
 from shared import shortlist
+from shared.kept_rows import first_of, merged_ids
 from shared.open_copy import look_up
 from shared.source_fetch import stop_unwritten
 
@@ -48,9 +52,24 @@ for name in ("screening_decisions.txt", *snowball, *LATER):
                 decision, code = "unres", "-"
             decisions[wid] = (decision, code, name)
 
-have = shortlist.ids(D)
+# IDs marked as one work give it one decision. Between them "inc" wins over "unres" and
+# that over "exc", which on a second ID often only says "duplicate".
+RANK = {"inc": 2, "unres": 1}
+merged = merged_ids(D)
+judged = {}  # the work's first id -> (the id screened, its decision)
+for wid, said in decisions.items():
+    first = first_of(merged, wid)
+    other = judged.get(first)
+    wins = not other or RANK.get(said[0], 0) >= RANK.get(other[1][0], 0)
+    if other and other[1][0] != said[0]:
+        print(f"{other[0]} and {wid} are one work, screened {other[1][0]} and {said[0]}: "
+              f"taken as {said[0] if wins else other[1][0]}")
+    if wins:
+        judged[first] = (wid, said)
+
+have = {first_of(merged, wid) for wid in shortlist.ids(D)}
 new = [shortlist.new_row(wid, decision, code, meta[wid], f"Added after the first run ({name})." if name in LATER else None)
-       for wid, (decision, code, name) in decisions.items() if decision in ("inc", "unres") and wid not in have]
+       for wid, (_, (decision, code, name)) in judged.items() if decision in ("inc", "unres") and wid not in have]
 if not new:
     sys.exit("nothing to add")
 uncoded = [w["id"] for w in new if not w["code"]]

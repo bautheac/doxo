@@ -6,6 +6,9 @@ Sources, in order, per work:
   3. Google Scholar (SerpAPI): the matching result's PDF link, then every
      version in its cluster ("All N versions").
 
+Where several rows are one work (merged_into), any of them may supply the title,
+authors and DOI below, and the PDF takes the first work's ID.
+
 Each candidate is downloaded and saved to <dir>/fulltext/<id>.pdf only if it is
 a PDF with the work's full title as one phrase near the top of page 1 or 2, plus
 an author name or the DOI on those pages. Anything weaker is left for a manual
@@ -31,10 +34,11 @@ import urllib.request
 
 from pypdf import PdfReader
 
-from lit_match import mismatch
 from shared import shortlist
+from shared.pdf_identity import mismatch
 from shared.safe_write import write_bytes, write_text
 from shared.source_fetch import Failed, Redirects, fetch, in_path, require
+from shared.work_identity import norm
 
 D = sys.argv[1]
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
@@ -65,11 +69,11 @@ def lookup(url, **request):
 
 
 def words(s):
-    return {w for w in re.findall(r"[a-z0-9]+", (s or "").lower()) if w not in STOP and len(w) > 2}
+    return {w for w in norm(s).split() if w not in STOP and len(w) > 2}
 
 
-def fetch_pdf(url, work):
-    """Return PDF bytes if url serves a PDF of work, else a reason string.
+def fetch_pdf(url, rows):
+    """Return PDF bytes if url serves a PDF of the work that rows describe, else a reason string.
     Raise Failed if the download did not get an answer."""
     if BLOCK.search(url):
         return "blocked domain"
@@ -94,7 +98,8 @@ def fetch_pdf(url, work):
         texts = [p.extract_text() or "" for p in pages[:2]]
     except Exception as e:
         return f"unreadable {type(e).__name__}"
-    return mismatch(texts, work) or blob
+    reasons = [mismatch(texts, r) for r in rows]
+    return blob if None in reasons else reasons[0]
 
 
 def openalex_urls(w):
@@ -174,7 +179,7 @@ def record(row):
 
 
 def main():
-    todo = [w for w in shortlist.read(D) if shortlist.needs_copy(D, w)]
+    todo, described = shortlist.needing_copy(D), shortlist.descriptions(D)
     os.makedirs(shortlist.fulltext_dir(D), exist_ok=True)
     rows = []
     for w in todo:
@@ -192,13 +197,13 @@ def main():
                     continue
                 tried.append(u)
                 try:
-                    res = fetch_pdf(u, w)
+                    res = fetch_pdf(u, described[w["id"]])
                 except Failed as e:
                     failed.append(str(e))
                     continue
                 if isinstance(res, bytes):
                     got = u
-                    write_bytes(shortlist.pdf_path(D, w["id"]), res)
+                    write_bytes(shortlist.new_copy_path(D, w["id"]), res)
                     break
             if got or scholar_done:
                 break

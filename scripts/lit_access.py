@@ -5,7 +5,8 @@ Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
     'python3 scripts/lit_access.py <search dir>'
 Adds access_route and oa_url to included.jsonl. Only rows with no route or "none found" are
-looked up, and never an excluded work; the rest are left as they are.
+looked up, and never an excluded work or a row merged into another's; the rest are left as
+they are.
 A lookup that still fails after retries stops the run before included.jsonl is written.
 """
 import sys
@@ -17,8 +18,9 @@ from shared.source_fetch import stop_unwritten
 
 D = sys.argv[1]
 works = shortlist.read(D)
+looked_at = {w["id"] for w in shortlist.one_per_work(D)}
 for w in works:
-    if shortlist.excluded(w) or w.get("access_route") not in (None, "none found"):  # settled, perhaps by hand
+    if w["id"] not in looked_at or shortlist.excluded(w) or w.get("access_route") not in (None, "none found"):  # settled, perhaps by hand
         continue
     with stop_unwritten(shortlist.path(D), on=w["id"]):
         look_up(w)
