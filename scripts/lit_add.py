@@ -8,8 +8,10 @@ and screening-extra.txt, in that order: a later line on a work replaces an earli
 screening-second.txt is the agreement sample and is not read. Metadata comes from works.jsonl
 (W ids), snowball-*.jsonl (S ids), hand.jsonl (H ids) and expand.jsonl (E ids). A search
 need not have all of these files. Existing rows are never changed. A decision on a work
-marked merged_into another counts for the first, which alone gets a row. Access routes are looked
-up for the new rows alone, as lit_access.py does it.
+marked merged_into another counts for the first, which alone gets a row. Where the IDs of one
+work were screened differently, "inc" wins over "unres" and that over "exc", whatever the order,
+and the difference is printed. Access routes are looked up for the new rows alone, as
+lit_access.py does it.
 A lookup that still fails after retries stops the run and adds nothing.
 
 Usage:

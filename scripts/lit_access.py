@@ -18,9 +18,9 @@ from shared.source_fetch import stop_unwritten
 
 D = sys.argv[1]
 works = shortlist.read(D)
-live = {w["id"] for w in shortlist.live(D)}
+looked_at = {w["id"] for w in shortlist.one_per_work(D)}
 for w in works:
-    if w["id"] not in live or shortlist.excluded(w) or w.get("access_route") not in (None, "none found"):  # settled, perhaps by hand
+    if w["id"] not in looked_at or shortlist.excluded(w) or w.get("access_route") not in (None, "none found"):  # settled, perhaps by hand
         continue
     with stop_unwritten(shortlist.path(D), on=w["id"]):
         look_up(w)

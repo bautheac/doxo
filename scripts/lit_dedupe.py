@@ -10,7 +10,7 @@ A request that still fails after retries stops the run before works.jsonl is wri
 """
 import glob, json, re, sys
 
-from shared.kept_rows import Kept, identifiers, source_ids
+from shared.kept_rows import Kept, doi_keys, sure_keys, title_keys
 from shared.source_fetch import require, stop_unwritten
 from shared.work_identity import arxiv_in_doi, norm_doi, published, title_key, unversioned
 
@@ -22,25 +22,33 @@ def keys(r):
     doi = norm_doi(r.get("doi"))
     if arxiv_in_doi(doi):
         r["arxiv"] = r.get("arxiv") or arxiv_in_doi(doi)
-    return identifiers(r)
+    return doi_keys(r) + title_keys(r)
 
 
-parent = {}
-def find(x):
-    while parent.setdefault(x, x) != x:
-        parent[x] = parent[parent[x]]; x = parent[x]
-    return x
-
-for i, r in enumerate(recs):
-    ks = keys(r) or [f"rec:{i}"]
-    r["_k"] = ks
-    for k in ks[1:]:
-        parent[find(k)] = find(ks[0])
-    find(ks[0])
-
-groups = {}
 for r in recs:
-    groups.setdefault(find(r["_k"][0]), []).append(r)
+    r["_k"] = keys(r)
+
+
+def grouped(records, keys_of):
+    """records in groups: two that share a key, directly or through others, are in one."""
+    parent = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+
+    named = [keys_of(r) or [f"rec:{i}"] for i, r in enumerate(records)]
+    for ks in named:
+        for k in ks:
+            parent[find(k)] = find(ks[0])
+    groups = {}
+    for r, ks in zip(records, named):
+        groups.setdefault(find(ks[0]), []).append(r)
+    return list(groups.values())
+
+
+groups = grouped(recs, lambda r: r["_k"])
 
 
 def describe(g):
@@ -59,34 +67,63 @@ def describe(g):
 
 
 def short_title_key(w):
-    # A short title is no merge key: it finds an earlier work only with its year.
+    # A short title is no merge key: it finds an earlier work only with its year, and
+    # only one that has no DOI or arXiv ID.
     t = title_key(w.get("title"))
-    return [] if len(t) > 25 else [f"short:{t}|{w.get('year')}"]
+    return [] if doi_keys(w) or title_keys(w) else [f"short:{t}|{w.get('year')}"]
+
+
+def sure(records):
+    return [k for r in records for k in sure_keys(r)]
 
 
 # Every earlier work stays, under its ID: screening decisions, seed lists, PDF names
 # and Altero items all refer to it.
-works = Kept(f"{D}/works.jsonl", "W{:04d}", lambda w: identifiers(w) + source_ids(w) + short_title_key(w), "found_by")
+works = Kept(f"{D}/works.jsonl", "W{:04d}", lambda w: sure_keys(w) + title_keys(w) + short_title_key(w), "found_by")
 found = {}  # ID of an earlier work -> its records in this run
-new = []    # the records of each work not held yet
-taken = set()  # earlier works already matched on a short title alone
-for g in groups.values():
-    named = list(dict.fromkeys(k for r in g for k in r["_k"] if not k.startswith("rec:")))
-    matches = works.matching(named + [k for r in g for k in source_ids(r)])
-    if matches:
-        w = works.one_work(matches)
-    elif not named:  # two works of one short title stay two
-        w = next((m for k in short_title_key(g[0]) for m in works.matching([k]) if m["id"] not in taken), None)
-    else:
-        w = None
+
+
+def put(w, records):
+    found.setdefault(w["id"], []).extend(records)
+    for r in records:
+        works.note(w, r)
+
+
+# A group may hang together by a title alone. So it is taken apart into the records that
+# identifiers connect, and only those can show two earlier works to be one.
+parts = [grouped(g, sure_keys) for g in groups]
+for part in (p for of_group in parts for p in of_group):
+    works.join(sure(part))
+by_title_only = []  # the groups that no identifier finds a work for
+for g, of_group in zip(groups, parts):
+    held, rest = [], []
+    for part in of_group:
+        matches = works.matching(sure(part))
+        if matches:
+            held.append((matches[0], part))
+        else:
+            rest += part
+    if not held:
+        by_title_only.append(g)
+        continue
+    for w, part in held:
+        put(w, part)
+    if rest:  # the rest of the group goes with it, to a work it does not differ from if any
+        put(next((w for w, _ in held if not works.differs(w, rest)), held[0][0]), rest)
+
+taken = set(found)  # a title alone does not take a work that has its own records
+new_groups = []     # the records of each work not held yet
+for g in by_title_only:
+    named = any(r["_k"] for r in g)  # two works of one short title stay two
+    w = works.by_title([k for r in g for k in title_keys(r)] if named else short_title_key(g[0]), g, taken)
     if w:
         taken.add(w["id"])
-        found.setdefault(w["id"], []).extend(g)
+        put(w, g)
     else:
-        new.append(g)
+        new_groups.append(g)
 
 described = {wid: describe(g) for wid, g in found.items()}
-new = [describe(g) for g in new]
+new = [describe(g) for g in new_groups]
 
 # Fill missing title, abstract, year and authors of arXiv works (MCP and web
 # hits often carry only an ID and a title) from the arXiv API. Fields that a
@@ -122,8 +159,13 @@ for wid, w in described.items():
     held, n_records = works.by_id[wid], w.pop("n_records")
     works.fill(held, w)
     held["n_records"] = max(held.get("n_records") or 0, n_records)  # like found_by, it never shrinks
-for w in sorted(new, key=lambda w: (-len(w["found_by"]), w["title"] or "")):
+for w, g in sorted(zip(new, new_groups), key=lambda p: (-len(p[0]["found_by"]), p[0]["title"] or "")):
     works.new(w)
+    for r in g:
+        works.note(w, r)
+for part in (p for g in new_groups for p in grouped(g, sure_keys)):  # two new works can be one
+    works.join(sure(part))
 works.write()
-print(f"records {len(recs)} -> works {len(works.rows)}, new {len(new)}; "
-      f"flagged retracted/withdrawn {sum(1 for w in works.rows if w.get('retracted'))}")
+held = works.works()
+print(f"records {len(recs)} -> works {len(held)}, new {sum(w in held for w in new)}; "
+      f"flagged retracted/withdrawn {sum(1 for w in held if w.get('retracted'))}")

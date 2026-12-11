@@ -40,8 +40,8 @@ def repeated(pairs):
     return [(v, ids) for v, ids in held.items() if len(ids) > 1]
 
 
-def speakers(search, found):
-    """{shortlist ID: the ID of the row that counts for its work}."""
+def standing_rows(search, found):
+    """{shortlist ID: the ID of the row that stands for its work}."""
     into = {r["id"]: r["merged_into"] for path in glob.glob(f"{search}/*.jsonl")
             for r in rows(path) if r.get("merged_into")}
 
@@ -52,12 +52,12 @@ def speakers(search, found):
             wid = into[wid]
         return wid
 
-    counts = {}
+    chosen = {}  # the work's first ID -> the ID of its row
     for w in found:
         work = first(w["id"])
-        if work not in counts or w["id"] == work:
-            counts[work] = w["id"]
-    return {w["id"]: counts[first(w["id"])] for w in found}
+        if work not in chosen or w["id"] == work:
+            chosen[work] = w["id"]
+    return {w["id"]: chosen[first(w["id"])] for w in found}
 
 
 def bib_entries(path):
@@ -113,13 +113,13 @@ def check(root):
         found = rows(f"{search}/included.jsonl")
         for wid, ids in repeated((w["id"], w["id"]) for w in found):
             problems.append(f"included.jsonl: ID {wid} appears {len(ids)} times")
-        counts = speakers(search, found)
+        stands_for = standing_rows(search, found)
         status = {w["id"]: w["status"] for w in found}
         for w in found:
-            other = counts[w["id"]]
+            other = stands_for[w["id"]]
             if w["status"] == "inc" and status[other] != "inc":
                 problems.append(f"included.jsonl: {w['id']} is included but is the same work as {other}, which is not")
-        inc = [w for w in found if w["status"] == "inc" and counts[w["id"]] == w["id"]]
+        inc = [w for w in found if w["status"] == "inc" and stands_for[w["id"]] == w["id"]]
         for doi, ids in repeated((w["id"], (w.get("doi") or "").lower()) for w in inc):
             problems.append(f"included.jsonl: {', '.join(ids)} share DOI {doi}")
         for _, ids in repeated((w["id"], letters(w.get("title"))) for w in inc):

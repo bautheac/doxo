@@ -18,7 +18,7 @@ shared/kept_rows.py describes, and prints where the sources differ from them.
 import glob, json, os, re, sys
 
 from shared import shortlist
-from shared.kept_rows import Kept, blank, first_of, identifiers, merged_ids, source_ids
+from shared.kept_rows import Kept, blank, first_work, merged_ids, sure_keys
 from shared.source_fetch import fetch, require, stop_unwritten
 from shared.work_identity import norm_doi, title_key, unversioned
 
@@ -65,7 +65,7 @@ def ident(w):
 
 known = [json.loads(l) for p in sorted(glob.glob(f"{D}/*.jsonl")) if not p.endswith(("expand.jsonl", "included.jsonl"))
          for l in open(p)]
-included = [w for w in shortlist.live(D) if shortlist.included(w)]
+included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
 merged = merged_ids(D)
 by_id = {w["id"]: w for w in known if "id" in w}
 by_id.update({w["id"]: w for w in included})
@@ -102,7 +102,7 @@ for wid, pid in resolved.items():
     found += [(from_s2(p), f"s2rec:{wid}") for p in (j or {}).get("recommendedPapers", [])]
 
 for wid in MISSING_SEEDS:
-    w = by_id.get(first_of(merged, wid)) or by_id[wid]
+    w = first_work(by_id, merged, wid)
     pid = resolved.get(w["id"])
     if not pid:
         j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", fetch, headers=S2,
@@ -137,34 +137,48 @@ def any_title_key(w):
 
 # Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
 # even when a source stops returning one or a later search finds the same work.
-rows = Kept(f"{D}/expand.jsonl", "E-{:04d}", lambda w: source_ids(w) + identifiers(w) + any_title_key(w), "via")
-hits, added = {}, set()  # ID -> what this run's records say of it; IDs new in this run
-for r, route in found:
-    t = title_key(r["title"])
-    # A short title finds a row only when nothing surer does, and never shows two rows to be one.
-    matches = rows.matching(source_ids(r) + identifiers(r)) or rows.matching(any_title_key(r))
-    if matches:
-        row = rows.one_work(matches)
-    elif not t or t in known_t or r["doi"] in known_doi or unversioned(r["arxiv"]) in known_ax:
+rows = Kept(f"{D}/expand.jsonl", "E-{:04d}", lambda w: sure_keys(w) + any_title_key(w), "via")
+row_of, added = {}, set()  # position in found -> ID of its row; IDs new in this run
+# Records that an identifier finds an earlier row for go first, so that a title is
+# weighed against every identifier the row has.
+for i, (r, _) in enumerate(found):
+    row = rows.join(sure_keys(r))
+    if row:
+        row_of[i] = row["id"]
+        rows.note(row, r)
+for i, (r, _) in enumerate(found):
+    if i in row_of:
         continue
-    else:
+    t = title_key(r["title"])
+    row = rows.join(sure_keys(r)) or rows.by_title(any_title_key(r), [r])
+    if not row:
+        if not t or t in known_t or r["doi"] in known_doi or unversioned(r["arxiv"]) in known_ax:
+            continue
         row = rows.new({"id": None, **r, "via": []})
         added.add(row["id"])
-    hit = hits.setdefault(row["id"], {"via": []})
-    for field, value in r.items():
-        if blank(hit.get(field)) or (field == "abstract" and len(value) > len(hit[field])):
-            hit[field] = value
-    if route not in hit["via"]:
-        hit["via"].append(route)
+    row_of[i] = row["id"]
+    rows.note(row, r)
 
-for wid, hit in hits.items():
+said = {}  # row ID -> what this run's records say of it
+for i, (r, route) in enumerate(found):
+    if i not in row_of:
+        continue
+    one = said.setdefault(row_of[i], {"via": []})
+    for field, value in r.items():
+        if blank(one.get(field)) or (field == "abstract" and len(value) > len(one[field])):
+            one[field] = value
+    if route not in one["via"]:
+        one["via"].append(route)
+
+for wid, one in said.items():
     if wid in added:
-        rows.by_id[wid].update(hit)
+        rows.by_id[wid].update(one)
     else:
-        rows.fill(rows.by_id[wid], hit)
+        rows.fill(rows.by_id[wid], one)
 rows.write()
 routes = {}
 for r, route in found:
     k = route.split(":")[0]
     routes[k] = routes.get(k, 0) + 1
-print("hits by route", routes, "| added", len(added), "| records", len(rows.rows))
+held = rows.works()
+print("records by route", routes, "| added", sum(w["id"] in added for w in held), "| rows", len(held))

@@ -124,6 +124,49 @@ class Copies(Merged):
         self.assertFalse((self.dir / "fulltext" / "W0002.pdf").exists())
 
 
+class AnyDescription(Merged):
+    """A PDF that shows the work as any of its rows describes it is a copy of the work,
+    and is filed under the first work's ID."""
+
+    def inbox(self, title):
+        inbox = self.dir / "fulltext" / "inbox"
+        inbox.mkdir(parents=True)
+        (inbox / "download.pdf").write_text(f"%PDF\n{title} Ada Lovelace")
+        run("lit_inbox.py", [str(self.dir)], offline)
+        return sorted(p.name for p in (self.dir / "fulltext").glob("*.pdf"))
+
+    def versions(self, title):
+        def serve(request):
+            if "openalex" in request.url:
+                return Response({"locations": [{"pdf_url": "https://repo.example/paper.pdf"}]})
+            if request.url.endswith("/paper.pdf"):
+                return Response(f"%PDF\n{title} Ada Lovelace")
+            return Response({})
+
+        run("lit_versions.py", [str(self.dir)], serve)
+        return sorted(p.name for p in (self.dir / "fulltext").glob("*.pdf"))
+
+    def test_the_inbox_takes_the_later_row_s_title(self):
+        self.shortlist(first(access_route="none found"))
+
+        self.assertEqual(self.inbox(OTHER), ["W0001.pdf"])
+
+    def test_version_hunting_takes_the_later_row_s_title(self):
+        self.shortlist(first(access_route="none found"))
+
+        self.assertEqual(self.versions(OTHER), ["W0001.pdf"])
+
+    def test_the_inbox_files_under_the_first_id_when_only_the_later_row_is_listed(self):
+        self.shortlist(later(access_route="none found"))
+
+        self.assertEqual(self.inbox(TITLE), ["W0001.pdf"])
+
+    def test_version_hunting_files_under_the_first_id_when_only_the_later_row_is_listed(self):
+        self.shortlist(later(access_route="none found", openalex="W2"))
+
+        self.assertEqual(self.versions(TITLE), ["W0001.pdf"])
+
+
 class LibrarySync(Merged):
     def item(self, library, wid):
         key = library.add_collection("Test")

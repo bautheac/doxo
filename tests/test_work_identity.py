@@ -133,6 +133,17 @@ class PublishedOrPreprint(SearchDir):
         self.assertEqual({d["DOI"]: d["itemType"] for d in library.items.values()},
                          dict.fromkeys(self.DOIS, "preprint"))
 
+    def test_a_doi_written_as_a_link_is_typed_as_the_bare_one(self):
+        write(self.dir / "included.jsonl",
+              [work("W0001", doi="https://doi.org/10.1145/1", venue="ICAIF", access_route="none found")])
+        library = Library()
+
+        run("lit_altero.py", [str(self.dir), "Test"], library)
+
+        self.assertEqual([(d["itemType"], d["url"]) for d in library.items.values()],
+                         [("conferencePaper", "https://doi.org/10.1145/1")])
+
+
 class Identifiers(SearchDir):
     """A DOI is the same DOI in either case, and arXiv writes its own as "10.48550/arXiv.<id>"."""
 
@@ -167,6 +178,15 @@ class Identifiers(SearchDir):
         run("lit_access.py", [str(self.dir)], offline)
 
         self.assertEqual(rows(self.dir / "included.jsonl")[0]["oa_url"], "https://arxiv.org/abs/2501.00001")
+
+    def test_access_lookup_points_to_ssrn_for_a_doi_written_as_a_link(self):
+        write(self.dir / "included.jsonl", [work("W0001", doi="https://doi.org/10.2139/SSRN.1")])
+
+        run("lit_access.py", [str(self.dir)],
+            lambda request: Response({}, 404) if "unpaywall" in request.url else Response({"results": []}))
+
+        self.assertEqual(rows(self.dir / "included.jsonl")[0]["try_first"],
+                         "SSRN (free account): https://doi.org/10.2139/ssrn.1")
 
     def test_bibliography_does_not_ask_the_registry_for_an_arxiv_doi(self):
         write(self.dir / "included.jsonl", [work("W0001", doi="10.48550/arXiv.2501.00001")])

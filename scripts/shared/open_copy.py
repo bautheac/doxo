@@ -5,7 +5,7 @@ Shared by lit_access.py and lit_add.py.
 import os
 
 from shared.source_fetch import Failed, fetch, in_path
-from shared.work_identity import arxiv_in_doi, norm
+from shared.work_identity import arxiv_in_doi, norm, norm_doi
 
 
 def look_up(w):
@@ -34,6 +34,7 @@ def look_up(w):
             route, url = "CORE", hits[0]["downloadUrl"]
     # An SSRN page is only a place to try by hand, not a copy in hand: the route
     # stays "none found" so the versions search, inbox and Altero still pick it up.
-    if route == "none found" and (w.get("doi") or "").startswith("10.2139/ssrn"):
-        w["try_first"] = f"SSRN (free account): https://doi.org/{w['doi']}"
+    doi = norm_doi(w.get("doi")) or ""
+    if route == "none found" and doi.startswith("10.2139/ssrn"):
+        w["try_first"] = f"SSRN (free account): https://doi.org/{doi}"
     w["access_route"], w["oa_url"] = route, url

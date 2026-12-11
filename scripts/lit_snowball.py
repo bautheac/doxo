@@ -14,7 +14,7 @@ shared/kept_rows.py describes, and prints where OpenAlex differs from them.
 """
 import json, os, re, sys
 
-from shared.kept_rows import Kept, first_of, identifiers, merged_ids, source_ids
+from shared.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
 from shared.source_fetch import fetch, in_path, require, stop_unwritten
 from shared.work_identity import norm_doi, title_key
 
@@ -60,7 +60,7 @@ cand = {}  # openalex id -> set of (direction, seed)
 unresolved = []
 merged = merged_ids(D)
 for sid in seed_ids:
-    w = known.get(first_of(merged, sid)) or known[sid]
+    w = first_work(known, merged, sid)
     oid = resolve(w)
     if not oid:
         unresolved.append(sid)
@@ -76,7 +76,7 @@ for sid in seed_ids:
 
 # Every earlier candidate of this round stays, under its ID: screening files, seed lists,
 # PDFs and Altero items refer to it.
-round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: source_ids(w) + identifiers(w), "via")
+round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: sure_keys(w) + title_keys(w), "via")
 held_oa = {w.get("openalex") for w in round_rows.rows}
 cand = {k: v for k, v in cand.items() if k not in known_oa or k in held_oa}
 
@@ -109,24 +109,32 @@ for i in range(0, len(ids), 50):
 # A candidate is an earlier row if it has that row's OpenAlex ID or DOI. Those are
 # matched first, so that a title alone cannot take a row from its own candidate.
 taken, unmatched, new = set(), [], []
+
+
+def put(row, c):
+    taken.add(row["id"])
+    round_rows.fill(row, c)
+    round_rows.note(row, c)
+
+
 for c in out:
-    matches = round_rows.matching(source_ids(c) + identifiers({"doi": c["doi"]}))
-    if matches:
-        row = round_rows.one_work(matches)
-        taken.add(row["id"])
-        round_rows.fill(row, c)
+    row = round_rows.join(sure_keys(c))
+    if row:
+        put(row, c)
     else:
         unmatched.append(c)
 for c in unmatched:
-    row = next((m for m in round_rows.matching(identifiers({"title": c["title"]})) if m["id"] not in taken), None)
+    row = round_rows.by_title(title_keys(c), [c], taken)
     if row:
-        taken.add(row["id"])
-        round_rows.fill(row, c)
+        put(row, c)
     elif not ((c["doi"] and c["doi"] in known_doi) or title_key(c["title"]) in known_t):
         new.append(c)
 for c in sorted(new, key=lambda w: (not w["passes_rule"], -len(w["via"]))):
     round_rows.new(c)
+for c in new:  # two new candidates can be one work
+    round_rows.join(sure_keys(c))
 round_rows.write()
+works = round_rows.works()
 print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); "
-      f"candidates {len(round_rows.rows)}, new {len(new)}; "
-      f"pass topic rule {sum(w['passes_rule'] for w in round_rows.rows)}")
+      f"candidates {len(works)}, new {sum(c in works for c in new)}; "
+      f"pass topic rule {sum(w['passes_rule'] for w in works)}")

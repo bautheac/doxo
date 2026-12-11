@@ -114,6 +114,47 @@ class Dedupe(SearchDir):
         self.assertEqual(sorted(self.works()), ["W0001", "W0002"])
 
 
+    def marked(self):
+        return {i: w["merged_into"] for i, w in self.works().items() if w.get("merged_into")}
+
+    def test_a_title_alone_never_marks_two_works_as_one(self):
+        title = "A sufficiently long title two different papers share"
+        a, b = record(1, title=title), record(2, title=title)
+        write(self.dir / "works.jsonl", [{"id": "W0001", **a}, {"id": "W0002", **b}])
+
+        self.merge(a, b)
+
+        self.assertEqual(self.marked(), {})
+        self.assertEqual({i: w["doi"] for i, w in self.works().items()}, {"W0001": "10.1/1", "W0002": "10.1/2"})
+
+    def test_a_record_of_the_same_title_but_another_source_id_is_another_work(self):
+        title = "A sufficiently long title two different papers share"
+        self.merge(record(1, title=title, doi=None, openalex="WA"))
+        earlier = self.works()["W0001"]
+
+        self.merge(record(2, title=title, openalex="WB"))
+
+        self.assertEqual(self.works()["W0001"], earlier)
+        self.assertEqual(self.works()["W0002"]["openalex"], "WB")
+        self.assertEqual(self.marked(), {})
+
+    def test_a_short_title_does_not_put_a_record_into_a_work_that_has_a_doi(self):
+        self.merge(record(1, title="Short title"))
+        earlier = self.works()["W0001"]
+
+        self.merge(record(2, title="Short title", doi=None, source="core"))
+
+        works = self.works()
+        self.assertEqual(works["W0001"], earlier)
+        self.assertEqual(works["W0002"]["found_by"], ["core:Q1"])
+
+    def test_two_new_works_with_one_source_id_are_marked_in_the_run_that_makes_them(self):
+        printed = self.merge(record(1, openalex="W9"), record(2, openalex="W9"))
+
+        self.assertEqual(self.marked(), {"W0002": "W0001"})
+        self.assertIn("works 1, new 1;", printed)
+
+
 class Snowball(SearchDir):
     def openalex(self, references, status=200):
         def serve(request):
@@ -218,6 +259,25 @@ class Snowball(SearchDir):
         self.assertEqual(sorted(candidates), ["S1-0001", "S1-0002"])
         self.assertEqual(candidates["S1-0002"]["merged_into"], "S1-0001")
         self.assertIn("S1-0002 is the same work as S1-0001", printed)
+        self.assertIn("candidates 1, new 0;", printed)
+
+    def test_another_paper_of_the_same_title_does_not_take_an_earlier_candidate_s_row(self):
+        title = "A sufficiently long title two different papers share"
+        self.round({"id": "WA", "title": title})
+        earlier = self.candidates()["S1-0001"]
+
+        self.round({"id": "WB", "title": title, "doi": "10.1/b"})
+
+        candidates = self.candidates()
+        self.assertEqual(candidates["S1-0001"], earlier)
+        self.assertEqual((candidates["S1-0002"]["openalex"], candidates["S1-0002"]["doi"]), ("WB", "10.1/b"))
+        self.assertNotIn("merged_into", candidates["S1-0002"])
+
+    def test_two_new_candidates_with_one_doi_are_marked_in_the_run_that_makes_them(self):
+        printed = self.round({"id": "W10", "doi": "10.1/x"}, {"id": "W11", "doi": "10.1/x"})
+
+        self.assertEqual(self.candidates()["S1-0002"]["merged_into"], "S1-0001")
+        self.assertIn("candidates 1, new 1;", printed)
 
 
 class Expand(SearchDir):
@@ -286,16 +346,59 @@ class Expand(SearchDir):
                       "found 'A sufficiently long recorded title'", printed)
         self.assertIn("E-0001 abstract: kept 'Short.', found 'A much longer abstract.'", printed)
 
+    def recommended(self, *papers):
+        """Run the stage with Semantic Scholar recommending papers and Crossref giving nothing."""
+        def serve(request):
+            if request.url.endswith("/papers/"):
+                return Response({"recommendedPapers": list(papers)})
+            if request.url.endswith("api.crossref.org/works"):
+                return Response({"message": {"items": []}})
+            return self.sources([])(request)
+
+        self.expand()
+        return run("lit_expand.py", [str(self.dir)], serve)
+
+    def marked(self):
+        return {i: r["merged_into"] for i, r in self.records().items() if r.get("merged_into")}
+
     def test_two_records_that_turn_out_to_be_one_both_stay(self):
-        title = "A sufficiently long title that both rows come to hold"
-        self.expand((title, "10.2139/1"), ("Another sufficiently long title altogether", "10.2139/2"))
+        self.expand(("A sufficiently long title of the first record", "10.2139/1"),
+                    ("Another sufficiently long title altogether", "10.2139/2"))
+        first, second = self.records().values()
+        write(self.dir / "expand.jsonl", [first, {**second, "arxiv": "2501.00001"}])
 
-        printed = self.expand((title, "10.2139/2"))
+        # A paper that carries one row's DOI and the other's arXiv ID shows they are one work.
+        printed = self.recommended({"title": "Whatever", "paperId": "p1",
+                                    "externalIds": {"DOI": "10.2139/1", "ArXiv": "2501.00001"}})
 
-        records = self.records()
-        self.assertEqual(sorted(records), ["E-0001", "E-0002"])
-        self.assertEqual(records["E-0002"]["merged_into"], "E-0001")
+        self.assertEqual(sorted(self.records()), ["E-0001", "E-0002"])
+        self.assertEqual(self.marked(), {"E-0002": "E-0001"})
         self.assertIn("E-0002 is the same work as E-0001", printed)
+
+    def test_a_title_alone_never_marks_two_rows_as_one(self):
+        for title in ("Short title", "A sufficiently long title two different papers share"):
+            with self.subTest(title):
+                write_rows = [{"id": f"E-000{n}", "title": title, "doi": f"10.2139/{n}", "arxiv": None,
+                               "abstract": "", "via": []} for n in (1, 2)]
+                self.expand()
+                write(self.dir / "expand.jsonl", write_rows)
+
+                self.recommended({"title": title, "paperId": "p1"})
+
+                self.assertEqual(self.marked(), {})
+
+    def test_another_doi_of_the_same_title_is_another_row(self):
+        for title in ("Short title", "A sufficiently long title two different papers share"):
+            with self.subTest(title):
+                (self.dir / "expand.jsonl").unlink(missing_ok=True)
+                self.expand((title, "10.2139/1"))
+                earlier = self.records()["E-0001"]
+
+                self.expand((title, "10.2139/2"))
+
+                self.assertEqual(self.records()["E-0001"], earlier)
+                self.assertEqual(self.records()["E-0002"]["doi"], "10.2139/2")
+                self.assertEqual(self.marked(), {})
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ import urllib.request
 
 from shared import shortlist
 from shared.kept_rows import first_of, merged_ids
-from shared.work_identity import published
+from shared.work_identity import norm_doi, published
 
 BASE = os.environ["altero_api_url"].rstrip("/")
 KEY = os.environ["altero_api_key"]
@@ -94,7 +94,7 @@ MANAGED_EXTRA = ("lit-id:", "lit-status:", "arXiv:")
 
 def item_type(w):
     """The published version wins over an arXiv copy of the same work."""
-    doi = (w.get("doi") or "").lower()
+    doi = norm_doi(w.get("doi")) or ""
     venue = (w.get("venue") or "").lower()
     if not published(w):
         return "preprint" if w.get("arxiv") or doi else "journalArticle"
@@ -114,7 +114,8 @@ def managed(w):
     if w.get("arxiv") and published(w):
         extra.append(f"arXiv: {w['arxiv']}")
     if published(w) or not w.get("arxiv"):
-        url = f"https://doi.org/{w['doi']}" if w.get("doi") else ""
+        doi = norm_doi(w.get("doi"))
+        url = f"https://doi.org/{doi}" if doi else ""
     else:
         url = f"https://arxiv.org/abs/{w['arxiv']}"
     venue = w.get("venue") or ""
@@ -165,9 +166,9 @@ def collection_items(coll):
 
 
 def main(d, name):
-    works, live, held = shortlist.read(d), shortlist.live(d), shortlist.copies(d)
+    works, ones, held = shortlist.read(d), shortlist.one_per_work(d), shortlist.copies(d)
     targets = []
-    for w in live:
+    for w in ones:
         if shortlist.needs_library_access(w):
             targets.append((w, "needs-abstract" if shortlist.unresolved(w) else "needs-fulltext"))
         elif not shortlist.excluded(w) and w["id"] in held:
@@ -187,7 +188,7 @@ def main(d, name):
     fixed = 0
     by_id = {w["id"]: w for w in works}
     excluded = {w["id"] for w in works if shortlist.excluded(w)}
-    later = by_id.keys() - {w["id"] for w in live}
+    later = by_id.keys() - {w["id"] for w in ones}
     left_alone = excluded | later
     for lid, i in have.items():
         if lid not in by_id:
