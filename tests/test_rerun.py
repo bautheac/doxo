@@ -475,15 +475,23 @@ class Adding(SearchDir):
         self.assertEqual(list(rows(self.dir / "included.jsonl")), ["W0001", "W0002"])
 
 
-class Access(SearchDir):
+class Access(unittest.TestCase):
+    """`doxo access` on a Review: a rerun keeps every row, and the route one of them was set to by hand."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_rerun_keeps_every_row_and_a_route_set_by_hand(self):
         by_hand = work("W0001", access_route="library", oa_url="https://library.example/1", note="mine")
         excluded = work("W0002", status="exc", code="E1")
         write(self.dir / "included.jsonl", [by_hand, excluded, work("W0003", arxiv="2501.00003")])
-        run("lit_access.py", [str(self.dir)], offline)
+        run_doxo(["access", self.SEARCH], self.review.root, offline)
         once = (self.dir / "included.jsonl").read_text()
 
-        run("lit_access.py", [str(self.dir)], offline)
+        run_doxo(["access", self.SEARCH], self.review.root, offline)
 
         self.assertEqual((self.dir / "included.jsonl").read_text(), once)
         after = rows(self.dir / "included.jsonl")

@@ -46,9 +46,11 @@ class FullDisk(SearchDir):
         self.assertEqual(sorted(p.name for p in folder.iterdir()), files)  # no part file left behind
 
     def test_access_keeps_the_shortlist(self):
-        write(self.dir / "included.jsonl", [work("W0001", arxiv="2501.00001")])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", arxiv="2501.00001")])
 
-        self.assert_kept("included.jsonl", "lit_access.py", [str(self.dir)], offline)
+        self.assert_kept_doxo(search, "included.jsonl", ["access", "search-2026-12-10"], review.root, offline)
 
     def test_add_keeps_the_shortlist(self):
         write(self.dir / "included.jsonl", [work("W0001")])

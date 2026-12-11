@@ -1,6 +1,6 @@
 """Find a legal open copy of a work: arXiv, then Unpaywall, then CORE.
 
-Shared by lit_access.py and lit_add.py.
+Shared by `doxo access` and `doxo add`.
 """
 import os
 

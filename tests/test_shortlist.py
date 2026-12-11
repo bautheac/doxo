@@ -1,7 +1,7 @@
 """Stages that read or write the shortlist, each run whole on a throwaway search folder."""
 import json, unittest
 
-from fake_network import Library, Response, SearchDir, offline, run, work, write
+from fake_network import Library, Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
 
 TITLES = {
     "W0001": "Analyst reports written by language models",
@@ -82,11 +82,13 @@ class WhichWorksNeedACopy(SearchDir):
 
     def test_access_lookup_skips_excluded_works(self):
         rows = [shortlisted("W0003", status="exc", access_route="none found"), shortlisted("W0004", status="exc")]
-        write(self.dir / "included.jsonl", rows)
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", rows)
 
-        run("lit_access.py", [str(self.dir)], offline)
+        run_doxo(["access", "search-2026-12-10"], review.root, serve=offline)
 
-        self.assertEqual([json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()], rows)
+        self.assertEqual([json.loads(l) for l in (search / "included.jsonl").read_text().splitlines()], rows)
 
 
 class Inbox(SearchDir):
