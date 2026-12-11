@@ -8,7 +8,8 @@ Usage (keys come from SOPS, never printed):
 Drop it to write.
 
 Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
-has no PDF yet, so the PDF syncs to Zotero Desktop.
+has no PDF yet, so the PDF syncs to Zotero Desktop. An upload that stopped
+halfway is resumed. An attachment the user made is never uploaded to.
 
 Targets: included works with no open-access copy, unresolved works, and every
 included work whose PDF is held in <dir>/fulltext/, so that those PDFs reach
@@ -225,16 +226,19 @@ def plan(d, name):
 
     attach = []
     for lid, i in have.items():
-        pdf = held.get(lid) or shortlist.pdf_path(d, lid)
-        if lid in left_alone or not os.path.exists(pdf):
+        pdf = held.get(lid)  # held lists no unknown lit-id
+        if lid in left_alone or not pdf:
             continue
-        kids = [k for k in every(f"/items/{i['key']}/children")
+        kids = [k["data"] for k in every(f"/items/{i['key']}/children")
                 if k["data"].get("contentType") == "application/pdf"]
-        # The server sets md5 only once the file is registered; a PDF child
-        # without it is an upload that stopped halfway.
-        if any(k["data"].get("md5") for k in kids):
+        # The server sets md5 only once the file is registered.
+        if any(k.get("md5") for k in kids):
             continue
-        attach.append((lid, i["key"], pdf, kids[0]["key"] if kids else None))
+        # Without it, the one this script made is an upload that stopped halfway.
+        # Any other is the user's, and is not touched.
+        ours = next((k["key"] for k in kids if k.get("linkMode") == "imported_file"
+                     and k.get("filename") == os.path.basename(pdf)), None)
+        attach.append((lid, i["key"], pdf, ours))
     attach += [(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
 
     return Plan(coll, changes, new, attach, f"targets={len(targets)} already={len(have)} new={len(new)}")

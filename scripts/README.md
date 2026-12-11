@@ -12,7 +12,7 @@ Each script's header holds its usage line. This file holds what the headers cann
 6. `lit_access.py`: open-access routes
 7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both file a PDF only on `shared/pdf_identity.py`'s say-so)
 8. `lit_bibtex.py <search dir> docs/research/references.bib`
-9. `lit_altero.py <search dir> "Digital Financial Analyst"`
+9. `lit_altero.py <search dir> "Digital Financial Analyst"`: run it with `--dry-run` first, which lists what it would write and writes nothing
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
@@ -44,7 +44,7 @@ After changing `included.jsonl`, run steps 8 and 9, then update the counts in th
 
 - Keys live in `/srv/repos/homelab/secrets/research.sops.yaml` and reach a script only through `sops exec-env <file> '<command>'`. `test-research-keys.sh` checks each one.
 - Shadow libraries are never a source. Paywalled PDFs come from the user's library login, through `fulltext/inbox/`.
-- Test `lit_altero.py` in a throwaway collection and delete it afterwards. Deleting a parent item deletes its attachments.
+- Test `lit_altero.py` in a throwaway collection and delete it afterwards. Delete its items before the collection: deleting a collection leaves its items in the library. Deleting a parent item deletes its attachments. Leave the tags: they are shared with the real items.
 - Read downloaded PDFs with `python3 -I`.
 
 ## Checks

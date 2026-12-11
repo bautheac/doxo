@@ -1,7 +1,7 @@
 """lit_altero.py run whole against the in-memory library."""
-import contextlib, copy, io, unittest
+import contextlib, copy, hashlib, io, unittest, urllib.error
 
-from fake_network import Library, SearchDir, run, work, write
+from fake_network import Library, Response, SearchDir, run, work, write
 
 
 def pdf(wid):
@@ -126,6 +126,128 @@ class DryRun(Sync):
 
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.sync("--dryrun")
+
+        self.assertEqual(self.library.items, before)
+
+
+class Writes(Sync):
+    def children(self, parent):
+        return [d for d in self.library.items.values() if d.get("parentItem") == parent]
+
+    def test_a_new_work_is_created_with_its_pdf(self):
+        self.shortlist(work("W0001", access_route="none found", venue="A journal"))
+        self.pdf("W0001")
+
+        self.sync()
+
+        (key, item), = ((k, d) for k, d in self.library.items.items() if "extra" in d)
+        self.assertEqual(item, {
+            "itemType": "journalArticle", "title": "Title of W0001", "publicationTitle": "A journal",
+            "creators": [{"creatorType": "author", "name": "Ada Lovelace"}], "date": "2025", "abstractNote": "",
+            "DOI": "10.1/w0001", "url": "https://doi.org/10.1/w0001", "extra": "lit-id: W0001\nlit-status: inc I1",
+            "collections": [self.coll], "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": "needs-fulltext"}]})
+        attachment, = self.children(key)
+        self.assertEqual((attachment["filename"], attachment["md5"]),
+                         ("W0001.pdf", hashlib.md5(pdf("W0001").encode()).hexdigest()))
+        self.assertEqual(list(self.library.files.values()), [pdf("W0001").encode()])
+
+    def test_an_update_keeps_the_owner_s_tags_notes_collections_and_fields(self):
+        self.shortlist(work("W0001", title="A better title"))
+        parent = self.item("W0001", tags=[{"tag": "read me"}], collections=[self.coll, "MINE"], rights="Mine",
+                           extra="lit-id: W0001\nlit-status: unres\nMy own line")
+        note = {"itemType": "note", "parentItem": parent, "note": "My thoughts", "tags": [{"tag": "idea"}]}
+        key = self.library.add_item(dict(note))
+
+        printed = self.sync()
+
+        item = self.library.items[parent]
+        self.assertEqual(
+            (item["title"], item["tags"], item["collections"], item["rights"], item["extra"]),
+            ("A better title", [{"tag": "read me"}], [self.coll, "MINE"], "Mine",
+             "lit-id: W0001\nlit-status: inc I1\nMy own line"))
+        self.assertEqual(self.library.items[key], note)
+        self.assertIn("items synced 1", printed)
+
+    def test_an_item_the_owner_edits_during_the_run_is_not_overwritten(self):
+        self.shortlist(work("W0001", title="A better title"))
+        parent = self.item("W0001")
+
+        def serve(request):
+            if request.method == "PUT":
+                self.library.put(parent, {**self.library.items[parent], "tags": [{"tag": "just added"}]})
+            return self.library(request)
+
+        printed = self.sync(serve=serve)
+
+        self.assertEqual(self.library.items[parent]["tags"], [{"tag": "just added"}])
+        self.assertIn("sync failed W0001: 412", printed)
+
+    def test_a_pdf_is_attached_to_an_item_that_has_none(self):
+        self.shortlist(work("W0001"))
+        self.pdf("W0001")
+        parent = self.item("W0001")
+
+        printed = self.sync()
+
+        self.assertEqual([c["md5"] for c in self.children(parent)], [hashlib.md5(pdf("W0001").encode()).hexdigest()])
+        self.assertIn("pdfs attached 1", printed)
+        self.assertIn("pdfs attached 0", self.sync())
+
+    def test_an_interrupted_upload_is_resumed_not_duplicated(self):
+        self.shortlist(work("W0001", access_route="none found"))
+        self.pdf("W0001")
+
+        def serve(request):
+            if request.url.startswith(Library.STORAGE):
+                raise OSError("connection dropped")
+            return self.library(request)
+
+        with self.assertRaises(OSError):
+            self.sync(serve=serve)
+        self.sync()
+
+        key, = (k for k, d in self.library.items.items() if "extra" in d)
+        self.assertEqual([c["md5"] for c in self.children(key)], [hashlib.md5(pdf("W0001").encode()).hexdigest()])
+
+    def test_an_attachment_of_the_owner_s_without_a_file_is_not_uploaded_to(self):
+        """A link to a PDF on the web, or the owner's own PDF still on its way up."""
+        for theirs in ({"linkMode": "linked_url", "url": "https://owner.example/paper.pdf"},
+                       {"linkMode": "imported_file", "filename": "Lovelace - 2025.pdf"}):
+            with self.subTest(theirs["linkMode"]):
+                self.library = Library()
+                self.coll = self.library.add_collection("Test")
+                self.shortlist(work("W0001"))
+                self.pdf("W0001")
+                parent = self.item("W0001")
+                key = self.attachment(parent, **theirs)
+                before = dict(self.library.items[key])
+
+                self.sync()
+
+                self.assertEqual(self.library.items[key], before)
+                self.assertEqual([c["filename"] for c in self.children(parent) if c.get("md5")], ["W0001.pdf"])
+
+    def test_an_item_of_an_unknown_lit_id_gets_no_pdf(self):
+        self.shortlist(work("W0001"))
+        self.pdf("W0009")
+        parent = self.item("W0009")
+
+        printed = self.sync()
+
+        self.assertEqual(self.children(parent), [])
+        self.assertIn("unknown lit-id W0009: item left as is", printed)
+
+    def test_a_failed_read_stops_the_run_before_anything_is_written(self):
+        self.shortlist(work("W0001", title="A better title"), work("W0002", access_route="none found"))
+        self.pdf("W0001")
+        self.item("W0001")
+        before = copy.deepcopy(self.library.items)
+
+        def serve(request):
+            return Response("down", 500) if request.url.endswith("/children") else self.library(request)
+
+        with self.assertRaises(urllib.error.HTTPError):
+            self.sync(serve=serve)
 
         self.assertEqual(self.library.items, before)
 
