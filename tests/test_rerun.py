@@ -4,7 +4,7 @@ Each test runs the real script on a small search directory, with the network fak
 """
 import json, unittest
 
-from fake_network import Response, SearchDir, offline, run, write
+from fake_network import Response, SearchDir, offline, run, work, write
 
 
 def rows(path):
@@ -399,6 +399,108 @@ class Expand(SearchDir):
                 self.assertEqual(self.records()["E-0001"], earlier)
                 self.assertEqual(self.records()["E-0002"]["doi"], "10.2139/2")
                 self.assertEqual(self.marked(), {})
+
+
+class SeedSearch(SearchDir):
+    """A full run truncates its two files (see scripts/README.md): a rerun of one pair must not."""
+
+    def search(self, wid):
+        def serve(request):
+            return Response({"results": [{"id": wid, "title": f"Title of {wid}"}], "meta": {"count": 1}})
+
+        run("lit_search.py", [str(self.dir), "openalex:Q1_llm_analyst_report"], serve)
+
+    def test_rerunning_one_pair_keeps_every_earlier_line(self):
+        self.search("W10")
+        records, hits = ((self.dir / name).read_text() for name in ("records.jsonl", "hits.tsv"))
+
+        self.search("W11")
+
+        self.assertEqual((self.dir / "records.jsonl").read_text().splitlines()[:-1], records.splitlines())
+        self.assertEqual((self.dir / "hits.tsv").read_text().splitlines()[:-1], hits.splitlines())
+
+
+class Authors(SearchDir):
+    def test_a_rerun_keeps_every_record_and_what_was_edited_in_it(self):
+        six = [f"Author {n}" for n in range(6)]
+        write(self.dir / "records.jsonl", [record(1, openalex="W1", authors=six), record(2, openalex="W2", authors=six)])
+
+        def serve(request):  # OpenAlex no longer has W2
+            return Response({"results": [{"id": "W1", "authorships": [
+                {"author": {"display_name": a}} for a in [*six, "Author 6"]]}]})
+
+        run("lit_authors.py", [str(self.dir)], serve)
+        first, second = map(json.loads, (self.dir / "records.jsonl").read_text().splitlines())
+        write(self.dir / "records.jsonl", [{**first, "title": "Repaired by hand"}, second])
+
+        run("lit_authors.py", [str(self.dir)], serve)
+
+        after = list(map(json.loads, (self.dir / "records.jsonl").read_text().splitlines()))
+        self.assertEqual(after, [{**first, "title": "Repaired by hand"}, second])
+        self.assertEqual([len(r["authors"]) for r in after], [7, 6])
+
+
+class Adding(SearchDir):
+    def test_a_rerun_adds_new_works_and_leaves_earlier_rows_as_written(self):
+        write(self.dir / "works.jsonl", [{"id": f"W000{n}", "title": f"Title {n}", "arxiv": f"2501.0000{n}"}
+                                         for n in (1, 2)])
+        (self.dir / "screening_decisions.txt").write_text("1 inc I1\n")
+        run("lit_add.py", [str(self.dir)], offline)
+        edited = (self.dir / "included.jsonl").read_text().replace("Title 1", "Repaired by hand")
+        (self.dir / "included.jsonl").write_text(edited)
+
+        (self.dir / "screening_decisions.txt").write_text("1 exc E1\n2 inc I1\n")
+        run("lit_add.py", [str(self.dir)], offline)
+
+        after = (self.dir / "included.jsonl").read_text()
+        self.assertTrue(after.startswith(edited))
+        self.assertEqual(list(rows(self.dir / "included.jsonl")), ["W0001", "W0002"])
+
+
+class Access(SearchDir):
+    def test_a_rerun_keeps_every_row_and_a_route_set_by_hand(self):
+        by_hand = work("W0001", access_route="library", oa_url="https://library.example/1", note="mine")
+        excluded = work("W0002", status="exc", code="E1")
+        write(self.dir / "included.jsonl", [by_hand, excluded, work("W0003", arxiv="2501.00003")])
+        run("lit_access.py", [str(self.dir)], offline)
+        once = (self.dir / "included.jsonl").read_text()
+
+        run("lit_access.py", [str(self.dir)], offline)
+
+        self.assertEqual((self.dir / "included.jsonl").read_text(), once)
+        after = rows(self.dir / "included.jsonl")
+        self.assertEqual((after["W0001"], after["W0002"]), (by_hand, excluded))
+
+
+class Versions(SearchDir):
+    def test_a_rerun_that_finds_nothing_keeps_earlier_results_and_pdfs(self):
+        write(self.dir / "included.jsonl", [work("W0001", access_route="none found"),
+                                            work("W0002", access_route="none found")])
+        (self.dir / "fulltext").mkdir()
+        (self.dir / "fulltext" / "W0001.pdf").write_text("%PDF\nAs it was")
+        header = "id\tresult\thost\tcandidates_tried\tscholar\turl"
+        earlier = ["W0001\tfound\trepo.example\t1\t\thttps://repo.example/1",
+                   "W0002\trejected\t-\t2\tby hand\t"]
+        (self.dir / "versions.tsv").write_text("\n".join([header, *earlier]) + "\n")
+
+        run("lit_versions.py", [str(self.dir)], lambda request: Response({}))
+
+        self.assertEqual((self.dir / "versions.tsv").read_text().splitlines(), [header, *earlier])
+        self.assertEqual((self.dir / "fulltext" / "W0001.pdf").read_text(), "%PDF\nAs it was")
+
+
+class Bibliography(SearchDir):
+    def test_a_rerun_keeps_every_key_and_the_entry_made_by_hand(self):
+        write(self.dir / "included.jsonl", [work("W0001", doi=None), work("W0002", doi=None, arxiv="2501.00002")])
+        (self.dir / "manual.bib").write_text("% W0001\n@book{W0001,\n  author = {Ada Lovelace}\n}\n")
+        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+        once = (self.dir / "out.bib").read_text()
+
+        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+
+        self.assertEqual((self.dir / "out.bib").read_text(), once)
+        self.assertIn("@book{W0001,", once)
+        self.assertIn("@misc{W0002,", once)
 
 
 if __name__ == "__main__":
