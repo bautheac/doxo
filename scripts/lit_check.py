@@ -39,10 +39,10 @@ def repeated(pairs):
 
 
 def bib_entries(path):
-    """{work id: (code, entry text)}. Each entry follows a "% <id> <code>" line."""
+    """(text above the first marker, [(work id, code, entry text)]). A marker is a "% <id> <code>" line."""
     with open(path, encoding="utf-8") as f:
         parts = re.split(r"^% ((?:W|S\d-|H-|E-)\d+) (\S+)\n", f.read(), flags=re.M)
-    return {parts[i]: (parts[i + 1], parts[i + 2]) for i in range(1, len(parts), 3)}
+    return parts[0], [tuple(parts[i:i + 3]) for i in range(1, len(parts), 3)]
 
 
 def entry_problem(wid, authors, text):
@@ -105,7 +105,12 @@ def check(root):
             if wid not in known:
                 problems.append(f"{name}: {wid} has no record")
 
-    bib = bib_entries(f"{research}/references.bib")
+    above, blocks = bib_entries(f"{research}/references.bib")
+    if re.search(r"^@\w+\{", above, re.M):
+        problems.append("references.bib: an entry sits above the first marker line")
+    for wid, ids in repeated((wid, wid) for wid, _, _ in blocks):
+        problems.append(f"references.bib: {wid} has {len(ids)} marker lines")
+    bib = {wid: (code, text) for wid, code, text in blocks}
     for wid in sorted(included.keys() - bib.keys()):
         problems.append(f"references.bib: no entry for included work {wid}")
     for wid in sorted(bib.keys() - included.keys()):
