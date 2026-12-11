@@ -296,6 +296,20 @@ class Writes(Sync):
         self.assertEqual(self.children(parent), [])
         self.assertIn("unknown lit-id W0009: item left as is", printed)
 
+    def test_two_collections_of_the_name_stop_the_run_before_anything_is_written(self):
+        self.library.add_collection("Test")
+        self.shortlist(work("W0001", title="A better title"), work("W0002", access_route="none found"))
+        self.item("W0001")
+        before = copy.deepcopy((self.library.collections, self.library.items))
+
+        for options in ((), ("--dry-run",)):
+            with self.subTest(options=options), self.assertRaises(SystemExit) as stopped:
+                self.sync(*options)
+            self.assertEqual(str(stopped.exception.code),
+                             '2 collections are named "Test" (C1, C2): rename all but one. Nothing written.')
+
+        self.assertEqual((self.library.collections, self.library.items), before)
+
     def test_a_failed_read_stops_the_run_before_anything_is_written(self):
         self.shortlist(work("W0001", title="A better title"), work("W0002", access_route="none found"))
         self.pdf("W0001")

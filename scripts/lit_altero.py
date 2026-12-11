@@ -29,6 +29,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -208,7 +209,11 @@ def plan(d, name):
         elif not shortlist.excluded(w) and w["id"] in held:
             targets.append((w, "has-fulltext"))
 
-    coll = next((c["key"] for c in every("/collections") if c["data"]["name"] == name), None)
+    named = [c["key"] for c in every("/collections") if c["data"]["name"] == name]
+    if len(named) > 1:
+        sys.exit(f'{len(named)} collections are named "{name}" ({", ".join(named)}): '
+                 "rename all but one. Nothing written.")
+    coll = named[0] if named else None
     if coll:
         print("reusing collection", coll)
     have = collection_items(coll) if coll else {}
