@@ -16,18 +16,20 @@ alone gets a row (if only another Search has the first, the row keeps the ID scr
 of one work were screened differently, "inc" wins over "unres" and that over "exc", whatever the
 order, and the difference is printed. So is a work that these screens and another Search's
 Shortlist disagree on excluding: it counts as included if any Search includes it.
-Access routes are looked up for the new rows alone, the way the access stage does it, and a key is
-never printed. A lookup that still fails after retries stops the run and adds nothing.
+Access routes are looked up for the new rows alone, the way the access stage does it: with the
+unpaywall_email and core_api_key variables, never printing a key, and stopping before any request when
+one of them is missing. A lookup that still fails after retries stops the run and adds nothing.
 """
 import argparse, glob, json, os, sys
 
-from doxo import shortlist
+from doxo import credentials, shortlist
 from doxo.kept_rows import RANK, first_of, merged_ids, work_id
 from doxo.open_copy import look_up
 from doxo.review import find
 from doxo.source_fetch import stop_unwritten
 
 LATER = ("screening-rescreen.txt", "screening-extra.txt")  # rows from these say so in a note
+ASKS_WITH = ("unpaywall_email", "core_api_key")  # both are read by open_copy.look_up, below
 
 
 def lines(path):
@@ -50,14 +52,16 @@ def main(argv):
                     "and screening-extra.txt, and the metadata of works.jsonl, snowball-*.jsonl, hand.jsonl and "
                     "expand.jsonl. Prints where the IDs of one work were screened differently, and where these "
                     "screens and another Search's Shortlist disagree on excluding a work. Looks up an access "
-                    "route for the new rows alone, and never prints a key. A lookup that still fails after "
-                    "retries stops the run and adds nothing.",
+                    "route for the new rows alone with the unpaywall_email and core_api_key variables, never "
+                    "prints a key, and stops before any request when one of them is missing. A lookup that "
+                    "still fails after retries stops the run and adds nothing.",
     )
     parser.add_argument("search", metavar="<search>",
                         help="name of the Search folder inside the Review's searches folder, "
                              "such as search-2026-12-10; not a path")
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
+    credentials.stop_if_missing(*ASKS_WITH)
 
     meta = {}
     for path in [f"{D}/works.jsonl", *sorted(glob.glob(f"{D}/snowball-*.jsonl")), f"{D}/hand.jsonl", f"{D}/expand.jsonl"]:

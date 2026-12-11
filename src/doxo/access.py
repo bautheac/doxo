@@ -6,17 +6,20 @@ never an excluded work or a row merged into another's; the rest are left exactly
 route set by hand survives a rerun. A work that another **Search** of the same Review already records
 a route for takes that one, with no lookup.
 
-Asks with the unpaywall_email and core_api_key variables, and never prints a key.
+Asks with the unpaywall_email and core_api_key variables, never prints a key, and stops before any
+request when one of them is missing.
 A lookup that still fails after retries stops the run before included.jsonl is written.
 """
 import argparse
 from collections import Counter
 
-from doxo import shortlist
+from doxo import credentials, shortlist
 from doxo.kept_rows import first_of, merged_ids
 from doxo.open_copy import look_up
 from doxo.review import find
 from doxo.source_fetch import stop_unwritten
+
+ASKS_WITH = ("unpaywall_email", "core_api_key")  # both are read by open_copy.look_up, below
 
 
 def main(argv):
@@ -30,13 +33,15 @@ def main(argv):
                     "survives a rerun. A work another Search of the Review already records a route for "
                     "takes that one, with no lookup. A lookup that still fails after retries stops the "
                     "run before included.jsonl is written. Asks with the unpaywall_email and "
-                    "core_api_key variables, and never prints a key.",
+                    "core_api_key variables, never prints a key, and stops before any request when one "
+                    "of them is missing.",
     )
     parser.add_argument("search", metavar="<search>",
                         help="name of the Search folder inside the Review's searches folder, "
                              "such as search-2026-12-10; not a path")
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
+    credentials.stop_if_missing(*ASKS_WITH)
     works = shortlist.read(D)
     looked_at = {w["id"] for w in shortlist.one_per_work(D)}
     merged, elsewhere = merged_ids(D), shortlist.routes_elsewhere(D)

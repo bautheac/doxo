@@ -9,15 +9,18 @@ file and every ID in it.
 A request that still fails after retries stops the run before that file is written.
 A rerun of a round keeps every earlier row, its ID and its stored values, as src/doxo/kept_rows.py
 describes, and prints where OpenAlex differs from them.
-Asks OpenAlex with the openalex_api_key variable, and never prints a key.
+Asks OpenAlex with the openalex_api_key variable, never prints a key, and stops before any request
+when it is missing.
 """
 import argparse, json, os
 
-from doxo import search_definition
+from doxo import credentials, search_definition
 from doxo.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, in_path, require, stop_unwritten
 from doxo.work_identity import norm_doi, title_key
+
+ASKS_WITH = ("openalex_api_key",)
 
 
 def main(argv):
@@ -31,7 +34,8 @@ def main(argv):
                     "screening: the [topic_rule] of the Search's own search.toml. A rerun of a round keeps "
                     "every earlier row, its ID and its stored values, and prints where OpenAlex differs "
                     "from them. A request that still fails after retries stops the run before that file "
-                    "is written. Never prints a key.",
+                    "is written. Asks with the openalex_api_key variable, never prints a key, and stops "
+                    "before any request when it is missing.",
     )
     parser.add_argument("search", metavar="<search>",
                         help="name of the Search folder inside the Review's searches folder, "
@@ -45,6 +49,7 @@ def main(argv):
                              "blank lines and lines starting with # are ignored")
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
+    credentials.stop_if_missing(*ASKS_WITH)
     ROUND, SEEDS = args.round, args.seed_file
     KEY = os.environ["openalex_api_key"]
     TOPIC, AI, ROLE = search_definition.topic_rule(D)  # stop now if this search has none

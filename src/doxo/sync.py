@@ -37,8 +37,9 @@ has in the library follows the row that speaks for it across them, tags and PDF 
 own lit-id. An item whose lit-id is on no Search's Shortlist (a record since merged or removed) is
 reported and left untouched.
 
-Asks the library with the altero_api_url, altero_api_key and altero_user_id variables, and never prints
-a key. It talks to the library with its own requests, not the shared source fetcher.
+Asks the library with the altero_api_url, altero_api_key and altero_user_id variables, never prints a
+key, and stops before any request when one of them is missing. It talks to the library with its own
+requests, not the shared source fetcher.
 """
 import argparse
 import hashlib
@@ -50,10 +51,12 @@ import urllib.parse
 import urllib.request
 from typing import NamedTuple
 
-from doxo import search_definition, shortlist
+from doxo import credentials, search_definition, shortlist
 from doxo.kept_rows import first_of, merged_ids
 from doxo.review import find
 from doxo.work_identity import norm_doi, published
+
+ASKS_WITH = ("altero_api_url", "altero_api_key", "altero_user_id")
 
 
 class Altero(NamedTuple):
@@ -424,15 +427,18 @@ def main(argv):
                     "own note, so an upload that stopped halfway is resumed rather than duplicated, and an "
                     "attachment the owner made is reported and left alone. Stops, writing nothing, when two "
                     "collections share the name. Asks the library with the altero_api_url, altero_api_key and "
-                    "altero_user_id variables, and never prints a key.",
+                    "altero_user_id variables, never prints a key, and stops before any request when one of "
+                    "them is missing.",
     )
     parser.add_argument("--dry-run", action="store_true", help="list what would be written, and write nothing")
     args = parser.parse_args(argv)  # the Searches and the collection come from doxo.toml, never the command line
     review = find()
+    credentials.stop_if_missing(*ASKS_WITH)
     searches = review.all_searches()
     if not searches:
         sys.exit(f"no Search in {review.searches}: nothing to sync, so {review.collection} was left untouched")
-    # Read after find(), so a Review doxo cannot read stops on its config and a key is never named first.
+    # Named in the guard above, so a Review doxo cannot read stops on its config and a missing key is
+    # said before any folder is listed or any request sent.
     altero = Altero(os.environ["altero_api_url"].rstrip("/"), os.environ["altero_api_key"],
                     os.environ["altero_user_id"])
     # Any Search of the Review reads the same Review: the Searches are the config's, and so is the collection.

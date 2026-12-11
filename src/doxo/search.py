@@ -9,19 +9,25 @@ The queries and years come from the Search's own search.toml. The optional secon
 
 Writes <search>/records.jsonl (one normalised record per hit) and <search>/hits.tsv
 (source, query, http, hits reported, records kept). A run with no source:query truncates both.
-Asks with the openalex_api_key, semantic_scholar_api_key and core_api_key variables, and never
-prints a key.
+Asks with the openalex_api_key and core_api_key variables, never prints a key, and stops before any
+request when one of them is missing; semantic_scholar_api_key is sent too where it is set. A
+source:query rerun asks one source, so it needs that source's key alone, and arXiv needs none.
 A query that still fails after retries, on any page, has "failed:<status or error>"
 under http, and the run goes on. Its records, if any, are partial.
 """
 import argparse, json, os
 
-from doxo import search_definition
+from doxo import credentials, search_definition
 from doxo.review import find
 from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
 
 PER_QUERY = 50
+ASKS_WITH = ("openalex_api_key", "core_api_key")  # semantic_scholar_api_key is welcome, not needed
+# A source:query reruns one source alone, so it needs that source's key alone: Semantic Scholar works
+# without one and arXiv needs none. A word that is no source's name asks for all of them.
+ASKS_BY_SOURCE = {"openalex": ("openalex_api_key",), "semanticscholar": (), "core": ("core_api_key",),
+                  "arxiv": ()}
 
 
 def inv_abstract(inv):
@@ -167,7 +173,11 @@ def main(argv):
                     "(source, query, http, hits reported, records kept); with no source:query it "
                     "truncates both. The queries and years come from the Search's own search.toml. "
                     "A query that still fails after retries is written as \"failed:<status or error>\" "
-                    "under http and the run goes on, so its records are partial. Never prints keys.",
+                    "under http and the run goes on, so its records are partial. Asks with the "
+                    "openalex_api_key and core_api_key variables, never prints a key, and stops before "
+                    "any request when one of them is missing; semantic_scholar_api_key is sent too "
+                    "where it is set. A source:query rerun needs that source's key alone, and arXiv "
+                    "needs none.",
     )
     parser.add_argument("search", metavar="<search>",
                         help="name of the Search folder inside the Review's searches folder, "
@@ -177,4 +187,6 @@ def main(argv):
                              "such as openalex:Q1_llm_analyst_report; the whole Search runs without it")
     args = parser.parse_args(argv)
     search = find().search(args.search)  # find() first: a bad format or name stops before any read
+    source = (args.source_query or "").split(":", 1)[0]
+    credentials.stop_if_missing(*ASKS_BY_SOURCE.get(source, ASKS_WITH))
     ask(search, args.source_query, search_definition.read(search, "from_year", "queries"))

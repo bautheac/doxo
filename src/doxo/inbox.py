@@ -31,6 +31,8 @@ from doxo import shortlist
 from doxo.pdf_identity import mismatch
 from doxo.review import find
 
+ASKS_WITH = ()  # files the PDFs already in hand: it asks no source, so it needs no key
+
 
 def main(argv):
     """File the hand-downloaded PDFs of the Search named, in the Review of the current folder."""
