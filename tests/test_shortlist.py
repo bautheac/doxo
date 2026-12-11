@@ -89,5 +89,22 @@ class WhichWorksNeedACopy(SearchDir):
         self.assertEqual([json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()], rows)
 
 
+class Inbox(SearchDir):
+    def test_files_it_cannot_read_are_reported_and_the_rest_still_filed(self):
+        write(self.dir / "included.jsonl", [shortlisted("W0001", access_route="none found")])
+        inbox = self.dir / "fulltext" / "inbox"
+        inbox.mkdir(parents=True)
+        (inbox / "a-login-page.pdf").write_text("<html>Please sign in</html>")
+        (inbox / "b-folder").mkdir()
+        (inbox / "c-paper.pdf").write_text(pdf("W0001"))
+
+        printed = run("lit_inbox.py", [str(self.dir)], offline)
+
+        self.assertTrue((self.dir / "fulltext" / "W0001.pdf").exists())
+        self.assertEqual(sorted(p.name for p in inbox.iterdir()), ["a-login-page.pdf", "b-folder"])
+        self.assertIn("a-login-page.pdf\tunreadable (ValueError), left in inbox", printed)
+        self.assertIn("b-folder\tunreadable (IsADirectoryError), left in inbox", printed)
+
+
 if __name__ == "__main__":
     unittest.main()

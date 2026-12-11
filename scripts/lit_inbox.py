@@ -6,7 +6,8 @@ A title quoted in another paper's introduction or references is not enough.
 Every PDF is scored against every work first; pairs are then assigned longest
 title first, one PDF per work, so "Discussion of X" beats X. Exact byte
 duplicates are removed; a second copy of an already-filed work and unmatched
-PDFs stay in the inbox. A chapter inside a book, or a paper with no author
+PDFs stay in the inbox, as does a file that cannot be read, which is reported.
+A chapter inside a book, or a paper with no author
 name or DOI on its first pages, is filed by hand as fulltext/<id>.pdf.
 
 Usage:
@@ -33,13 +34,17 @@ todo = {w["id"]: w for w in shortlist.read(D) if shortlist.needs_copy(D, w)}
 seen, pairs, names = set(), [], []
 for name in sorted(os.listdir(INBOX)):
     path = os.path.join(INBOX, name)
-    digest = hashlib.md5(open(path, "rb").read()).hexdigest()
-    if digest in seen:
-        os.remove(path)
-        print(f"{name}\tduplicate bytes, removed")
+    try:
+        digest = hashlib.md5(open(path, "rb").read()).hexdigest()
+        if digest in seen:
+            os.remove(path)
+            print(f"{name}\tduplicate bytes, removed")
+            continue
+        seen.add(digest)
+        pages = [p.extract_text() or "" for p in PdfReader(path).pages[:3]]
+    except Exception as e:  # pypdf raises many kinds on a broken file
+        print(f"{name}\tunreadable ({type(e).__name__}), left in inbox")
         continue
-    seen.add(digest)
-    pages = [p.extract_text() or "" for p in PdfReader(path).pages[:3]]
     names.append(name)
     pairs += [(len(w["title"]), name, wid) for wid, w in todo.items() if not mismatch(pages, w)]
 
