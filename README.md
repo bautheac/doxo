@@ -8,3 +8,4 @@ This repository is mid-move. The scripts and their history have just arrived fro
 - [`docs/protocol.md`](docs/protocol.md): the search protocol.
 
 Run every offline check with `bash scripts/check.sh`.
+
