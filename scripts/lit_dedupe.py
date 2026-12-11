@@ -119,9 +119,9 @@ for w, held in pairs:
         w["retracted"] = w.get("retracted") or "withdrawn?"
 
 for wid, w in described.items():
-    n_records = w.pop("n_records")
-    works.fill(works.by_id[wid], w)
-    works.by_id[wid]["n_records"] = n_records
+    held, n_records = works.by_id[wid], w.pop("n_records")
+    works.fill(held, w)
+    held["n_records"] = max(held.get("n_records") or 0, n_records)  # like found_by, it never shrinks
 for w in sorted(new, key=lambda w: (-len(w["found_by"]), w["title"] or "")):
     works.new(w)
 works.write()

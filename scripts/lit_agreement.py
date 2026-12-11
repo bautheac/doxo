@@ -31,6 +31,7 @@ abstract2 = {wid(r[0]): r[1:] for r in second if r[0] != "title"}
 first_title = {wid(n) for n in open(f"{D}/title_pass.txt").read().split()}
 first_abs = {wid(r[0]): r[1:] for r in rows("screening_decisions.txt")}
 
+# Rows marked merged_into stay in: they were works when the sample was drawn.
 works = {w["id"] for w in map(json.loads, open(f"{D}/works.jsonl"))}
 # IDs named in the log were already visible to the second screener, so were not sampled.
 seen = {wid(n) for n in "6 19 58 106 128 131 148 157 166 543 742 783 828 829 838 839 902 932 1008 1098 1141 1179 1184 1 35 47".split()}

@@ -60,7 +60,7 @@ cand = {}  # openalex id -> set of (direction, seed)
 unresolved = []
 merged = merged_ids(D)
 for sid in seed_ids:
-    w = known[first_of(merged, sid)]
+    w = known.get(first_of(merged, sid)) or known[sid]
     oid = resolve(w)
     if not oid:
         unresolved.append(sid)

@@ -84,15 +84,18 @@ class Kept:
             self.by_key.setdefault(key, []).append(row)
 
     def matching(self, keys):
-        """The works holding any of keys, earliest first. A merged row answers for the work it was merged into."""
-        merged = {r["id"]: r["merged_into"] for r in self.rows if r.get("merged_into")}
+        """The works holding any of keys, earliest first. A row merged into another of
+        this file answers for that one."""
+        merged = {r["id"]: r["merged_into"] for r in self.rows if r.get("merged_into") in self.by_id}
         ids = {first_of(merged, r["id"]) for k in keys for r in self.by_key.get(k, [])}
-        return [self.by_id[i] for i in sorted(ids & self.by_id.keys(), key=number)]
+        return [self.by_id[i] for i in sorted(ids, key=number)]
 
     def one_work(self, matches):
         """The first of matches. The others are the same work: mark them merged into it."""
         first, *later = matches
         for row in later:
+            if row.get("merged_into"):  # marked by hand as a work of another file
+                continue
             row["merged_into"] = first["id"]
             self._add_provenance(first, row.get(self.provenance))
             print(f"{row['id']} is the same work as {first['id']}: both kept, {row['id']} marked merged_into")

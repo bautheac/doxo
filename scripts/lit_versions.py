@@ -175,7 +175,7 @@ def record(row):
 
 
 def main():
-    todo = [w for w in shortlist.read(D) if shortlist.needs_copy(D, w)]
+    todo = shortlist.needing_copy(D)
     os.makedirs(shortlist.fulltext_dir(D), exist_ok=True)
     rows = []
     for w in todo:

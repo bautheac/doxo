@@ -93,6 +93,19 @@ def needs_library_access(w):
     return not excluded(w) and (unresolved(w) or w.get("access_route") == "none found")
 
 
-def needs_copy(search, w):
-    """Needs library access and no PDF of it is held."""
-    return needs_library_access(w) and not os.path.exists(pdf_path(search, w["id"]))
+def copies(search):
+    """{ID of a live row: the PDF held of its work, under that ID or one merged with it}."""
+    merged, held = merged_ids(search), {}
+    for w in live(search):
+        first = first_of(merged, w["id"])
+        ids = [w["id"], first, *(i for i, into in merged.items() if into == first)]
+        pdf = next((p for p in (pdf_path(search, i) for i in ids) if os.path.exists(p)), None)
+        if pdf:
+            held[w["id"]] = pdf
+    return held
+
+
+def needing_copy(search):
+    """The works that need library access and of which no PDF is held."""
+    held = copies(search)
+    return [w for w in live(search) if needs_library_access(w) and w["id"] not in held]

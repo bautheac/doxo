@@ -3,7 +3,9 @@
 
 Usage: python3 scripts/lit_check.py [repo root]
 Checks, for docs/research/search-*/ and docs/research/references.bib:
-  - IDs are unique in included.jsonl, and so are the DOIs and titles of included works
+  - IDs are unique in included.jsonl, and so are the DOIs and titles of included works.
+    Rows that merged_into makes one work count once: the first work's row if there is one.
+    No other row of it is included while that one is not
   - references.bib holds exactly the included works, with the same inclusion codes
   - under each marker line there is one entry, keyed to that work, with the same
     first author as included.jsonl
@@ -36,6 +38,26 @@ def repeated(pairs):
         if value:
             held[value].append(wid)
     return [(v, ids) for v, ids in held.items() if len(ids) > 1]
+
+
+def speakers(search, found):
+    """{shortlist ID: the ID of the row that counts for its work}."""
+    into = {r["id"]: r["merged_into"] for path in glob.glob(f"{search}/*.jsonl")
+            for r in rows(path) if r.get("merged_into")}
+
+    def first(wid):
+        seen = set()
+        while wid in into and wid not in seen:
+            seen.add(wid)
+            wid = into[wid]
+        return wid
+
+    counts = {}
+    for w in found:
+        work = first(w["id"])
+        if work not in counts or w["id"] == work:
+            counts[work] = w["id"]
+    return {w["id"]: counts[first(w["id"])] for w in found}
 
 
 def bib_entries(path):
@@ -91,7 +113,13 @@ def check(root):
         found = rows(f"{search}/included.jsonl")
         for wid, ids in repeated((w["id"], w["id"]) for w in found):
             problems.append(f"included.jsonl: ID {wid} appears {len(ids)} times")
-        inc = [w for w in found if w["status"] == "inc"]
+        counts = speakers(search, found)
+        status = {w["id"]: w["status"] for w in found}
+        for w in found:
+            other = counts[w["id"]]
+            if w["status"] == "inc" and status[other] != "inc":
+                problems.append(f"included.jsonl: {w['id']} is included but is the same work as {other}, which is not")
+        inc = [w for w in found if w["status"] == "inc" and counts[w["id"]] == w["id"]]
         for doi, ids in repeated((w["id"], (w.get("doi") or "").lower()) for w in inc):
             problems.append(f"included.jsonl: {', '.join(ids)} share DOI {doi}")
         for _, ids in repeated((w["id"], letters(w.get("title"))) for w in inc):

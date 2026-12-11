@@ -53,6 +53,14 @@ class Dedupe(SearchDir):
         self.assertEqual({i: w["doi"] for i, w in works.items()},
                          {"W0001": "10.1/1", "W0002": "10.1/2", "W0003": "10.1/3", "W0004": "10.1/4"})
 
+    def test_a_rerun_with_fewer_records_does_not_lower_a_work_s_provenance(self):
+        self.merge(record(1), record(1, query="Q2"))
+
+        self.merge(record(1))
+
+        work = self.works()["W0001"]
+        self.assertEqual((work["found_by"], work["n_records"]), (["openalex:Q1", "openalex:Q2"], 2))
+
     def test_a_hand_repair_survives_and_the_differing_value_is_printed(self):
         self.merge(record(1, venue=None, openalex="W9"))
         repaired = {**self.works()["W0001"], "title": "The title as the publisher prints it", "doi": "10.9/right"}
@@ -75,6 +83,15 @@ class Dedupe(SearchDir):
         self.merge(record(1, doi=None, openalex="W9"))
 
         self.assertEqual(list(self.works()), ["W0001"])
+
+    def test_a_work_marked_by_hand_as_one_in_another_file_gets_no_second_row(self):
+        self.merge(record(1))
+        marked = {**self.works()["W0001"], "merged_into": "S1-0001"}
+        write(self.dir / "works.jsonl", [marked])
+
+        self.merge(record(1))
+
+        self.assertEqual(self.works(), {"W0001": marked})
 
     def test_two_works_that_turn_out_to_be_one_both_stay(self):
         preprint = record(1, doi=None, arxiv="2501.00001", title="What the preprint of this paper was called",

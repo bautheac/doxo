@@ -16,6 +16,8 @@ Idempotent: reuses the collection by name, skips works already in it
 fields it manages on existing items (type, title, authors, date, DOI, URL,
 abstract, venue, and the lit-* and arXiv lines of Extra) in line with
 included.jsonl, keeping any other field and Extra line the user added.
+Where two works are marked as one (merged_into), only one is a target, and neither a
+second item for it nor a change to the later one's item is made.
 An item whose lit-id is not in included.jsonl (a record since merged or
 removed) is reported and left untouched.
 """
@@ -28,6 +30,7 @@ import urllib.parse
 import urllib.request
 
 from shared import shortlist
+from shared.kept_rows import first_of, merged_ids
 from shared.work_identity import published
 
 BASE = os.environ["altero_api_url"].rstrip("/")
@@ -162,12 +165,12 @@ def collection_items(coll):
 
 
 def main(d, name):
-    works = shortlist.read(d)
+    works, live, held = shortlist.read(d), shortlist.live(d), shortlist.copies(d)
     targets = []
-    for w in works:
+    for w in live:
         if shortlist.needs_library_access(w):
             targets.append((w, "needs-abstract" if shortlist.unresolved(w) else "needs-fulltext"))
-        elif not shortlist.excluded(w) and os.path.exists(shortlist.pdf_path(d, w["id"])):
+        elif not shortlist.excluded(w) and w["id"] in held:
             targets.append((w, "has-fulltext"))
 
     colls = call("GET", "/collections?limit=100")
@@ -183,13 +186,15 @@ def main(d, name):
 
     fixed = 0
     by_id = {w["id"]: w for w in works}
-    left_alone = {w["id"] for w in works if shortlist.excluded(w)}
+    excluded = {w["id"] for w in works if shortlist.excluded(w)}
+    later = by_id.keys() - {w["id"] for w in live}
+    left_alone = excluded | later
     for lid, i in have.items():
         if lid not in by_id:
             print(f"unknown lit-id {lid}: item left as is")
             continue
         if lid in left_alone:
-            print(f"excluded work {lid}: item left as is")
+            print(f"{'excluded' if lid in excluded else 'merged'} work {lid}: item left as is")
             continue
         try:
             fixed += sync(i, by_id[lid])
@@ -197,7 +202,15 @@ def main(d, name):
             print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
     print("items synced", fixed)
 
-    new = [to_item(w, coll, r) for w, r in targets if w["id"] not in have]
+    merged = merged_ids(d)
+    in_library = {first_of(merged, lid): lid for lid in have}
+    new = []
+    for w, reason in targets:
+        other = in_library.get(first_of(merged, w["id"]))
+        if other is None:
+            new.append(to_item(w, coll, reason))
+        elif w["id"] not in have:
+            print(f"{w['id']} not added: the library holds it as {other}")
     for i in range(0, len(new), 50):
         res = call("POST", "/items", new[i : i + 50])
         if res.get("failed"):
@@ -209,7 +222,7 @@ def main(d, name):
         have = collection_items(coll)
     attached = 0
     for lid, i in have.items():
-        pdf = shortlist.pdf_path(d, lid)
+        pdf = held.get(lid) or shortlist.pdf_path(d, lid)
         if lid in left_alone or not os.path.exists(pdf):
             continue
         kids = [k for k in call("GET", f"/items/{i['key']}/children")

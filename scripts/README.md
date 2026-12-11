@@ -16,7 +16,7 @@ Each script's header holds its usage line. This file holds what the headers cann
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
-Stages share the modules in `shared/`. `shared/work_identity.py` owns how titles, DOIs and arXiv IDs are normalised, and published or preprint; compare through it. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `shared/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `lit_check.py` reads the file with its own code on purpose ([ADR 0001](../docs/adr/0001-checker-reads-the-bibliography-itself.md)). `shared/safe_write.py` replaces a file whole, so an interrupted write leaves the old one.
+Stages share the modules in `shared/`. `shared/work_identity.py` owns how titles, DOIs and arXiv IDs are normalised, and published or preprint; compare through it. `shared/kept_rows.py` owns what a rerun of steps 2 to 4 does with the rows already there, and who gets which ID. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `shared/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `lit_check.py` reads the file with its own code on purpose ([ADR 0001](../docs/adr/0001-checker-reads-the-bibliography-itself.md)). `shared/safe_write.py` replaces a file whole, so an interrupted write leaves the old one.
 
 When a request still fails after retries (`lit_versions.py` tries each download only once):
 
@@ -29,7 +29,10 @@ After changing `included.jsonl`, run steps 8 and 9, then update the counts in th
 ## Data rules
 
 - Work IDs (`W####`, `S<round>-####`, `E-####`, `H-####`) are permanent. Screening files, seed lists, PDF names and Altero items refer to them.
-- `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl` and `manual.bib` are written by hand. `works.jsonl` and `included.jsonl` also carry hand repairs.
+- `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl` and `manual.bib` are written by hand. `works.jsonl`, `snowball-*.jsonl`, `expand.jsonl` and `included.jsonl` also carry hand repairs.
+- A rerun of `lit_dedupe.py`, `lit_snowball.py` or `lit_expand.py` keeps every row and ID. A stored value wins; the run fills blanks, adds to `found_by` or `via`, and prints each value that differs. To take the new value, edit the row. A value you blank is filled again.
+- A repair that leaves a row no DOI, arXiv ID, title or source ID in common with what the sources say gets that work a second row on the next run.
+- `merged_into` on a row says it is the same work as that earlier ID. Both rows and both IDs stay, and stages take them as one work. Delete the field and the next run that sees the same evidence sets it again. `lit_check.py` fails while the later row is included and the first is not: settle the two rows' `status` by hand.
 - `lit_search.py <dir>` truncates `records.jsonl` and `hits.tsv`. To rerun part of a search, give the third argument, `source:query`, which appends.
 - `lit_access.py <dir>` looks up only the rows in `included.jsonl` with no route or `none found`, so a route set by hand stays. `lit_add.py` looks up only the rows it appends.
 - `lit_add.py` reads every screen on each run and never changes a row. To drop a work, set its row's `status` to `exc` by hand and record `exc` in a screen. Recording `exc` alone leaves the row as it is; deleting the row alone brings it back on the next run. Settling an `unres` row is the same: edit the row, not only the screen.

@@ -1,0 +1,245 @@
+"""Every reader takes a work and the one merged into it as one work.
+
+W0002 is marked merged into W0001 in works.jsonl. Each test runs a whole stage on a
+throwaway search folder, with the network faked.
+"""
+import json, pathlib, sys, unittest
+
+from fake_network import Library, Response, SearchDir, offline, run, work, write
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
+from lit_check import check  # noqa: E402
+
+TITLE = "Analyst reports written by large language models"
+OTHER = "What the preprint of that same paper was called"
+
+
+def first(**extra):
+    return work("W0001", title=TITLE, **extra)
+
+
+def later(**extra):
+    return work("W0002", title=OTHER, **extra)
+
+
+class Merged(SearchDir):
+    def setUp(self):
+        super().setUp()
+        write(self.dir / "works.jsonl", [
+            {"id": "W0001", "title": TITLE, "doi": "10.1/w0001", "arxiv": None, "authors": ["Ada Lovelace"]},
+            {"id": "W0002", "title": OTHER, "doi": "10.1/w0002", "arxiv": None, "authors": ["Ada Lovelace"],
+             "merged_into": "W0001"}])
+
+    def shortlist(self, *works):
+        write(self.dir / "included.jsonl", works)
+
+    def shortlisted(self):
+        return [json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()]
+
+    def pdf(self, wid, title):
+        (self.dir / "fulltext").mkdir(exist_ok=True)
+        (self.dir / "fulltext" / f"{wid}.pdf").write_text(f"%PDF\n{title} Ada Lovelace")
+
+
+class Adding(Merged):
+    def add(self):
+        def serve(request):
+            if "unpaywall" in request.url:
+                return Response({"best_oa_location": {"host_type": "repository", "url": "https://repo.example/1"}})
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        return run("lit_add.py", [str(self.dir)], serve)
+
+    def test_a_decision_on_the_later_id_adds_the_first(self):
+        (self.dir / "screening_decisions.txt").write_text("2 inc I1\n")
+
+        self.add()
+
+        self.assertEqual([(w["id"], w["title"]) for w in self.shortlisted()], [("W0001", TITLE)])
+
+    def test_a_work_with_a_row_gets_no_second_one(self):
+        self.shortlist(later(access_route="arXiv"))
+        (self.dir / "screening_decisions.txt").write_text("1 inc I1\n2 inc I1\n")
+
+        with self.assertRaisesRegex(SystemExit, "nothing to add"):
+            self.add()
+
+    def test_decisions_that_disagree_across_the_two_ids_are_printed(self):
+        (self.dir / "screening_decisions.txt").write_text("1 exc E1\n2 inc I1\n")
+
+        printed = self.add()
+
+        self.assertIn("W0001 and W0002 are one work, screened exc and inc", printed)
+        self.assertEqual([w["id"] for w in self.shortlisted()], ["W0001"])
+
+
+    def test_a_later_id_included_is_not_lost_to_an_exc_on_the_first(self):
+        (self.dir / "screening_decisions.txt").write_text("2 inc I1\n1 exc DUP of W0002\n")
+
+        self.add()
+
+        self.assertEqual([(w["id"], w["status"]) for w in self.shortlisted()], [("W0001", "inc")])
+
+
+class Copies(Merged):
+    def test_the_bibliography_holds_the_work_once(self):
+        self.shortlist(first(doi=None, arxiv="2501.00001"), later(doi=None, arxiv="2501.00001"))
+
+        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+
+        bib = (self.dir / "out.bib").read_text()
+        self.assertIn("% W0001", bib)
+        self.assertNotIn("% W0002", bib)
+
+    def test_the_access_lookup_leaves_the_later_row_alone(self):
+        self.shortlist(first(access_route="arXiv"), later(access_route="none found"))
+
+        run("lit_access.py", [str(self.dir)], offline)
+
+        self.assertEqual(self.shortlisted()[1], later(access_route="none found"))
+
+    def test_version_hunting_does_not_hunt_the_later_row(self):
+        self.shortlist(first(access_route="arXiv"), later(access_route="none found"))
+
+        printed = run("lit_versions.py", [str(self.dir)], offline)
+
+        self.assertIn("found 0 of 0", printed)
+
+    def test_a_pdf_held_under_the_later_id_is_a_copy_of_the_work(self):
+        self.shortlist(first(access_route="none found"))
+        self.pdf("W0002", OTHER)
+
+        printed = run("lit_versions.py", [str(self.dir)], offline)
+
+        self.assertIn("found 0 of 0", printed)
+
+    def test_the_inbox_files_nothing_under_the_later_id(self):
+        self.shortlist(first(access_route="arXiv"), later(access_route="none found"))
+        inbox = self.dir / "fulltext" / "inbox"
+        inbox.mkdir(parents=True)
+        (inbox / "download.pdf").write_text(f"%PDF\n{OTHER} Ada Lovelace")
+
+        run("lit_inbox.py", [str(self.dir)], offline)
+
+        self.assertFalse((self.dir / "fulltext" / "W0002.pdf").exists())
+
+
+class LibrarySync(Merged):
+    def item(self, library, wid):
+        key = library.add_collection("Test")
+        library.add_item({"itemType": "journalArticle", "title": "As it was", "extra": f"lit-id: {wid}",
+                          "collections": [key]})
+        return library
+
+    def sync(self, library):
+        return run("lit_altero.py", [str(self.dir), "Test"], library)
+
+    def test_the_later_row_is_not_added(self):
+        self.shortlist(first(access_route="none found"), later(access_route="none found"))
+        library = Library()
+
+        self.sync(library)
+
+        self.assertEqual([d["extra"].splitlines()[0] for d in library.items.values()], ["lit-id: W0001"])
+
+    def test_a_work_the_library_holds_under_the_later_id_is_not_added_again(self):
+        self.shortlist(first(access_route="none found"), later(access_route="none found"))
+        library = self.item(Library(), "W0002")
+
+        printed = self.sync(library)
+
+        self.assertEqual([d["title"] for d in library.items.values()], ["As it was"])
+        self.assertIn("merged work W0002: item left as is", printed)
+        self.assertIn("W0001 not added: the library holds it as W0002", printed)
+
+    def test_a_pdf_held_under_the_later_id_is_attached_to_the_first(self):
+        self.shortlist(first(access_route="none found"))
+        self.pdf("W0002", OTHER)
+        library = self.item(Library(), "W0001")
+
+        printed = self.sync(library)
+
+        self.assertIn("pdfs attached 1", printed)
+
+
+class Seeds(Merged):
+    """A seed list may name the later ID: the first work's record is what is looked up."""
+
+    def test_snowball(self):
+        write(self.dir / "works.jsonl", [
+            {"id": "W0001", "title": "Seed", "openalex": "WFIRST", "doi": None},
+            {"id": "W0002", "title": "Seed as a preprint", "openalex": None, "doi": None, "merged_into": "W0001"}])
+        (self.dir / "seeds-1.txt").write_text("W0002\n")
+        asked = []
+
+        def serve(request):
+            asked.append(request.url.rsplit("/", 1)[-1])
+            return Response({"results": [], "meta": {}})
+
+        printed = run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+
+        self.assertIn("WFIRST", asked)
+        self.assertIn("unresolved in OpenAlex: []", printed)
+
+    def test_expansion(self):
+        write(self.dir / "works.jsonl", [
+            {"id": "W0001", "title": "The first work", "doi": None, "arxiv": None},
+            {"id": "W0035", "title": "A seed since merged", "doi": None, "arxiv": None, "merged_into": "W0001"},
+            {"id": "W0047", "title": "Seed two", "doi": None, "arxiv": None},
+            {"id": "W1141", "title": "Seed three", "doi": None, "arxiv": None}])
+        self.shortlist()
+        asked = []
+
+        def serve(request):
+            if request.url.endswith("api.crossref.org/works"):
+                return Response({"message": {"items": []}})
+            if request.url.endswith("/papers/"):
+                return Response({"recommendedPapers": []})
+            asked.append(request.params["query"])
+            return Response({}, 404)
+
+        run("lit_expand.py", [str(self.dir)], serve)
+
+        self.assertEqual(asked, ["The first work", "Seed two", "Seed three"])
+
+
+class SeedMergedElsewhere(Merged):
+    def test_a_seed_marked_as_one_with_a_work_the_round_does_not_read_is_still_looked_up(self):
+        write(self.dir / "works.jsonl",
+              [{"id": "W0001", "title": "Seed", "openalex": "WSEED", "doi": None, "merged_into": "E-0001"}])
+        (self.dir / "seeds-1.txt").write_text("W0001\n")
+
+        printed = run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")],
+                      lambda request: Response({"results": [], "meta": {}}))
+
+        self.assertIn("unresolved in OpenAlex: []", printed)
+
+
+class Check(Merged):
+    def problems(self, *works, marked=("W0001",)):
+        root = self.dir / "repo"
+        search = root / "docs/research/search-x"
+        search.mkdir(parents=True)
+        (search / "works.jsonl").write_text((self.dir / "works.jsonl").read_text())
+        write(search / "included.jsonl", works)
+        (root / "docs/research/references.bib").write_text("".join(
+            f"% {w} I1\n@misc{{{w},\n  author = {{Ada Lovelace}}\n}}\n" for w in marked))
+        return check(str(root))[0]
+
+    def test_the_bibliography_needs_no_entry_for_the_later_row(self):
+        self.assertEqual(self.problems(first(), later(doi="10.1/w0001")), [])
+
+    def test_an_entry_for_the_later_row_is_reported(self):
+        self.assertEqual(self.problems(first(), later(), marked=("W0001", "W0002")),
+                         ["references.bib: W0002 is not an included work"])
+
+    def test_a_later_row_without_a_first_still_counts(self):
+        self.assertEqual(self.problems(later(), marked=("W0002",)), [])
+
+    def test_two_judgements_of_one_work_are_reported(self):
+        self.assertEqual(self.problems(first(status="exc", code="E1"), later(), marked=()), [
+            "included.jsonl: W0002 is included but is the same work as W0001, which is not"])
+
+
+if __name__ == "__main__":
+    unittest.main()

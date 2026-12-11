@@ -102,7 +102,7 @@ for wid, pid in resolved.items():
     found += [(from_s2(p), f"s2rec:{wid}") for p in (j or {}).get("recommendedPapers", [])]
 
 for wid in MISSING_SEEDS:
-    w = by_id[first_of(merged, wid)]
+    w = by_id.get(first_of(merged, wid)) or by_id[wid]
     pid = resolved.get(w["id"])
     if not pid:
         j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", fetch, headers=S2,

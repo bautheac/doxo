@@ -28,7 +28,7 @@ D = sys.argv[1]
 INBOX = os.path.join(shortlist.fulltext_dir(D), "inbox")
 
 
-todo = {w["id"]: w for w in shortlist.read(D) if shortlist.needs_copy(D, w)}
+todo = {w["id"]: w for w in shortlist.needing_copy(D)}
 
 seen, pairs, names = set(), [], []
 for name in sorted(os.listdir(INBOX)):
