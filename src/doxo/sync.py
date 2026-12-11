@@ -22,7 +22,9 @@ or stored, whether or not its file has arrived) gets nothing, and that attachmen
 Targets: included works with no open-access copy, unresolved works, and every included work whose PDF
 is held in a Search's fulltext/, so that those PDFs reach Altero. Where Searches judge a work
 differently, "inc" wins over "unres" and that over "exc". A work excluded by every Search that has it is
-never added, and an item it already has is left untouched: no field changes and no PDF.
+never added, and an item of a work every Search excludes is left untouched: no field changes and no PDF.
+Every other item is a target, and the fields this stage manages on it are brought in line with its
+Shortlist row: a value corrected in the library alone, an author's name among them, is replaced.
 
 Idempotent: reuses the collection by name (and stops, writing nothing, if two have that name), skips
 works already in it (matched on the "lit-id:" line in each item's Extra field), and brings the fields it

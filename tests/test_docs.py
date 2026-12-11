@@ -22,6 +22,10 @@ last one that named the deleted file was corrected when the old layout went away
 too, for a pointer of their own and for any path into the scripts folder: a test runs `doxo` in this
 process, and nothing runs a stage as a file again. `tests/fixtures/search.toml` is exempt because it is
 fixture data, not documentation, and its comments keep the old script names as part of that data.
+
+A promise a stage makes about data it spares is checked where the stage and the README make it. `doxo sync`
+overwrites the library fields it manages, so the sentence that says an item is left untouched has to name
+the exclusion that makes it true: see SyncSparesOnlyWhatItSays.
 """
 import os, pathlib, re, unittest
 
@@ -49,6 +53,25 @@ SUFFIXES = {".md", ".py", ".sh", ".toml", ".json", ".yml", ".yaml"}
 STAGE_ROW = re.compile(r"^\d+\.\s+\*\*`doxo (\S+)([^`]*)`\*\*")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$", re.M)
+
+# A claim that a library item is left untouched, and the condition that makes such a claim true. Both must
+# sit in the one clause: see SyncSparesOnlyWhatItSays.
+KEPT_ITEM = re.compile(r"\bitems?\b.*\buntouched\b|\buntouched\b.*\bitems?\b", re.I)
+EXCLUSION = re.compile(r"every search|no search|exclud", re.I)
+
+
+def sentences(text):
+    """The text, cut into its sentences. Docs and docstrings wrap, so a sentence is read back flat.
+
+    A full stop ends a sentence only when space follows it: `lit-status`, `W0001.pdf` and a version
+    number stay inside their sentence.
+    """
+    return re.split(r"(?<=[.!?])\s+", " ".join(text.split()))
+
+
+def clauses(text):
+    """The clauses of those sentences, cut where a comma, a semicolon or a colon parts them."""
+    return [part for sentence in sentences(text) for part in re.split(r"[,;:]", sentence) if part.strip()]
 
 
 def help_text(argv):
@@ -220,6 +243,30 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         and a stage script put back there fails this check by name."""
         self.assertEqual(sorted(p.name for p in (ROOT / "scripts").iterdir()),
                          ["check.sh", "pr-review.sh", "secret_scan.py"])
+
+
+class SyncSparesOnlyWhatItSays(unittest.TestCase):
+    """No doc says a library item is left untouched without naming the items that claim is true of.
+
+    `doxo sync` queues a change for every item of a work some Search still includes, and PUTs it, so a
+    name corrected in the library is replaced on the next run; only an item of a work every Search
+    excludes keeps its `lit-status` line. The README said otherwise for the whole of spec #2, in the bullet
+    above the one that contradicts it, and a researcher who trusted it lost a hand repair.
+
+    The condition and the claim have to share a clause, not merely a sentence: the sentence the README
+    carried named the exclusion in the clause about *adding* a Work, which is a different claim, and a
+    reader who skims the first half of a bullet does not read the rest of it.
+    """
+
+    def test_every_claim_about_an_untouched_item_names_the_exclusion(self):
+        for path in [README, *sorted(PACKAGE.glob("*.py"))]:
+            for clause in clauses(path.read_text()):
+                if not KEPT_ITEM.search(clause):
+                    continue
+                with self.subTest(path=path.relative_to(ROOT).as_posix(), clause=clause.strip()):
+                    self.assertTrue(EXCLUSION.search(clause),
+                                    "promises a library item is left untouched without naming the "
+                                    "exclusion that makes it true")
 
 
 class LinksResolve(unittest.TestCase):
