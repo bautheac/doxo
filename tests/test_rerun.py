@@ -435,7 +435,7 @@ class Expand(unittest.TestCase):
 
 
 class SeedSearch(unittest.TestCase):
-    """A full run truncates its two files (see scripts/README.md): a rerun of one pair must not."""
+    """A full run truncates its two files (see README.md): a rerun of one pair must not."""
 
     def setUp(self):
         """The stage takes a Search name, so it needs a Review to name a Search in."""

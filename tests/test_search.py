@@ -149,7 +149,7 @@ class WrittenBytes(unittest.TestCase):
 """)
 
     def test_a_bare_run_truncates_and_a_source_query_appends(self):
-        """The data trap in scripts/README.md, kept: only the pair argument spares the files."""
+        """The data trap in README.md, kept: only the pair argument spares the files."""
         review = golden(self)
         search = review.search(NAME)
         for name in ("records.jsonl", "hits.tsv"):

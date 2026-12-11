@@ -68,7 +68,7 @@ class Command(unittest.TestCase):
 
         self.assertEqual(code, 0)
         words = " ".join(printed.split())
-        # scripts/README.md's failure rule for this stage, and the order the sources are tried in.
+        # README.md's failure rule for this stage, and the order the sources are tried in.
         self.assertIn("OpenAlex", words)
         self.assertIn("Semantic Scholar", words)
         self.assertIn("Google Scholar", words)
