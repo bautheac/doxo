@@ -31,6 +31,7 @@ PURPOSE = "Run a repeatable literature search of one Review: one subcommand per 
 # agreement, check. A stage ticket adds one row and its module; see the docstring. `check` is the
 # gate a run ends on and stays last, so the ten rows of #15-#24 go above `agreement`, in that order.
 STAGES = (
+    ("dedupe", "dedupe", "merge one Search's records into works, keeping every earlier row, its ID and its values"),
     ("agreement", "agreement", "report how far one Search's second screener agrees with the first screen"),
     ("check", "check", "check that the committed search data of the Review agrees with itself"),
 )

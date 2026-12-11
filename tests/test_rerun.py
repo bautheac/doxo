@@ -4,7 +4,7 @@ Each test runs the real script on a small search directory, with the network fak
 """
 import json, unittest
 
-from fake_network import Response, SearchDir, offline, run, work, write
+from fake_network import Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
 
 
 def rows(path):
@@ -20,15 +20,23 @@ def record(n, **extra):
             "year": 2025, "doi": f"10.1/{n}", "arxiv": None, "abstract": "", "authors": ["A B"], **extra}
 
 
-class Dedupe(SearchDir):
+class Dedupe(unittest.TestCase):
+    """`doxo dedupe` on a Review: a rerun keeps works.jsonl's rows, IDs and stored values."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_new_records_do_not_renumber_old_works(self):
         write(self.dir / "records.jsonl", [record(1), record(2)])
-        run("lit_dedupe.py", [str(self.dir)], offline)
+        run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline)
         before = ids(self.dir / "works.jsonl", "doi")
 
         # Found by two queries, so it sorts ahead of the older works.
         write(self.dir / "records.jsonl", [record(1), record(2), record(0), record(0, query="Q2")])
-        run("lit_dedupe.py", [str(self.dir)], offline)
+        run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline)
         after = ids(self.dir / "works.jsonl", "doi")
 
         self.assertEqual({d: after[d] for d in before}, before)
@@ -36,7 +44,7 @@ class Dedupe(SearchDir):
 
     def merge(self, *records):
         write(self.dir / "records.jsonl", records)
-        return run("lit_dedupe.py", [str(self.dir)], offline)
+        return run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline).printed
 
     def works(self):
         return rows(self.dir / "works.jsonl")

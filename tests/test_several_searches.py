@@ -8,7 +8,7 @@ import json, pathlib, tempfile, unittest
 from doxo.check import check
 from doxo.review import find
 from fake_network import (DEFINITION, REVIEW_CONFIG, Library, Response, offline, review_toml, run,
-                          work, write)
+                          run_doxo, work, write)
 
 KNOWN = "A sufficiently long title that both searches find"
 
@@ -41,7 +41,7 @@ class Searches(unittest.TestCase):
 
     def merge(self, folder, *records):
         write(folder / "records.jsonl", records)
-        return run("lit_dedupe.py", [str(folder)], offline)
+        return run_doxo(["dedupe", folder.name], self.root, serve=offline).printed
 
 
 class Merging(Searches):

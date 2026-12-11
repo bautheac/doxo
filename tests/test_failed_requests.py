@@ -4,7 +4,7 @@ Each test runs a whole stage on a small search directory, with the network faked
 """
 import unittest
 
-from fake_network import ENV, Response, SearchDir, run, write
+from fake_network import ENV, Response, SearchDir, run, run_doxo, throwaway_review, write
 
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -13,14 +13,29 @@ def dropped(request):
     raise ConnectionResetError(f"while reading {request.url} {request.params}")
 
 
-class Dedupe(SearchDir):
+class Dedupe(unittest.TestCase):
+    """`doxo dedupe` stops on an arXiv request that still fails, and writes nothing."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "records.jsonl", [{"source": "mcp", "query": "Q1", "title": "A paper", "arxiv": "2501.00001"}])
         (self.dir / "works.jsonl").write_text('{"id": "W0001", "title": "A paper", "arxiv": "2501.00001"}\n')
 
     def merge_stops(self, serve, *named):
-        self.assert_stops("lit_dedupe.py", [str(self.dir)], serve, self.dir / "works.jsonl", "arXiv", *named)
+        path = self.dir / "works.jsonl"
+        before = path.read_text()
+
+        printed, code = run_doxo(["dedupe", self.SEARCH], self.review.root, serve=serve)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(path.read_text(), before)
+        for expected in (*named, path.name, "not written"):
+            self.assertIn(expected, printed)
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed)
 
     def test_failed_metadata_request_writes_nothing(self):
         self.merge_stops(lambda request: Response(EMPTY_FEED, 503), "503")
