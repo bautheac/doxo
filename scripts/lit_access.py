@@ -26,6 +26,7 @@ for w in works:
         continue
     other = elsewhere.get(first_of(merged, w["id"]))
     if other:
+        shortlist.stop_on_clash(D, {w["id"], other["id"]})
         shortlist.take_route(w, other)
         continue
     with stop_unwritten(shortlist.path(D), on=w["id"]):

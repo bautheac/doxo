@@ -7,7 +7,10 @@ Checks, for docs/research/search-*/ and docs/research/references.bib:
     work count once: the first work's row if there is one. No other row of it is included
     in the same search while that one is not
   - over all searches, the DOIs and titles of included works are unique
-  - an ID that two searches hold is one work: its rows share a DOI, arXiv ID, source ID or title
+  - an ID that two searches hold is one work: its rows share a DOI, arXiv ID or source ID, or
+    a title with a family name in common (where one side names no author, years at most one
+    apart). A title of 25 characters or fewer also needs the years, where both give any, to
+    be equal, and no two DOIs or two arXiv IDs
   - references.bib holds exactly the included works of every search, with the inclusion
     codes of the earliest search that includes each
   - under each marker line there is one entry, keyed to that work, with the same
@@ -71,12 +74,40 @@ def marks(r):
     return {(kind, value) for kind, value in found if value}
 
 
+def words(text):
+    """The plain words of a text, lower case, accents and joined letters folded."""
+    folded = str.maketrans({"\u00e6": "ae", "\u0153": "oe", "\u00f8": "o", "\u0142": "l", "\u0111": "d", "\u0131": "i"})
+    text = unicodedata.normalize("NFKD", text or "").casefold().translate(folded)
+    return re.findall(r"[a-z0-9]+", "".join(c for c in text if not unicodedata.combining(c)))
+
+
+def one_paper(ours, theirs):
+    """Whether two searches' rows under one ID are one work."""
+    our_marks, their_marks = (set().union(*map(marks, side)) for side in (ours, theirs))
+    shared = our_marks & their_marks
+    if any(kind != "title" for kind, _ in shared):
+        return True
+    if not shared:
+        return False
+    years, their_years = ({r["year"] for r in side if r.get("year")} for side in (ours, theirs))
+    titles = [r.get("title") for r in ours if ("title", letters(r.get("title"))) in shared]
+    if all(len(" ".join(words(t))) <= 25 for t in titles):
+        if years and their_years and not years & their_years:
+            return False
+        if {"doi", "arxiv"} & {kind for kind, _ in our_marks} & {kind for kind, _ in their_marks}:
+            return False
+    names, their_names = ({w[-1] for r in side for a in r.get("authors") or [] if (w := words(a.split(",")[0]))}
+                          for side in (ours, theirs))
+    if names and their_names:
+        return bool(names & their_names)
+    return not (years and their_years) or any(abs(a - b) <= 1 for a in years for b in their_years)
+
+
 def clashes(held):
-    """An ID two searches hold for different works. held is {ID: {search name: marks}}."""
+    """An ID two searches hold for different works. held is {ID: {search name: rows}}."""
     for wid, by_search in sorted(held.items()):
-        named = [(name, found) for name, found in by_search.items() if found]
-        for (a, ours), (b, theirs) in itertools.combinations(named, 2):
-            if not ours & theirs:
+        for (a, ours), (b, theirs) in itertools.combinations(by_search.items(), 2):
+            if not one_paper(ours, theirs):
                 yield f"{wid} names different works in {a} and {b}"
 
 
@@ -134,7 +165,8 @@ def check(root):
     held = {}
     for search in searches:
         for r in records[search]:
-            held.setdefault(r["id"], {}).setdefault(os.path.basename(search), set()).update(marks(r))
+            if marks(r):
+                held.setdefault(r["id"], {}).setdefault(os.path.basename(search), []).append(r)
     problems += clashes(held)
     for search in searches:
         shortlist = f"{search}/included.jsonl"

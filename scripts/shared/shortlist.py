@@ -98,6 +98,13 @@ def take_route(w, other):
     w["access_route"], w["oa_url"] = other["access_route"], other.get("oa_url")
 
 
+def stop_on_clash(search, ids):
+    """Exit if one of ids names two works in the searches."""
+    clashing = clash(search, ids)
+    if clashing:
+        sys.exit(f"{clashing}: give one of them another ID. Nothing written.")
+
+
 def across_searches(search):
     """The shortlists of this search and those beside it, read as one. Among rows of equal
     status the earliest search's speaks. Where its row records no access route, it is given
@@ -120,9 +127,7 @@ def across_searches(search):
                 routed.setdefault(first, w)
             if not excluded(w):
                 held.setdefault(first, []).append(s)
-    clashing = clash(search, by_id.keys())
-    if clashing:
-        sys.exit(f"{clashing}: give one of them another ID. Nothing written.")
+    stop_on_clash(search, by_id.keys() | merged.keys() | set(merged.values()))
     for first, other in routed.items():
         if not has_route(chosen[first]):
             chosen[first] = dict(chosen[first])

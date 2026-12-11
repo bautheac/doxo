@@ -76,19 +76,48 @@ def identifiers_differ(ours, theirs):
     return any(not ours[kind] & theirs[kind] for kind in ours.keys() & theirs.keys())
 
 
-def same_title_elsewhere(records, theirs):
-    """Whether a shared title is enough to take records and another search's records for one
-    work. A short title needs the same year and no DOI or arXiv ID on either side. Authors,
-    where both sides name any, must have a family name in common; where one side names none,
-    years more than one apart tell the two apart."""
-    years, their_years = ({r["year"] for r in side if r.get("year")} for side in (records, theirs))
-    if not any(title_keys(r) for r in records):
-        if any(doi_keys(r) for r in (*records, *theirs)) or not years & their_years:
-            return False
+def years_of(records):
+    return {r["year"] for r in records if r.get("year")}
+
+
+def people_agree(records, theirs):
+    """Authors, where both sides name any, must have a family name in common. Where one side
+    names none, years more than one apart tell the two apart."""
     names, their_names = (set().union(*(surnames(r.get("authors")) for r in side)) for side in (records, theirs))
     if names and their_names:
         return bool(names & their_names)
+    years, their_years = years_of(records), years_of(theirs)
     return not (years and their_years) or any(abs(a - b) <= 1 for a in years for b in their_years)
+
+
+def same_title_elsewhere(records, theirs):
+    """Whether a shared title is enough to take records and another search's records for one
+    work. A short title needs the same year and no DOI or arXiv ID on either side. Authors
+    and years must then pass people_agree."""
+    if not any(title_keys(r) for r in records):
+        if any(doi_keys(r) for r in (*records, *theirs)) or not years_of(records) & years_of(theirs):
+            return False
+    return people_agree(records, theirs)
+
+
+def one_work_under_an_id(records, theirs):
+    """Whether the rows two searches hold under one ID are one work. A shared DOI, arXiv ID or
+    source ID says so. A shared title does if people_agree. A short one also needs that the
+    years, where both give any, have one in common, and that the two sides do not both carry
+    a DOI, or both an arXiv ID. Unlike same_title_elsewhere, which decides whether to take an
+    ID, this takes what a row does not say as no evidence against."""
+    if {k for r in records for k in sure_keys(r)} & {k for r in theirs for k in sure_keys(r)}:
+        return True
+    titles = {title_key(r.get("title")) for r in records} & {title_key(r.get("title")) for r in theirs} - {""}
+    if not titles:
+        return False
+    if not any(title_keys({"title": t}) for t in titles):
+        years, their_years = years_of(records), years_of(theirs)
+        if years and their_years and not years & their_years:
+            return False
+        if by_kind(records).keys() & by_kind(theirs).keys() & {"doi", "arxiv"}:
+            return False
+    return people_agree(records, theirs)
 
 
 def blank(value):
@@ -149,19 +178,16 @@ def merged_ids(search):
 
 
 def clash(search, ids):
-    """Why one of ids names two works, or None. Searches that hold one ID for one work have
-    a DOI, arXiv ID, source ID or title of it in common."""
-    held = {}  # ID -> {search folder's name: the keys of its rows there}
+    """Why one of ids names two works, or None, as one_work_under_an_id judges. A search
+    whose rows of the ID have neither an identifier nor a title says nothing."""
+    held = {}  # ID -> {search folder's name: its rows there}
     for s in searches(search):
         for _, r in rows_with_ids(s):
-            if r["id"] in ids:
-                keys = held.setdefault(r["id"], {}).setdefault(os.path.basename(os.path.abspath(s)), set())
-                title = title_key(r.get("title"))
-                keys.update(sure_keys(r), [f"title:{title}"] if title else [])
+            if r["id"] in ids and (sure_keys(r) or title_key(r.get("title"))):
+                held.setdefault(r["id"], {}).setdefault(os.path.basename(os.path.abspath(s)), []).append(r)
     for wid, by_search in sorted(held.items()):
-        with_keys = [(name, keys) for name, keys in by_search.items() if keys]
-        for (a, ours), (b, theirs) in itertools.combinations(with_keys, 2):
-            if not ours & theirs:
+        for (a, ours), (b, theirs) in itertools.combinations(by_search.items(), 2):
+            if not one_work_under_an_id(ours, theirs):
                 return f"{wid} names different works in {a} and {b}"
     return None
 

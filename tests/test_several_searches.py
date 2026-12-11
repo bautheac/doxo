@@ -437,6 +437,110 @@ class Clashes(Screened):
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
 
 
+class SharedTitleUnderOneId(Screened):
+    """Both searches number a work H-0001 and give the two the same title."""
+
+    LONG = KNOWN
+
+    def hold(self, title, first=(), second=()):
+        for folder, doi, extra in ((self.first, "10.9/one", first), (self.second, "10.9/two", second)):
+            row = {**work("H-0001", title=title, doi=doi, access_route="none found"), **dict(extra)}
+            write(folder / "hand.jsonl", [row])
+            write(folder / "included.jsonl", [row])
+        self.bib.unlink(missing_ok=True)
+
+    def serve(self, request):
+        return Response({}, 404) if "crossref" in request.url else self.library(request)
+
+    def assert_two_works(self):
+        for stage, args in (("lit_bibtex.py", [str(self.bib)]), ("lit_altero.py", ["Test"])):
+            with self.assertRaises(SystemExit) as stopped:
+                run(stage, [str(self.second), *args], self.serve)
+            self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertFalse(self.bib.exists())
+        self.assertEqual((self.library.items, self.library.collections), ({}, {}))
+        self.bib.write_text("")
+        self.assertIn("H-0001 names different works in search-2026-12-10 and search-2027-03-01",
+                      check(self.root)[0])
+
+    def assert_one_work(self):
+        run("lit_bibtex.py", [str(self.second), str(self.bib)], self.serve)
+        run("lit_altero.py", [str(self.second), "Test"], self.serve)
+        self.assertEqual(list(self.items()), ["H-0001"])
+        self.assertEqual(check(self.root), ([], 1))
+
+    def test_other_authors_make_two_works_of_a_short_title(self):
+        self.hold("Introduction", second={"authors": ["Alan Turing"]})
+        self.assert_two_works()
+
+    def test_other_authors_make_two_works_of_a_long_title(self):
+        self.hold(self.LONG, second={"authors": ["Alan Turing"]})
+        self.assert_two_works()
+
+    def test_with_no_authors_years_apart_make_two_works(self):
+        self.hold(self.LONG, second={"authors": [], "year": 2019})
+        self.assert_two_works()
+
+    def test_a_short_title_does_not_outweigh_two_dois(self):
+        self.hold("Introduction")
+        self.assert_two_works()
+
+    def test_a_short_title_does_not_outweigh_two_years(self):
+        self.hold("Introduction", second={"doi": None, "year": 2024})
+        self.assert_two_works()
+
+    def test_a_long_title_and_an_author_pass_a_doi_repaired_in_one_search(self):
+        self.hold(self.LONG, second={"authors": ["Lovelace, Ada", "Alan Turing"], "year": 2019})
+        self.assert_one_work()
+
+    def test_a_short_title_passes_with_the_year_and_author_and_one_doi(self):
+        self.hold("Introduction", second={"doi": None})
+        self.assert_one_work()
+
+    def test_a_shared_doi_outweighs_authors_and_years(self):
+        self.hold("Introduction", second={"doi": "10.9/one", "authors": ["Alan Turing"], "year": 2019})
+        self.assert_one_work()
+
+    def test_rows_of_an_id_and_a_title_alone_raise_nothing(self):
+        for folder in (self.first, self.second):
+            write(folder / "hand.jsonl", [{"id": "H-0001", "title": "Introduction"}])
+        write(self.first / "included.jsonl", [work("H-0001", title="Introduction", access_route="none found")])
+
+        self.assert_one_work()
+
+    def test_a_route_is_not_taken_from_the_other_work(self):
+        self.hold("Introduction", first={"access_route": "ACL Anthology", "oa_url": "https://example.org/1.pdf"},
+                  second={"authors": ["Alan Turing"]})
+        before = (self.second / "included.jsonl").read_text()
+
+        with self.assertRaises(SystemExit) as stopped:
+            run("lit_access.py", [str(self.second)], offline)
+
+        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertEqual((self.second / "included.jsonl").read_text(), before)
+
+        (self.second / "included.jsonl").unlink()
+        (self.second / "screening-extra.txt").write_text("H-0001 inc I1\n")
+        with self.assertRaises(SystemExit) as stopped:
+            run("lit_add.py", [str(self.second)], offline)
+
+        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertFalse((self.second / "included.jsonl").exists())
+
+    def test_a_clash_under_an_id_merged_into_a_listed_work_stops_the_export(self):
+        self.hold("Introduction", second={"authors": ["Alan Turing"]})
+        for folder in (self.first, self.second):
+            row = work("W0001")
+            write(folder / "included.jsonl", [row])
+        write(self.first / "works.jsonl", [{"id": "H-0001", "title": "Introduction", "authors": ["Ada Lovelace"],
+                                            "merged_into": "W0001"}])
+
+        with self.assertRaises(SystemExit) as stopped:
+            run("lit_bibtex.py", [str(self.second), str(self.bib)], self.serve)
+
+        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+
+
 class Duplicates(Screened):
     def test_the_data_check_reports_one_paper_included_under_two_ids(self):
         write(self.second / "hand.jsonl", [{"id": "H-0001", "title": "By hand", "doi": "10.9/same"}])
