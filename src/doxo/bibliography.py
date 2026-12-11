@@ -11,11 +11,12 @@ entry made under another ID of the same work (merged_into) serves it, under the 
 The head of the file names the "log" of each Search's search.toml, and each Search folder beside it.
 
 A request that still fails after retries stops the run before the bibliography is written, and so does
-one ID naming two different works. Asks with the crossref_mailto variable, and never prints a key.
+one ID naming two different works. Asks with the crossref_mailto variable, never prints a key, and stops
+before any request when that variable is missing.
 """
 import argparse, html, os, re, sys
 
-from doxo import search_definition, shortlist
+from doxo import credentials, search_definition, shortlist
 from doxo.kept_rows import first_of, merged_ids
 from doxo.review import find
 from doxo.safe_write import write_text
@@ -23,6 +24,7 @@ from doxo.source_fetch import Failed, fetch, in_path, stop_unwritten
 from doxo.work_identity import arxiv_in_doi
 
 RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
+ASKS_WITH = ("crossref_mailto",)
 
 
 def clean(text):
@@ -151,10 +153,12 @@ def main(argv):
                     "under the key of the row exported. The head of the file names the \"log\" of each Search's "
                     "search.toml and each Search folder. A request that still fails after retries stops the run "
                     "before the bibliography is written, and so does one ID naming two different works. Asks "
-                    "with the crossref_mailto variable, and never prints a key.",
+                    "with the crossref_mailto variable, never prints a key, and stops before any request "
+                    "when that variable is missing.",
     )
     parser.parse_args(argv)  # the Searches and the output path come from doxo.toml, never the command line
     review = find()
+    credentials.stop_if_missing(*ASKS_WITH)
     searches = review.all_searches()
     if not searches:
         sys.exit(f"no Search in {review.searches}: nothing to export, so {review.bibliography} was not written")

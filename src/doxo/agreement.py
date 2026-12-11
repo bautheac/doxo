@@ -15,6 +15,8 @@ from doxo.kept_rows import work_id
 from doxo.review import find
 from doxo.search_definition import read
 
+ASKS_WITH = ()  # reads the two screens of the Search: it asks no source, so it needs no key
+
 
 def lines(path):
     """The rows of a screening file: each line's words, blanks and comments left out."""

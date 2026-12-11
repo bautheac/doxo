@@ -28,6 +28,8 @@ import argparse, collections, glob, itertools, json, os, re, sys, unicodedata
 
 from doxo.review import find
 
+ASKS_WITH = ()  # reads the committed data of the Review: it asks no source, so it needs no key
+
 
 def rows(path):
     with open(path, encoding="utf-8") as f:

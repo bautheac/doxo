@@ -12,20 +12,22 @@ The query strings and those seeds come from the Search's own search.toml. The in
 from its included.jsonl, the **Shortlist**, which only `doxo add` creates: run that stage once
 before this one, as scripts/README.md says.
 
-Asks with the semantic_scholar_api_key and crossref_mailto variables, and never prints a key.
+Asks with the semantic_scholar_api_key and crossref_mailto variables, never prints a key, and stops
+before any request when one of them is missing.
 A rerun keeps every earlier row, its ID (E-####) and its stored values, as src/doxo/kept_rows.py
 describes, and prints where the sources differ from them.
 Any request that still fails after retries stops the run before anything is written.
 """
 import argparse, glob, json, os, re
 
-from doxo import search_definition, shortlist
+from doxo import credentials, search_definition, shortlist
 from doxo.kept_rows import Kept, blank, first_work, merged_ids, sure_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, require, stop_unwritten
 from doxo.work_identity import norm_doi, title_key, unversioned
 
 FIELDS = "title,abstract,year,authors,externalIds,venue"
+ASKS_WITH = ("semantic_scholar_api_key", "crossref_mailto")
 
 
 def from_s2(p):
@@ -62,13 +64,16 @@ def main(argv):
                     "which only doxo add creates, and writes <search>/expand.jsonl (the records no "
                     "other file holds). A rerun keeps every earlier row, its E-#### ID and its stored "
                     "values, and prints where the sources differ from them. A request that still fails "
-                    "after retries stops the run before expand.jsonl is written. Never prints keys.",
+                    "after retries stops the run before expand.jsonl is written. Asks with the "
+                    "semantic_scholar_api_key and crossref_mailto variables, never prints a key, and "
+                    "stops before any request when one of them is missing.",
     )
     parser.add_argument("search", metavar="<search>",
                         help="name of the Search folder inside the Review's searches folder, "
                              "such as search-2026-12-10; not a path")
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
+    credentials.stop_if_missing(*ASKS_WITH)
     S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}
 
     def get(url, request=require, **kw):

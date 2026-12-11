@@ -13,6 +13,8 @@ from doxo.review import find
 from doxo.source_fetch import require, stop_unwritten
 from doxo.work_identity import arxiv_in_doi, norm_doi, published, title_key, unversioned
 
+ASKS_WITH = ()  # the one thing this stage asks is arXiv, which needs no key
+
 
 def keys(r):
     doi = norm_doi(r.get("doi"))

@@ -8,10 +8,11 @@ is saved only if it is a PDF with the work's full title as one phrase near the t
 an author name or the DOI on those pages; anything weaker is left for a manual download, which
 `doxo inbox` files. Shadow libraries are skipped.
 
-Asks with the openalex_api_key, semantic_scholar_api_key and serpapi_key variables, and never prints a
-key. The failure behaviour is this stage's own, and is best-effort where most stages stop: a lookup or
-download that does not answer records the work as "failed", prints what failed and goes on, so rerunning
-the stage settles those works. Each download is tried once, with no retry. A download the host refuses
+Asks with the openalex_api_key, semantic_scholar_api_key and serpapi_key variables, never prints a key,
+and stops before any request when one of them is missing. The failure behaviour is this stage's own, and
+is best-effort where most stages stop: a lookup or download that does not answer records the work as
+"failed", prints what failed and goes on, so rerunning the stage settles those works. Each download is
+tried once, with no retry. A download the host refuses
 (403 and the like) counts as no copy there. Rows from earlier runs are kept: a work is only rewritten
 when it is searched again, and a "found" or "rejected" row is never replaced by "none" or "failed".
 Where several rows are one work (merged_into), any of them may supply the title, authors and DOI,
@@ -26,7 +27,7 @@ import urllib.request
 
 from pypdf import PdfReader
 
-from doxo import shortlist
+from doxo import credentials, shortlist
 from doxo.pdf_identity import mismatch
 from doxo.review import find
 from doxo.safe_write import write_bytes, write_text
@@ -37,6 +38,7 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
 BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|annas-archive|albayanres", re.I)
 STOP = {"a", "an", "the", "of", "and", "or", "in", "on", "for", "to", "from", "by", "with", "do", "is", "at"}
 HEADER = "id\tresult\thost\tcandidates_tried\tscholar\turl"
+ASKS_WITH = ("openalex_api_key", "semantic_scholar_api_key", "serpapi_key")
 
 
 class Blocked(Exception):
@@ -234,12 +236,13 @@ def main(argv):
                     "one did not answer -- what failed is printed and the run goes on, so rerun the stage to "
                     "settle those works. Each download is "
                     "tried once, with no retry; one the host refuses (403 and the like) counts as no copy there. "
-                    "Asks with the openalex_api_key, semantic_scholar_api_key and serpapi_key variables, and "
-                    "never prints a key.",
+                    "Asks with the openalex_api_key, semantic_scholar_api_key and serpapi_key variables, "
+                    "never prints a key, and stops before any request when one of them is missing.",
     )
     parser.add_argument("search", metavar="<search>",
                         help="name of the Search folder inside the Review's searches folder, "
                              "such as search-2026-12-10; not a path")
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
+    credentials.stop_if_missing(*ASKS_WITH)
     hunt(D)
