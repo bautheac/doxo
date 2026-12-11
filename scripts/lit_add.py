@@ -8,10 +8,12 @@ and screening-extra.txt, in that order: a later line on a work replaces an earli
 screening-second.txt is the agreement sample and is not read. Metadata comes from works.jsonl
 (W ids), snowball-*.jsonl (S ids), hand.jsonl (H ids) and expand.jsonl (E ids). A search
 need not have all of these files. Existing rows are never changed. A decision on a work
-marked merged_into another counts for the first, which alone gets a row. Where the IDs of one
+marked merged_into another counts for the first, which alone gets a row (if only another
+search has the first, the row keeps the ID screened). Where the IDs of one
 work were screened differently, "inc" wins over "unres" and that over "exc", whatever the order,
-and the difference is printed. Access routes are looked up for the new rows alone, as
-lit_access.py does it.
+and the difference is printed. So is a work that these screens and another search's
+shortlist disagree on excluding: it counts as included if any search includes it.
+Access routes are looked up for the new rows alone, as lit_access.py does it.
 A lookup that still fails after retries stops the run and adds nothing.
 
 Usage:
@@ -21,7 +23,7 @@ Usage:
 import glob, json, os, sys
 
 from shared import shortlist
-from shared.kept_rows import first_of, merged_ids
+from shared.kept_rows import RANK, first_of, merged_ids, work_id
 from shared.open_copy import look_up
 from shared.source_fetch import stop_unwritten
 
@@ -46,7 +48,7 @@ for name in ("screening_decisions.txt", *snowball, *LATER):
     for line in lines(f"{D}/{name}"):
         p = line.split()
         if len(p) >= 2 and not line.startswith("#"):
-            wid = f"W{int(p[0]):04d}" if p[0].isdigit() else p[0]
+            wid = work_id(p[0])
             decision, code = p[1], p[2] if len(p) > 2 else None
             if decision in ("unc", "unres"):  # a note may follow where the code would be
                 decision, code = "unres", "-"
@@ -54,7 +56,6 @@ for name in ("screening_decisions.txt", *snowball, *LATER):
 
 # IDs marked as one work give it one decision. Between them "inc" wins over "unres" and
 # that over "exc", which on a second ID often only says "duplicate".
-RANK = {"inc": 2, "unres": 1}
 merged = merged_ids(D)
 judged = {}  # the work's first id -> (the id screened, its decision)
 for wid, said in decisions.items():
@@ -68,15 +69,32 @@ for wid, said in decisions.items():
         judged[first] = (wid, said)
 
 have = {first_of(merged, wid) for wid in shortlist.ids(D)}
-new = [shortlist.new_row(wid, decision, code, meta[wid], f"Added after the first run ({name})." if name in LATER else None)
-       for wid, (_, (decision, code, name)) in judged.items() if decision in ("inc", "unres") and wid not in have]
+elsewhere = shortlist.judged_elsewhere(D)
+for wid, (screened, (decision, _, _)) in judged.items():
+    if wid in have:
+        continue
+    for name, status in elsewhere.get(wid, []):
+        if decision == "exc" and status != "exc":
+            print(f"{screened}: {status} in {name}, excluded here: it counts as {status}")
+        elif decision in ("inc", "unres") and status == "exc":
+            print(f"{screened}: excluded in {name}, {decision} here: it counts as {decision}")
+# The first ID of a work may be one that only another search has: the row then takes the ID screened.
+new = [shortlist.new_row(rid, decision, code, meta[rid], f"Added after the first run ({name})." if name in LATER else None)
+       for wid, (screened, (decision, code, name)) in judged.items() if decision in ("inc", "unres") and wid not in have
+       for rid in [wid if wid in meta else screened]]
 if not new:
     sys.exit("nothing to add")
 uncoded = [w["id"] for w in new if not w["code"]]
 if uncoded:
     sys.exit(f"{shortlist.path(D)} not written: no code on the decision for {' '.join(uncoded)}")
 
+routes = shortlist.routes_elsewhere(D)
 for w in new:
+    other = routes.get(first_of(merged, w["id"]))
+    if other:
+        shortlist.stop_on_clash(D, {w["id"], other["id"]})
+        shortlist.take_route(w, other)
+        continue
     with stop_unwritten(shortlist.path(D), on=w["id"]):
         look_up(w)
     # a hand record may already name its open copy

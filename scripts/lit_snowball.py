@@ -7,19 +7,22 @@ Usage:
 
 Seed id file: one work id per line (e.g. W0018), taken from works.jsonl or an
 earlier round's snowball file. Writes snowball-<round>.jsonl with every new
-candidate, tagged by whether it passes the topic rule used before manual screening.
+candidate, tagged by whether it passes the topic rule used before manual screening: the
+[topic_rule] of <search dir>/search.toml.
 A request that still fails after retries stops the run before that file is written.
 A rerun of a round keeps every earlier row, its ID and its stored values, as
 shared/kept_rows.py describes, and prints where OpenAlex differs from them.
 """
-import json, os, re, sys
+import json, os, sys
 
+from shared import search_definition
 from shared.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
 from shared.source_fetch import fetch, in_path, require, stop_unwritten
 from shared.work_identity import norm_doi, title_key
 
 D, ROUND, SEEDS = sys.argv[1], sys.argv[2], sys.argv[3]
 KEY = os.environ["openalex_api_key"]
+TOPIC, AI, ROLE = search_definition.topic_rule(D)  # stop now if this search has none
 
 known = {}
 for path in [f"{D}/works.jsonl"] + [f"{D}/snowball-{r}.jsonl" for r in range(1, int(ROUND))]:
@@ -76,13 +79,10 @@ for sid in seed_ids:
 
 # Every earlier candidate of this round stays, under its ID: screening files, seed lists,
 # PDFs and Altero items refer to it.
-round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: sure_keys(w) + title_keys(w), "via")
+round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: sure_keys(w) + title_keys(w), "via",
+                  held_here=known.values())
 held_oa = {w.get("openalex") for w in round_rows.rows}
 cand = {k: v for k, v in cand.items() if k not in known_oa or k in held_oa}
-
-TOPIC = re.compile(r"analyst|equity research|earnings call|conference call|sell-side|investment research|financial report", re.I)
-AI = re.compile(r"language model|llm|gpt|chatgpt|generative|artificial intelligence|\bai\b|agent|machine learning|nlp|transformer|bert", re.I)
-ROLE = re.compile(r"information discovery|interpretation role|discovery role|information intermediar|information processing|private information", re.I)
 
 ids = list(cand)
 out = []

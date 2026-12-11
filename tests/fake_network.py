@@ -9,11 +9,13 @@ are not reached.
 pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
 Anything else is unreadable. Library is an in-memory Altero for lit_altero.py.
 """
-import contextlib, email.message, hashlib, io, json, os, pathlib, runpy, sys, tempfile, time, types, unittest
+import contextlib, email.message, hashlib, io, json, os, pathlib, runpy, shutil, sys, tempfile, time, types, unittest
 import urllib.parse, urllib.request, urllib.response
 from unittest import mock
 
-SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+DEFINITION = ROOT / "docs/research/search-2026-12-10/search.toml"
 # Distinct values, so a test can assert that none is ever printed.
 ENV = {name: f"SECRET-{name}" for name in (
     "openalex_api_key", "semantic_scholar_api_key", "core_api_key", "serpapi_key",
@@ -183,12 +185,15 @@ def work(wid, **extra):
 
 
 class SearchDir(unittest.TestCase):
-    """A throwaway search folder in self.dir."""
+    """A throwaway search folder in self.dir, defined as the current search is."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.dir = pathlib.Path(tmp.name)
+        # Folders named search-* beside it are searches too, so it gets a parent of its own.
+        self.dir = pathlib.Path(tmp.name, "search-under-test")
+        self.dir.mkdir()
+        shutil.copy(DEFINITION, self.dir)
 
     def assert_stops(self, script, args, serve, path, *named):
         """The stage exits, leaves path as it was and names what failed, without keys."""

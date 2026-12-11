@@ -20,6 +20,15 @@ class Bibliography(unittest.TestCase):
     def test_whole_entry_passes(self):
         self.assertEqual(self.problems(ENTRY), [])
 
+    def test_a_new_search_with_no_shortlist_yet_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            research = pathlib.Path(tmp, "docs/research")
+            (research / "search-new").mkdir(parents=True)
+            (research / "search-new/search.toml").write_text('tag = "new"\n')
+            (research / "references.bib").write_text("")
+
+            self.assertEqual(check(tmp), ([], 0))
+
     def test_marker_without_an_entry(self):
         self.assertEqual(self.problems(""), ["references.bib: W0001 needs one entry keyed W0001, found none"])
 

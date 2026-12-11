@@ -7,7 +7,12 @@ Usage (keys come from SOPS, never printed):
 --dry-run lists what would be created, changed and attached, and writes nothing.
 Drop it to write.
 
-Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
+One collection holds the works of every search: <dir> and the search-* folders beside it.
+A new item is tagged with the "tag" in the search.toml of each search that has the work and
+does not exclude it. Where several searches have a work, its item also gets any of those
+tags that it lacks. No tag is removed.
+
+Also uploads <dir>/fulltext/<lit-id>.pdf, or the one another search holds, as an attachment to each item that
 has no PDF yet, so the PDF syncs to Zotero Desktop. A link to a web page is not a
 PDF. An upload of the script's own that stopped halfway is resumed: the script
 knows its attachments by the note "Uploaded by lit_altero.py" on them, never by
@@ -15,20 +20,23 @@ filename. An item with any other PDF attachment (linked or stored, whether or no
 its file has arrived) gets nothing, and that attachment is never uploaded to.
 
 Targets: included works with no open-access copy, unresolved works, and every
-included work whose PDF is held in <dir>/fulltext/, so that those PDFs reach
-Altero. An excluded work is never added, and an item it already has is left
+included work whose PDF is held in a search's fulltext/, so that those PDFs reach
+Altero. Where searches judge a work differently, "inc" wins over "unres" and that over
+"exc". A work excluded by every search that has it is never added, and an item it already has is left
 untouched: no field changes and no PDF.
 Idempotent: reuses the collection by name (and stops, writing nothing, if two
 have that name), skips works already in it
 (matched on the "lit-id:" line in each item's Extra field), and brings the
 fields it manages on existing items (type, title, authors, date, DOI, URL,
 abstract, venue, and the lit-* and arXiv lines of Extra) in line with
-included.jsonl, keeping any other field and Extra line the user added, and any
+its shortlist row, keeping any other field and Extra line the user added, and any
 creator who is not an author (editor, translator and so on). A dry run shows
 the old and new value of each field it would change, shortened.
 Where two works are marked as one (merged_into), only one is a target, and neither a
-second item for it nor a change to the later one's item is made.
-An item whose lit-id is not in included.jsonl (a record since merged or
+second item for it nor a change to the later one's item is made. Where several searches
+have such a work, the one item it has in the library follows the row that speaks for it
+across them, tags and PDF included, and keeps its own lit-id.
+An item whose lit-id is on no search's shortlist (a record since merged or
 removed) is reported and left untouched.
 """
 import argparse
@@ -41,7 +49,7 @@ import urllib.parse
 import urllib.request
 from typing import NamedTuple
 
-from shared import shortlist
+from shared import search_definition, shortlist
 from shared.kept_rows import first_of, merged_ids
 from shared.work_identity import norm_doi, published
 
@@ -155,19 +163,21 @@ def managed(w):
     }
 
 
-def to_item(w, coll, reason):
+def to_item(w, coll, tags, reason):
     return {**managed(w), "collections": [coll],
-            "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": reason}]}
+            "tags": [{"tag": t} for t in (*tags, reason)]}
 
 
-def change(item, w):
-    """(item data with the managed fields in line with the work's shortlist row, names of the fields
-    that differ), or None if nothing differs."""
+def change(item, w, tags):
+    """(item data with the managed fields in line with the work's shortlist row and the tags it
+    lacks added, names of the fields that differ), or None if nothing differs."""
     data, want = item["data"], managed(w)
+    held = data.get("tags", [])
+    want["tags"] = held + [{"tag": t} for t in tags if t not in {h["tag"] for h in held}]
     user_extra = [l for l in (data.get("extra") or "").splitlines() if not l.startswith(MANAGED_EXTRA)]
     want["extra"] = "\n".join([want["extra"]] + user_extra)
     want["creators"] = with_authors(data.get("creators", []), want["creators"])
-    differ = [k for k, v in want.items() if data.get(k, [] if k == "creators" else "") != v]
+    differ = [k for k, v in want.items() if data.get(k, [] if k in ("creators", "tags") else "") != v]
     if not differ:
         return None
     # A type change must not carry the old type's venue field.
@@ -197,6 +207,25 @@ def collection_items(coll):
     return have
 
 
+def items_followed(have, combined, merged):
+    """{lit-id of each item to bring in line: the shortlist row it follows}. The rest are left
+    as they are: unknown, excluded, or a second item of a work."""
+    followed = {}
+    for w in combined.works:
+        if shortlist.excluded(w):
+            continue
+        if w["id"] in combined.shared:
+            # One item: under the speaking row's ID, else the first ID, else another of the work's.
+            first = first_of(merged, w["id"])
+            mine = [i for i in have if i in combined.by_id and first_of(merged, i) == first]
+            lid = min(mine, key=lambda i: (i != w["id"], i != first, i), default=None)
+        else:
+            lid = w["id"] if w["id"] in have else None
+        if lid:
+            followed[lid] = w
+    return followed
+
+
 class Change(NamedTuple):
     lid: str
     item: dict  # as read
@@ -218,6 +247,7 @@ class Upload(NamedTuple):
 
 class Plan(NamedTuple):
     collection: str | None  # its key, None if it has to be created
+    tags: dict  # lit-id -> the tags of the searches that have the work
     changes: list[Change]
     new: list[New]
     uploads: list[Upload]
@@ -225,8 +255,13 @@ class Plan(NamedTuple):
 
 
 def plan(d, name):
-    """Read the shortlist and the library and decide what to write. Writes nothing."""
-    works, ones, held = shortlist.read(d), shortlist.one_per_work(d), shortlist.copies(d)
+    """Read the shortlists of every search and the library and decide what to write. Writes nothing."""
+    search_definition.read(d, "tag")  # stop now if this search has no definition
+    combined = shortlist.across_searches(d)
+    by_id, ones = combined.by_id, combined.works
+    held = shortlist.copies(d, ones)
+    tag_of = {s: search_definition.read(s, "tag")["tag"] for s in combined.searches}
+    tags = {lid: list(dict.fromkeys(tag_of[s] for s in found)) for lid, found in combined.held_by.items()}
     targets = []
     for w in ones:
         if shortlist.needs_library_access(w):
@@ -243,20 +278,21 @@ def plan(d, name):
         print("reusing collection", coll)
     have = collection_items(coll) if coll else {}
 
+    merged = merged_ids(d)
+    followed = items_followed(have, combined, merged)
     changes = []
-    by_id = {w["id"]: w for w in works}
-    excluded = {w["id"] for w in works if shortlist.excluded(w)}
-    later = by_id.keys() - {w["id"] for w in ones}
-    left_alone = excluded | later
     for lid, i in have.items():
         if lid not in by_id:
             print(f"unknown lit-id {lid}: item left as is")
-        elif lid in left_alone:
-            print(f"{'excluded' if lid in excluded else 'merged'} work {lid}: item left as is")
-        elif changed := change(i, by_id[lid]):
-            changes.append(Change(lid, i, *changed))
+        elif lid not in followed:
+            print(f"{'excluded' if shortlist.excluded(by_id[lid]) else 'merged'} work {lid}: item left as is")
+        else:
+            w = followed[lid]
+            # A work that only one search has is not retagged: that tag may have been removed by hand.
+            wanted = tags[w["id"]] if w["id"] in combined.shared else []
+            if changed := change(i, {**w, "id": lid}, wanted):
+                changes.append(Change(lid, i, *changed))
 
-    merged = merged_ids(d)
     in_library = {first_of(merged, lid): lid for lid in have}
     new = []
     for w, reason in targets:
@@ -268,8 +304,8 @@ def plan(d, name):
 
     uploads = []
     for lid, i in have.items():
-        pdf = held.get(lid)  # held lists no unknown lit-id
-        if lid in left_alone or not pdf:
+        pdf = held.get(followed[lid]["id"]) if lid in followed else None
+        if not pdf:
             continue
         # A web link is not a PDF, whatever it points at.
         pdfs = [k["data"] for k in every(f"/items/{i['key']}/children")
@@ -285,11 +321,13 @@ def plan(d, name):
         uploads.append(Upload(lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
     uploads += [Upload(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
 
-    return Plan(coll, changes, new, uploads, f"targets={len(targets)} already={len(have)} new={len(new)}")
+    return Plan(coll, tags, changes, new, uploads, f"targets={len(targets)} already={len(have)} new={len(new)}")
 
 
 def shown(field, value):
     """A field's value as the preview gives it. Of the creators, only the authors can change."""
+    if field == "tags":
+        return "; ".join(t["tag"] for t in value or [])
     if field != "creators":
         return value
     return "; ".join(c.get("name") or f"{c.get('firstName', '')} {c.get('lastName', '')}".strip()
@@ -341,7 +379,7 @@ def send(todo, name):
     created = {}  # lit-id -> key of its new item
     for i in range(0, len(todo.new), 50):
         batch = todo.new[i : i + 50]
-        res = call("POST", "/items", [to_item(w, coll, reason) for w, reason in batch])
+        res = call("POST", "/items", [to_item(w, coll, todo.tags[w["id"]], reason) for w, reason in batch])
         for n, why in res.get("failed", {}).items():
             lid = batch[int(n)].work["id"]
             left_out = "".join(f"; {os.path.basename(u.pdf)} not attached" for u in todo.uploads if u.lid == lid)
@@ -361,7 +399,7 @@ def send(todo, name):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Sync a search's shortlist into an Altero collection.")
+    parser = argparse.ArgumentParser(description="Sync the searches' shortlists into an Altero collection.")
     parser.add_argument("search", help="search folder")
     parser.add_argument("collection", help="collection name, created if there is none")
     parser.add_argument("--dry-run", action="store_true", help="list what would be written, and write nothing")

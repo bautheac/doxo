@@ -1,23 +1,37 @@
 """The rows of a file of works that a rerun adds to: works.jsonl, snowball-<round>.jsonl, expand.jsonl.
 
 A work's ID is permanent, so a row is never removed and its number never given again.
-That holds within one file: nothing here gives a work found again in another file or
-search the ID it has there, which docs/adr/0002 asks for. What is stored wins, since it may be a repair made by hand: a run fills the
-blanks, adds to the provenance and prints where what it found differs. When two rows turn
-out to be one work, both stay and the later is marked "merged_into" the first.
+What is stored wins, since it may be a repair made by hand: a run fills the blanks, adds
+to the provenance and prints where what it found differs. When two rows turn out to be one
+work, both stay and the later is marked "merged_into" the first.
+
+The searches in the folders beside this one share its IDs (docs/adr/0002). A work that
+only another search holds comes into this file under the ID it has there, with what is
+stored of it there, and a new work takes the next number that no search has used. The
+files of other searches are only read. Nothing here gives a work the ID it has in another
+file of the same search: there one work can get two IDs, which falls short of ADR 0002.
 
 A DOI, arXiv ID or source ID is evidence that two descriptions are one work. A title is
 weak evidence: it finds a row only where no identifier both carry differs, and it never
-marks two rows as one.
+marks two rows as one. For a work that only another search holds it is weaker still, and
+same_title_elsewhere asks more of it.
 lit_check.py does not use this (docs/adr/0001).
 """
 import glob
+import itertools
 import json
 import os
 import re
+from typing import NamedTuple
 
 from shared.safe_write import write_jsonl
-from shared.work_identity import arxiv_in_doi, norm_doi, title_key, unversioned
+from shared.work_identity import arxiv_in_doi, norm_doi, surnames, title_key, unversioned
+
+# What a work brings with it from another search. Counts and provenance are this run's own.
+FROM_ELSEWHERE = ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract",
+                  "retracted")
+# Where one work has several shortlist rows or screens, the status of the highest rank speaks.
+RANK = {"inc": 2, "unres": 1, "exc": 0}
 
 # How a value is compared with the stored one, where spelling alone is no difference.
 COMPARED_AS = {"doi": norm_doi, "arxiv": unversioned}
@@ -56,12 +70,67 @@ def by_kind(records):
     return kinds
 
 
+def identifiers_differ(ours, theirs):
+    """Whether both sets of records carry some kind of identifier and share no value of it."""
+    ours, theirs = by_kind(ours), by_kind(theirs)
+    return any(not ours[kind] & theirs[kind] for kind in ours.keys() & theirs.keys())
+
+
+def years_of(records):
+    return {r["year"] for r in records if r.get("year")}
+
+
+def people_agree(records, theirs):
+    """Authors, where both sides name any, must have a family name in common. Where one side
+    names none, years more than one apart tell the two apart."""
+    names, their_names = (set().union(*(surnames(r.get("authors")) for r in side)) for side in (records, theirs))
+    if names and their_names:
+        return bool(names & their_names)
+    years, their_years = years_of(records), years_of(theirs)
+    return not (years and their_years) or any(abs(a - b) <= 1 for a in years for b in their_years)
+
+
+def same_title_elsewhere(records, theirs):
+    """Whether a shared title is enough to take records and another search's records for one
+    work. A short title needs the same year and no DOI or arXiv ID on either side. Authors
+    and years must then pass people_agree."""
+    if not any(title_keys(r) for r in records):
+        if any(doi_keys(r) for r in (*records, *theirs)) or not years_of(records) & years_of(theirs):
+            return False
+    return people_agree(records, theirs)
+
+
+def one_work_under_an_id(records, theirs):
+    """Whether the rows two searches hold under one ID are one work. A shared DOI, arXiv ID or
+    source ID says so. A shared title does if people_agree. A short one also needs that the
+    years, where both give any, have one in common, and that the two sides do not both carry
+    a DOI, or both an arXiv ID. Unlike same_title_elsewhere, which decides whether to take an
+    ID, this takes what a row does not say as no evidence against."""
+    if {k for r in records for k in sure_keys(r)} & {k for r in theirs for k in sure_keys(r)}:
+        return True
+    titles = {title_key(r.get("title")) for r in records} & {title_key(r.get("title")) for r in theirs} - {""}
+    if not titles:
+        return False
+    if not any(title_keys({"title": t}) for t in titles):
+        years, their_years = years_of(records), years_of(theirs)
+        if years and their_years and not years & their_years:
+            return False
+        if by_kind(records).keys() & by_kind(theirs).keys() & {"doi", "arxiv"}:
+            return False
+    return people_agree(records, theirs)
+
+
 def blank(value):
     return value is None or value == "" or value == []
 
 
 def number(wid):
     return int(re.search(r"\d+$", wid)[0])
+
+
+def work_id(token):
+    """The ID a screen or title list names. A bare number is a W ID."""
+    return f"W{int(token):04d}" if token.isdigit() else token
 
 
 def first_of(merged, wid):
@@ -78,38 +147,172 @@ def first_work(by_id, merged, wid):
     return by_id.get(first_of(merged, wid)) or by_id[wid]
 
 
-def merged_ids(search):
-    """{ID: the ID it was merged into} over every file of the search."""
-    merged = {}
-    for path in sorted(glob.glob(f"{search}/*.jsonl")):
+def searches(search):
+    """This search folder and the search-* folders beside it, in order of their names."""
+    here = os.path.abspath(search)
+    beside = glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "search-*", ""))
+    others = [p.rstrip(os.sep) for p in beside if p.rstrip(os.sep) != here]
+    return sorted([search, *others], key=lambda p: os.path.basename(os.path.abspath(p)))
+
+
+def file_order(path):
+    """Sort key of a search's files, in the order of the stages that write them."""
+    name = os.path.basename(path)
+    stages = ("works", "snowball-", "hand", "expand")
+    return next((i for i, s in enumerate(stages) if name.startswith(s)), len(stages)), name
+
+
+def rows_with_ids(search):
+    """(file, row) for every row of the search's files that has an ID."""
+    for path in sorted(glob.glob(f"{glob.escape(search)}/*.jsonl"), key=file_order):
         with open(path) as f:
-            merged.update({r["id"]: r["merged_into"] for r in map(json.loads, f) if r.get("merged_into")})
+            for r in map(json.loads, f):
+                if r.get("id"):
+                    yield path, r
+
+
+def merged_ids(search):
+    """{ID: the ID it was merged into} over every file of every search."""
+    merged = {r["id"]: r["merged_into"] for s in searches(search) for _, r in rows_with_ids(s) if r.get("merged_into")}
     return {wid: first_of(merged, wid) for wid in merged}
+
+
+def clash(search, ids):
+    """Why one of ids names two works, or None, as one_work_under_an_id judges. A search
+    whose rows of the ID have neither an identifier nor a title says nothing."""
+    held = {}  # ID -> {search folder's name: its rows there}
+    for s in searches(search):
+        for _, r in rows_with_ids(s):
+            if r["id"] in ids and (sure_keys(r) or title_key(r.get("title"))):
+                held.setdefault(r["id"], {}).setdefault(os.path.basename(os.path.abspath(s)), []).append(r)
+    for wid, by_search in sorted(held.items()):
+        for (a, ours), (b, theirs) in itertools.combinations(by_search.items(), 2):
+            if not one_work_under_an_id(ours, theirs):
+                return f"{wid} names different works in {a} and {b}"
+    return None
+
+
+class Place(NamedTuple):
+    """Sort key of a work among those that could be reused: the lowest is taken."""
+
+    search: str  # name of the earliest search folder that holds it
+    rank: int    # minus the best RANK on that search's shortlist, 1 if it is on none
+    file: tuple  # file_order of the earliest file there
+    number: int  # of its first ID
+
+
+class Elsewhere:
+    """What the other searches hold, by work."""
+
+    def __init__(self, search):
+        merged = merged_ids(search)
+        self.rows = {}    # the work's first ID -> its rows
+        self.place = {}   # the work's first ID -> its Place
+        self.ids = set()  # every ID in use there
+        for s in searches(search):
+            if s == search:
+                continue
+            name, held = os.path.basename(s), list(rows_with_ids(s))
+            shortlisted = {}  # the work's first ID -> minus the best rank among its rows
+            for _, r in held:
+                if r.get("status"):
+                    wid = first_of(merged, r["id"])
+                    shortlisted[wid] = min(-RANK[r["status"]], shortlisted.get(wid, 0))
+            for path, r in held:
+                wid = first_of(merged, r["id"])
+                self.ids.add(r["id"])
+                self.rows.setdefault(wid, []).append(r)
+                place = Place(name, shortlisted.get(wid, 1), file_order(path), number(wid))
+                self.place[wid] = min(place, self.place.get(wid, place))
+
+    def stored(self, wid):
+        """The row a work comes into another search as. A shortlist row, where repairs by hand
+        are likeliest, is taken before the others."""
+        row = {"id": wid}
+        for r in sorted(self.rows[wid], key=lambda r: "status" not in r):
+            row.update({f: r[f] for f in FROM_ELSEWHERE if f in r and blank(row.get(f))})
+        return row
 
 
 class Kept:
     """The rows of one file, found again by their keys.
 
     id_form makes a new ID from its number, keys_of gives the keys of a row and
-    provenance names the list field that says how a work was found.
+    provenance names the list field that says how a work was found. held_here is the rows
+    of this search's other files whose works the stage does not list again: another
+    search's work among them, by ID, by sure key or by title as by_title judges it, is
+    not brought in.
+
+    by_id and by_key also find the other searches' works, which join rows once noted or
+    marked.
     """
 
-    def __init__(self, path, id_form, keys_of, provenance):
+    def __init__(self, path, id_form, keys_of, provenance, held_here=()):
         self.path, self.id_form, self.keys_of, self.provenance = path, id_form, keys_of, provenance
         self.rows, self.by_id, self.by_key = [], {}, {}
+        self.waiting = {}  # ID -> a work of another search that has not joined rows
+        self.only_elsewhere = set()  # IDs that only another search held when this run began
         self.noted = {}  # row ID -> the records this run has put in it
+        self.titled_here = {}  # title -> the rows of held_here that have it
         self.moved = dict.fromkeys(COUNTS, 0)
         if os.path.exists(path):
             with open(path) as f:
                 for line in f:
                     self._hold(json.loads(line))
-        self.last = max((number(i) for i in self.by_id), default=0)
+        search = os.path.dirname(os.path.abspath(path))
+        self.name = os.path.basename(search)
+        self.elsewhere = Elsewhere(search)
+        ours = re.compile(re.escape(id_form.split("{")[0]) + r"\d+")
+        self.last = max((number(i) for i in {*self.by_id, *self.elsewhere.ids} if ours.fullmatch(i)), default=0)
+        self._bring(held_here)
+
+    def _bring(self, held_here):
+        """Make the other searches' works findable here."""
+        def ids_and_sure_keys(rows):
+            return {k for r in rows for k in (r["id"], *sure_keys(r))}
+
+        here = ids_and_sure_keys(held_here)
+        for r in held_here:
+            if title_key(r.get("title")):
+                self.titled_here.setdefault(title_key(r["title"]), []).append(r)
+        for wid, theirs in self.elsewhere.rows.items():
+            row = self.by_id.get(wid)
+            if row is None:
+                if here & ids_and_sure_keys(theirs) or self._titled_here(theirs, theirs):
+                    continue
+                row = self.by_id[wid] = self.waiting[wid] = self.elsewhere.stored(wid)
+                self.only_elsewhere.add(wid)
+            for r in theirs:
+                self.note(row, r, joins=False)
+                self._index(row, self.keys_of(r))
+
+    def _titled_here(self, titled, records):
+        """Whether a row of held_here with a title of titled is one work with records."""
+        return any(not identifiers_differ([ours], records) and same_title_elsewhere([ours], records)
+                   for t in {title_key(r.get("title")) for r in titled} for ours in self.titled_here.get(t, []))
+
+    def _join_rows(self, row):
+        if self.waiting.get(row["id"]) is row:
+            del self.waiting[row["id"]]
+            self.rows.append(row)
+
+    def _index(self, row, keys):
+        for key in keys:
+            held = self.by_key.setdefault(key, [])
+            if row not in held:
+                held.append(row)
+
+    def _place(self, wid):
+        """Sort key: the work of the earlier search first, then the lower number."""
+        if wid in self.only_elsewhere:
+            return self.elsewhere.place[wid]
+        here = Place(self.name, -RANK["inc"], (0, ""), number(wid))
+        return min(here, self.elsewhere.place.get(wid, here))
 
     def _hold(self, row):
         self.rows.append(row)
         self.by_id[row["id"]] = row
-        for key in self.keys_of(row):
-            self.by_key.setdefault(key, []).append(row)
+        self._index(row, self.keys_of(row))
 
     def _merged(self):
         return {r["id"]: r["merged_into"] for r in self.rows if r.get("merged_into") in self.by_id}
@@ -119,28 +322,38 @@ class Kept:
         this file answers for that one."""
         merged = self._merged()
         ids = {first_of(merged, r["id"]) for k in keys for r in self.by_key.get(k, [])}
-        return [self.by_id[i] for i in sorted(ids, key=number)]
+        return [self.by_id[i] for i in sorted(ids, key=self._place)]
 
     def differs(self, work, records):
         """Whether work and records both carry some kind of identifier and share no value of it."""
         merged = self._merged()
-        held = [r for row in self.rows if first_of(merged, row["id"]) == work["id"]
-                for r in (row, *self.noted.get(row["id"], []))]
-        ours, theirs = by_kind(held), by_kind(records)
-        return any(not ours[kind] & theirs[kind] for kind in ours.keys() & theirs.keys())
+        ids = {work["id"], *(i for i in merged if first_of(merged, i) == work["id"])}
+        held = [r for wid in ids for r in (self.by_id[wid], *self.noted.get(wid, []))]
+        return identifiers_differ(held, records)
 
     def by_title(self, keys, records, taken=()):
         """The first work not in taken that holds one of these title keys and differs from
-        records in no identifier, or None."""
-        return next((w for w in self.matching(keys) if w["id"] not in taken and not self.differs(w, records)), None)
+        records in no identifier, or None. A work that only another search holds must also
+        pass same_title_elsewhere. One that has not joined rows is not taken either where a
+        row of held_here is one work with records by the same rules."""
+        for w in self.matching(keys):
+            wid = w["id"]
+            if wid in taken or self.differs(w, records):
+                continue
+            if wid in self.only_elsewhere and not same_title_elsewhere(
+                    records, [*self.elsewhere.rows[wid], *self.noted.get(wid, [])]):
+                continue
+            if wid in self.waiting and self._titled_here(records, records):
+                continue
+            return w
+        return None
 
-    def note(self, row, record):
+    def note(self, row, record, joins=True):
         """Remember that record is of this row, so its identifiers find the row from now on."""
+        if joins:
+            self._join_rows(row)
         self.noted.setdefault(row["id"], []).append(record)
-        for key in sure_keys(record):
-            held = self.by_key.setdefault(key, [])
-            if row not in held:
-                held.append(row)
+        self._index(row, sure_keys(record))
 
     def join(self, keys):
         """The work holding any of keys, or None. Where several do, they are marked as one,
@@ -159,6 +372,7 @@ class Kept:
         for row in later:
             if row.get("merged_into"):  # marked by hand as a work of another file
                 continue
+            self._join_rows(row)
             row["merged_into"] = first["id"]
             self._add_provenance(first, row.get(self.provenance))
             print(f"{row['id']} is the same work as {first['id']}: both kept, {row['id']} marked merged_into")
@@ -194,6 +408,9 @@ class Kept:
                     print(f"{row['id']} {field}: kept {short(row[field])}, found {short(value)}")
 
     def write(self):
+        shared = sum(r["id"] in self.elsewhere.ids for r in self.rows)
+        if shared:
+            print(f"{shared} rows have an ID that another search holds too")
         for field, n in self.moved.items():
             if n:
                 print(f"{field} differs on {n} works: the stored values are kept")

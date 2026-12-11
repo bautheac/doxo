@@ -5,6 +5,7 @@ Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
     'python3 scripts/lit_search.py docs/research/search-2026-12-10'
 
+The queries and years come from <out>/search.toml.
 Optional third argument "source:query" reruns one pair and appends its results.
 
 Writes <out>/records.jsonl (one normalised record per hit) and <out>/hits.tsv
@@ -14,58 +15,18 @@ under http, and the run goes on. Its records, if any, are partial.
 """
 import json, os, sys
 
+from shared import search_definition
 from shared.source_fetch import Failed, require
 from shared.work_identity import arxiv_from, norm_doi
 
 OUT = sys.argv[1]
 PER_QUERY = 50
-FROM_YEAR = 2018
-
+DEFINITION = search_definition.read(OUT, "from_year", "queries")
+FROM_YEAR = DEFINITION["from_year"]
 # Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar),
 # arXiv search_query.
-QUERIES = {
-    "Q1_llm_analyst_report": (
-        '("large language model" OR LLM OR GPT OR "generative AI") AND ("analyst report" OR "equity research" OR "sell-side")',
-        "large language model analyst report generation equity research",
-        '(abs:"large language model" OR abs:LLM OR abs:GPT) AND (abs:"analyst report" OR abs:"equity research" OR abs:"sell-side")',
-    ),
-    "Q2_llm_earnings_call": (
-        '("large language model" OR LLM OR GPT OR ChatGPT) AND ("earnings call" OR "conference call" OR "earnings conference call")',
-        "large language model earnings call transcripts analysis",
-        '(abs:"large language model" OR abs:LLM OR abs:GPT) AND (abs:"earnings call" OR abs:"conference call")',
-    ),
-    "Q3_analyst_discovery_interpretation": (
-        'analyst AND ("information discovery" OR "information interpretation" OR "discovery and interpretation")',
-        "analyst information discovery interpretation roles earnings conference calls",
-        'abs:analyst AND (abs:"information discovery" OR abs:"interpretation")',
-    ),
-    "Q4_llm_context_disclosures": (
-        '("large language model" OR LLM) AND (filings OR "corporate disclosure" OR "10-K" OR "earnings call") AND (context OR "historical" OR temporal OR retrieval)',
-        "LLM financial disclosures historical context temporal evidence retrieval filings",
-        '(abs:"large language model" OR abs:LLM) AND (abs:filings OR abs:disclosure OR abs:"earnings call") AND (abs:context OR abs:temporal OR abs:historical)',
-    ),
-    "Q5_ai_vs_human_analyst": (
-        '("large language model" OR "artificial intelligence" OR AI OR ChatGPT OR GPT-4 OR "multi-agent") AND ("financial analyst" OR "financial analysts" OR "sell-side analyst" OR "professional analyst" OR "professional analysts" OR "analyst forecast" OR "analyst reports")',
-        "can AI match professional financial analysts reports comparison",
-        '(abs:"large language model" OR abs:ChatGPT OR abs:GPT OR abs:AI) AND (abs:"financial analyst" OR abs:"sell-side" OR abs:"professional analysts" OR abs:"analyst forecasts" OR abs:"analyst reports")',
-    ),
-    "Q6_llm_financial_insight_eval": (
-        '("large language model" OR LLM) AND ("financial insight" OR "investment insight" OR "financial analysis") AND (evaluation OR benchmark)',
-        "evaluating LLM generated financial insights benchmark financial analysis",
-        '(abs:"large language model" OR abs:LLM) AND (abs:"financial analysis" OR abs:"investment insight") AND (abs:benchmark OR abs:evaluation)',
-    ),
-    "Q7_llm_agent_earnings_forecast": (
-        '("large language model" OR LLM OR agent OR agents) AND ("earnings forecast" OR "earnings forecasting" OR "earnings prediction" OR "EPS forecast") AND (filings OR transcripts OR "earnings call" OR news)',
-        "LLM agents earnings forecasting filings earnings call transcripts benchmark",
-        '(abs:"large language model" OR abs:LLM OR abs:agent OR abs:agents) AND (abs:"earnings forecasting" OR abs:"earnings forecast" OR abs:"earnings prediction")',
-    ),
-    # Title-field search: catches records with no abstract, which relevance ranking buries.
-    "Q8_title_ai_analyst": (
-        'title:(analyst OR analysts OR "equity research") AND (AI OR LLM OR LLMs OR "language model" OR "language models" OR GPT OR ChatGPT OR "multi-agent" OR "generative")',
-        "AI LLM analyst",
-        '(ti:analyst OR ti:analysts OR ti:"equity research") AND (ti:AI OR ti:LLM OR ti:LLMs OR ti:"language model" OR ti:"language models" OR ti:GPT OR ti:ChatGPT)',
-    ),
-}
+QUERIES = {qid: (q["boolean"], q["plain"], q["arxiv"]) for qid, q in DEFINITION["queries"].items()}
+
 
 def inv_abstract(inv):
     if not inv:
@@ -171,7 +132,6 @@ SOURCES = {"openalex": (openalex, 0), "semanticscholar": (s2, 1), "core": (core,
 
 ONLY = sys.argv[2] if len(sys.argv) > 2 else None
 mode = "a" if ONLY else "w"
-os.makedirs(OUT, exist_ok=True)
 with open(f"{OUT}/records.jsonl", mode) as rec_f, open(f"{OUT}/hits.tsv", mode) as hit_f:
     if not ONLY:
         hit_f.write("source\tquery\thttp\thits_reported\trecords_kept\n")
