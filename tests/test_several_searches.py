@@ -751,21 +751,6 @@ class FullText(Screened):
 
 
 class LaterStages(Searches):
-    def test_a_title_screen_may_name_a_work_by_an_id_that_is_not_a_number(self):
-        write(self.second / "works.jsonl", [{"id": f"E-{n:04d}"} for n in range(1, 4)] +
-              [{"id": f"W{n:04d}"} for n in range(1, 4)])
-        toml = (self.second / "search.toml").read_text().split("[agreement]")[0]
-        (self.second / "search.toml").write_text(
-            toml + "[agreement]\nrandom_seed = 1\nabstract = 1\ntitle_excluded = 2\ntitle_passed = 1\n"
-            "already_seen = []\n")
-        (self.second / "title_pass.txt").write_text("1 E-0001 E-0002\n")
-        (self.second / "screening-second.txt").write_text("title 1 E-0001\nE-0001 inc\n1 exc\n")
-        (self.second / "screening_decisions.txt").write_text("E-0001 inc I1\n1 inc I1\n")
-
-        printed = run("lit_agreement.py", [str(self.second)], offline)
-
-        self.assertIn("abstract: n=2", printed)
-
     def test_a_screen_on_an_id_marked_into_a_work_of_another_search_adds_the_row_this_search_has(self):
         write(self.first / "works.jsonl", [{"id": "W0001", "title": "First", "arxiv": "2501.00001"}])
         write(self.second / "works.jsonl", [

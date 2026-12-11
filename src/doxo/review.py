@@ -3,7 +3,8 @@
 A stage calls `find()` first -- before it opens a data file or asks a source anything -- and takes its
 searches folder, its bibliography path and its library collection from what comes back. None of the
 three is ever a constant of this package or an argument on the command line, which is what lets one
-doxo drive any number of research projects and a mistyped name create no second collection.
+doxo drive any number of research projects and a mistyped name create no second collection. A stage
+that works on one **Search** goes on to name it: `find().search(name)`, the rule of `doxo.search_name`.
 
 `doxo.toml` sits at the root of a research project and is found by walking up from the current folder
 to the filesystem root, the way git finds `.git`. Its paths are relative to itself, so the project works
@@ -20,6 +21,8 @@ import pathlib
 import sys
 import tomllib
 from typing import NamedTuple
+
+from doxo import search_name
 
 CONFIG = "doxo.toml"
 
@@ -45,6 +48,15 @@ class Review(NamedTuple):
     bibliography: pathlib.Path  # the .bib file the bibliography stage writes
     collection: str  # the library collection the sync stage writes to
     format: int  # the data format the Review's files are in
+
+    def search(self, name):
+        """The folder of the **Search** this Review holds under the name `name`.
+
+        Every stage that works on one Search takes that name on the command line and calls this. The
+        rule is `doxo.search_name`'s: a name rather than a path, and a name this Review holds no folder
+        for stops the stage with the Searches it does have listed, before it reads or writes anything.
+        """
+        return search_name.resolve(self.searches, name)
 
 
 def find(start=None):

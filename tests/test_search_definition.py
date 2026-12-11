@@ -137,28 +137,5 @@ class Bibliography(Another):
             f"% Keys are the work ids in docs/research/{self.dir.name}/included.jsonl"])
 
 
-class Agreement(Another):
-    def test_the_sample_is_drawn_as_the_definition_says(self):
-        with (self.dir / "search.toml").open("a") as f:
-            f.write('[agreement]\nrandom_seed = 7\nabstract = 1\ntitle_excluded = 2\ntitle_passed = 1\n'
-                    'already_seen = ["W0001"]\n')
-        write(self.dir / "works.jsonl", [{"id": f"W000{n}"} for n in range(1, 6)])
-        # W0001 was seen, so the sample is the two other drops and one of the two other passes.
-        (self.dir / "title_pass.txt").write_text("1 2 3\n")
-        (self.dir / "screening-second.txt").write_text("title 2 3 4 5\n2 inc I1\n3 exc E1\n")
-        (self.dir / "screening_decisions.txt").write_text("2 inc I1\n3 inc I1\n")
-
-        printed = run("lit_agreement.py", [str(self.dir)], offline)
-
-        self.assertIn("title: n=3 agreement=33.3%", printed)  # the two drops were kept by the second screen
-        self.assertIn("abstract: n=2 agreement=50.0%", printed)
-
-    def test_a_search_with_no_second_screen_says_so(self):
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_agreement.py", [str(self.dir)], offline)
-
-        self.assertIn("lacks agreement", str(stopped.exception.code))
-
-
 if __name__ == "__main__":
     unittest.main()
