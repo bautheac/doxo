@@ -75,5 +75,5 @@ for w in works:
                  lambda m: m[1] + " and ".join(dict.fromkeys(m[2].split(" and "))) + m[3], bib, count=1)
     bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
     entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
-open(OUT, "w").write(f"% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")
+open(OUT, "w").write("% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")
 print(f"{len(entries)} entries; failed: {failed}")
