@@ -7,6 +7,8 @@
     example, then the top 20 for each included work.
   Semantic Scholar references and citations of the seeds OpenAlex lacks.
 
+The query strings and those seeds come from <search dir>/search.toml.
+
 Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
     'python3 scripts/lit_expand.py docs/research/search-2026-12-10'
@@ -17,7 +19,7 @@ shared/kept_rows.py describes, and prints where the sources differ from them.
 """
 import glob, json, os, re, sys
 
-from shared import shortlist
+from shared import search_definition, shortlist
 from shared.kept_rows import Kept, blank, first_work, merged_ids, sure_keys
 from shared.source_fetch import fetch, require, stop_unwritten
 from shared.work_identity import norm_doi, title_key, unversioned
@@ -25,17 +27,10 @@ from shared.work_identity import norm_doi, title_key, unversioned
 D = sys.argv[1]
 S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}
 FIELDS = "title,abstract,year,authors,externalIds,venue"
-MISSING_SEEDS = ["W0035", "W0047", "W1141"]
-QUERIES = {
-    "Q1": "large language model analyst report generation equity research",
-    "Q2": "large language model earnings call transcripts analysis",
-    "Q3": "analyst information discovery interpretation roles earnings conference calls",
-    "Q4": "LLM financial disclosures historical context temporal evidence retrieval filings",
-    "Q5": "can AI match professional financial analysts reports comparison",
-    "Q6": "evaluating LLM generated financial insights benchmark financial analysis",
-    "Q7": "LLM agents earnings forecasting filings earnings call transcripts benchmark",
-    "Q8": "AI LLM analyst",
-}
+DEFINITION = search_definition.read(D, "queries", "semantic_scholar_seeds")
+MISSING_SEEDS = DEFINITION["semantic_scholar_seeds"]
+# The plain string of each query family, under the family's name up to its first "_".
+QUERIES = [(qid.split("_")[0], q["plain"]) for qid, q in DEFINITION["queries"].items()]
 
 
 def get(url, request=require, **kw):
@@ -72,7 +67,7 @@ by_id.update({w["id"]: w for w in included})
 found = []  # (record, route)
 
 for name, prefix in (("ssrn", "10.2139"), ("nber", "10.3386")):
-    for q, text in QUERIES.items():
+    for q, text in QUERIES:
         j = get("https://api.crossref.org/works", params={
             "query.bibliographic": text, "filter": f"prefix:{prefix}", "rows": 50,
             "mailto": os.environ["crossref_mailto"]})

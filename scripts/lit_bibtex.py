@@ -2,6 +2,7 @@
 """Stage 7: export included works (status inc) to BibTeX. DOIs via Crossref content negotiation; arXiv-only works as @misc.
 A work with neither takes its hand-made entry from <search dir>/manual.bib.
 A request that still fails after retries stops the run before <out.bib> is written.
+The head of <out.bib> names the "log" of <search dir>/search.toml, and the search folder beside it.
 
 Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
@@ -9,12 +10,14 @@ Usage:
 """
 import html, os, re, sys
 
-from shared import shortlist
+from shared import search_definition, shortlist
 from shared.safe_write import write_text
 from shared.source_fetch import Failed, fetch, in_path, stop_unwritten
 from shared.work_identity import arxiv_in_doi
 
 D, OUT = sys.argv[1], sys.argv[2]
+LOG = search_definition.read(D, "log")["log"]
+FOLDER = os.path.join(os.path.dirname(LOG), os.path.basename(os.path.abspath(D)))
 RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
 
 
@@ -85,5 +88,6 @@ for w in works:
                  lambda m: m[1] + " and ".join(dict.fromkeys(m[2].split(" and "))) + m[3], bib, count=1)
     bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
     entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
-write_text(OUT, "% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")
+head = f"% Included set of the literature search logged in {LOG}\n% Keys are the work ids in {FOLDER}/included.jsonl\n\n"
+write_text(OUT, head + "\n\n".join(entries) + "\n")
 print(f"{len(entries)} entries; failed: {failed}")

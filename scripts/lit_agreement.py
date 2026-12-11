@@ -2,14 +2,18 @@
 """Compare the second screening sample with the first screen.
 
 Usage: python3 scripts/lit_agreement.py <search dir>
-Reads screening-second.txt, title_pass.txt and screening_decisions.txt. Prints
+Reads screening-second.txt, title_pass.txt, screening_decisions.txt and the
+[agreement] table of search.toml, which says how the sample was drawn. Prints
 percentage agreement and Cohen's kappa for the title and abstract screens, then
-every disagreement. The title sample is every sampled title: 100 drawn from the
-first screen's exclusions and 30 from its passes.
+every disagreement. The title sample is every sampled title: some drawn from the
+first screen's exclusions and some from its passes.
 """
 import json, random, sys
 
+from shared import search_definition
+
 D = sys.argv[1]
+SAMPLE = search_definition.read(D, "agreement")["agreement"]
 wid = lambda n: f"W{int(n):04d}"
 
 
@@ -33,12 +37,12 @@ first_abs = {wid(r[0]): r[1:] for r in rows("screening_decisions.txt")}
 
 # Rows marked merged_into stay in: they were works when the sample was drawn.
 works = {w["id"] for w in map(json.loads, open(f"{D}/works.jsonl"))}
-# IDs named in the log were already visible to the second screener, so were not sampled.
-seen = {wid(n) for n in "6 19 58 106 128 131 148 157 166 543 742 783 828 829 838 839 902 932 1008 1098 1141 1179 1184 1 35 47".split()}
-rng = random.Random(20261210)
+# IDs already visible to the second screener were not sampled.
+seen = set(SAMPLE["already_seen"])
+rng = random.Random(SAMPLE["random_seed"])
 passed = sorted(first_title - seen)
-rng.sample(passed, 50)  # the abstract sample was drawn first
-sample = rng.sample(sorted(works - first_title - seen), 100) + rng.sample(passed, 30)
+rng.sample(passed, SAMPLE["abstract"])  # the abstract sample was drawn first
+sample = rng.sample(sorted(works - first_title - seen), SAMPLE["title_excluded"]) + rng.sample(passed, SAMPLE["title_passed"])
 
 title = [(i in first_title, i in title_keep) for i in sample]
 po, k = kappa(title)

@@ -16,7 +16,30 @@ Each script's header holds its usage line. This file holds what the headers cann
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
-Stages share the modules in `shared/`. `shared/work_identity.py` owns how titles, DOIs and arXiv IDs are normalised, and published or preprint; compare through it. `shared/kept_rows.py` owns what a rerun of steps 2 to 4 does with the rows already there, and who gets which ID. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `shared/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `lit_check.py` reads the file with its own code on purpose ([ADR 0001](../docs/adr/0001-checker-reads-the-bibliography-itself.md)). `shared/safe_write.py` replaces a file whole, so an interrupted write leaves the old one.
+## The search definition
+
+`<search dir>/search.toml` holds what is particular to one search. `docs/research/search-2026-12-10/search.toml` is the example to copy.
+
+| Key | What it is | Read by |
+| --- | --- | --- |
+| `[queries.<name>]` | One query family: `boolean`, `plain` and `arxiv` strings. `lit_expand.py` records the part of `<name>` before the first `_`, so give each family its own | `lit_search.py`, `lit_expand.py` (`plain`) |
+| `from_year` | The seed search asks for nothing published earlier | `lit_search.py` |
+| `semantic_scholar_seeds` | IDs of seed works that OpenAlex lacks, or `[]` | `lit_expand.py` |
+| `tag` | Tag on each library item the sync creates. A later change does not retag items already there | `lit_altero.py` |
+| `log` | Path of the search log, named at the head of the bibliography | `lit_bibtex.py` |
+| `[agreement]` | How the second screener's sample was drawn. Add it once there is one | `lit_agreement.py` |
+
+## Starting a new search
+
+1. Make `docs/research/search-<date>/` and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year` and the queries, set `semantic_scholar_seeds = []`, and delete `[agreement]`.
+2. Run steps 1 and 2 above, then screen by hand into `screening_decisions.txt`.
+3. Write the included IDs to `seeds-1.txt` and run step 3. Put any seed it prints as unresolved in OpenAlex into `semantic_scholar_seeds`. The topic rule in `lit_snowball.py` (`TOPIC`, `AI`, `ROLE`) is written for the current research question: a search on another question needs its own.
+4. Run step 5, `lit_add.py`, **before** step 4: `lit_expand.py` reads `included.jsonl`, which only `lit_add.py` creates.
+5. Run step 4, screen, and run step 5 again. Then go on from step 6.
+
+Searches do not yet share IDs or outputs ([ADR 0002](../docs/adr/0002-one-id-space-across-searches.md)): a new folder numbers its works from `W0001` again. Until that is built, run neither step 8 nor step 9 on a second search. Step 8 would replace `references.bib` with that search's works alone, and step 9 would take its `W0001` for the first search's library item and overwrite it.
+
+Stages share the modules in `shared/`. `shared/work_identity.py` owns how titles, DOIs and arXiv IDs are normalised, and published or preprint; compare through it. `shared/kept_rows.py` owns what a rerun of steps 2 to 4 does with the rows already there, and who gets which ID. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `shared/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `lit_check.py` reads the file with its own code on purpose ([ADR 0001](../docs/adr/0001-checker-reads-the-bibliography-itself.md)). `shared/safe_write.py` replaces a file whole, so an interrupted write leaves the old one. `shared/search_definition.py` reads `search.toml`.
 
 When a request still fails after retries (`lit_versions.py` tries each download only once):
 
@@ -29,7 +52,7 @@ After changing `included.jsonl`, run steps 8 and 9, then update the counts in th
 ## Data rules
 
 - Work IDs (`W####`, `S<round>-####`, `E-####`, `H-####`) are permanent. Screening files, seed lists, PDF names and Altero items refer to them.
-- `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl` and `manual.bib` are written by hand. `works.jsonl`, `snowball-*.jsonl`, `expand.jsonl` and `included.jsonl` also carry hand repairs.
+- `search.toml`, `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl` and `manual.bib` are written by hand. `works.jsonl`, `snowball-*.jsonl`, `expand.jsonl` and `included.jsonl` also carry hand repairs.
 - A rerun of `lit_dedupe.py`, `lit_snowball.py` or `lit_expand.py` keeps every row and ID. A stored value wins; the run fills blanks, adds to `found_by` or `via`, and prints each value that differs. To take the new value, edit the row. A value you blank is filled again.
 - A rerun finds a row again by DOI, arXiv ID or source ID, or by title where no identifier that both carry differs. A repair that leaves neither gets that work a second row on the next run. So does another version of a work that has identifiers of its own and only the title in common.
 - Only a DOI, arXiv ID or source ID marks two rows as one, never a title. `lit_dedupe.py` still takes the records of one long title together as one work, whatever else differs, unless identifiers find them earlier rows of their own.

@@ -110,7 +110,8 @@ def check(root):
     problems, included = [], {}
     for search in sorted(glob.glob(f"{research}/search-*/")):
         search = search.rstrip("/")
-        found = rows(f"{search}/included.jsonl")
+        shortlist = f"{search}/included.jsonl"
+        found = rows(shortlist) if os.path.exists(shortlist) else []  # a new search has none yet
         for wid, ids in repeated((w["id"], w["id"]) for w in found):
             problems.append(f"included.jsonl: ID {wid} appears {len(ids)} times")
         stands_for = standing_rows(search, found)

@@ -5,7 +5,7 @@ Usage (keys come from SOPS, never printed):
     'python3 scripts/lit_altero.py docs/research/search-2026-12-10 "Digital Financial Analyst" --dry-run'
 
 --dry-run lists what would be created, changed and attached, and writes nothing.
-Drop it to write.
+Drop it to write. A new item is tagged with the "tag" of <dir>/search.toml.
 
 Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
 has no PDF yet, so the PDF syncs to Zotero Desktop. A link to a web page is not a
@@ -41,7 +41,7 @@ import urllib.parse
 import urllib.request
 from typing import NamedTuple
 
-from shared import shortlist
+from shared import search_definition, shortlist
 from shared.kept_rows import first_of, merged_ids
 from shared.work_identity import norm_doi, published
 
@@ -155,9 +155,9 @@ def managed(w):
     }
 
 
-def to_item(w, coll, reason):
+def to_item(w, coll, tag, reason):
     return {**managed(w), "collections": [coll],
-            "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": reason}]}
+            "tags": [{"tag": tag}, {"tag": reason}]}
 
 
 def change(item, w):
@@ -218,6 +218,7 @@ class Upload(NamedTuple):
 
 class Plan(NamedTuple):
     collection: str | None  # its key, None if it has to be created
+    tag: str  # the search's, for a new item
     changes: list[Change]
     new: list[New]
     uploads: list[Upload]
@@ -226,6 +227,7 @@ class Plan(NamedTuple):
 
 def plan(d, name):
     """Read the shortlist and the library and decide what to write. Writes nothing."""
+    tag = search_definition.read(d, "tag")["tag"]
     works, ones, held = shortlist.read(d), shortlist.one_per_work(d), shortlist.copies(d)
     targets = []
     for w in ones:
@@ -285,7 +287,7 @@ def plan(d, name):
         uploads.append(Upload(lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
     uploads += [Upload(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
 
-    return Plan(coll, changes, new, uploads, f"targets={len(targets)} already={len(have)} new={len(new)}")
+    return Plan(coll, tag, changes, new, uploads, f"targets={len(targets)} already={len(have)} new={len(new)}")
 
 
 def shown(field, value):
@@ -341,7 +343,7 @@ def send(todo, name):
     created = {}  # lit-id -> key of its new item
     for i in range(0, len(todo.new), 50):
         batch = todo.new[i : i + 50]
-        res = call("POST", "/items", [to_item(w, coll, reason) for w, reason in batch])
+        res = call("POST", "/items", [to_item(w, coll, todo.tag, reason) for w, reason in batch])
         for n, why in res.get("failed", {}).items():
             lid = batch[int(n)].work["id"]
             left_out = "".join(f"; {os.path.basename(u.pdf)} not attached" for u in todo.uploads if u.lid == lid)
