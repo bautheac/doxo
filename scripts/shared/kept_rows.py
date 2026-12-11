@@ -14,7 +14,7 @@ file of the same search: there one work can get two IDs, which falls short of AD
 A DOI, arXiv ID or source ID is evidence that two descriptions are one work. A title is
 weak evidence: it finds a row only where no identifier both carry differs, and it never
 marks two rows as one. For a work that only another search holds it is weaker still, and
-Kept.by_title asks more of it.
+same_title_elsewhere asks more of it.
 lit_check.py does not use this (docs/adr/0001).
 """
 import glob
@@ -68,6 +68,27 @@ def by_kind(records):
         kind, value = key.split(":", 1)
         kinds.setdefault(kind, set()).add(value)
     return kinds
+
+
+def identifiers_differ(ours, theirs):
+    """Whether both sets of records carry some kind of identifier and share no value of it."""
+    ours, theirs = by_kind(ours), by_kind(theirs)
+    return any(not ours[kind] & theirs[kind] for kind in ours.keys() & theirs.keys())
+
+
+def same_title_elsewhere(records, theirs):
+    """Whether a shared title is enough to take records and another search's records for one
+    work. A short title needs the same year and no DOI or arXiv ID on either side. Authors,
+    where both sides name any, must have a family name in common; where one side names none,
+    years more than one apart tell the two apart."""
+    years, their_years = ({r["year"] for r in side if r.get("year")} for side in (records, theirs))
+    if not any(title_keys(r) for r in records):
+        if any(doi_keys(r) for r in (*records, *theirs)) or not years & their_years:
+            return False
+    names, their_names = (set().union(*(surnames(r.get("authors")) for r in side)) for side in (records, theirs))
+    if names and their_names:
+        return bool(names & their_names)
+    return not (years and their_years) or any(abs(a - b) <= 1 for a in years for b in their_years)
 
 
 def blank(value):
@@ -193,7 +214,8 @@ class Kept:
     id_form makes a new ID from its number, keys_of gives the keys of a row and
     provenance names the list field that says how a work was found. held_here is the rows
     of this search's other files whose works the stage does not list again: another
-    search's work among them is not brought in.
+    search's work among them, by ID, by sure key or by title as by_title judges it, is
+    not brought in.
 
     by_id and by_key also find the other searches' works, which join rows once noted or
     marked.
@@ -205,6 +227,7 @@ class Kept:
         self.waiting = {}  # ID -> a work of another search that has not joined rows
         self.only_elsewhere = set()  # IDs that only another search held when this run began
         self.noted = {}  # row ID -> the records this run has put in it
+        self.titled_here = {}  # title -> the rows of held_here that have it
         self.moved = dict.fromkeys(COUNTS, 0)
         if os.path.exists(path):
             with open(path) as f:
@@ -219,20 +242,28 @@ class Kept:
 
     def _bring(self, held_here):
         """Make the other searches' works findable here."""
-        def keys_naming(rows):
-            return {k for r in rows for k in (r["id"], *sure_keys(r), *title_keys(r))}
+        def ids_and_sure_keys(rows):
+            return {k for r in rows for k in (r["id"], *sure_keys(r))}
 
-        here = keys_naming(held_here)
+        here = ids_and_sure_keys(held_here)
+        for r in held_here:
+            if title_key(r.get("title")):
+                self.titled_here.setdefault(title_key(r["title"]), []).append(r)
         for wid, theirs in self.elsewhere.rows.items():
             row = self.by_id.get(wid)
             if row is None:
-                if here & keys_naming(theirs):
+                if here & ids_and_sure_keys(theirs) or self._titled_here(theirs, theirs):
                     continue
                 row = self.by_id[wid] = self.waiting[wid] = self.elsewhere.stored(wid)
                 self.only_elsewhere.add(wid)
             for r in theirs:
                 self.note(row, r, joins=False)
                 self._index(row, self.keys_of(r))
+
+    def _titled_here(self, titled, records):
+        """Whether a row of held_here with a title of titled is one work with records."""
+        return any(not identifiers_differ([ours], records) and same_title_elsewhere([ours], records)
+                   for t in {title_key(r.get("title")) for r in titled} for ours in self.titled_here.get(t, []))
 
     def _join_rows(self, row):
         if self.waiting.get(row["id"]) is row:
@@ -272,30 +303,24 @@ class Kept:
         merged = self._merged()
         ids = {work["id"], *(i for i in merged if first_of(merged, i) == work["id"])}
         held = [r for wid in ids for r in (self.by_id[wid], *self.noted.get(wid, []))]
-        ours, theirs = by_kind(held), by_kind(records)
-        return any(not ours[kind] & theirs[kind] for kind in ours.keys() & theirs.keys())
+        return identifiers_differ(held, records)
 
     def by_title(self, keys, records, taken=()):
         """The first work not in taken that holds one of these title keys and differs from
         records in no identifier, or None. A work that only another search holds must also
-        pass _same_title_elsewhere."""
-        return next((w for w in self.matching(keys) if w["id"] not in taken and not self.differs(w, records)
-                     and (w["id"] not in self.only_elsewhere or self._same_title_elsewhere(w["id"], records))), None)
-
-    def _same_title_elsewhere(self, wid, records):
-        """Whether a shared title is enough to take records for another search's work. A short
-        title needs the same year and no DOI or arXiv ID on either side. Authors, where both
-        sides name any, must have a family name in common; where one side names none, years
-        more than one apart tell the two apart."""
-        theirs = [*self.elsewhere.rows[wid], *self.noted.get(wid, [])]
-        years, their_years = ({r["year"] for r in side if r.get("year")} for side in (records, theirs))
-        if not any(title_keys(r) for r in records):
-            if any(doi_keys(r) for r in (*records, *theirs)) or not years & their_years:
-                return False
-        names, their_names = (set().union(*(surnames(r.get("authors")) for r in side)) for side in (records, theirs))
-        if names and their_names:
-            return bool(names & their_names)
-        return not (years and their_years) or any(abs(a - b) <= 1 for a in years for b in their_years)
+        pass same_title_elsewhere. One that has not joined rows is not taken either where a
+        row of held_here is one work with records by the same rules."""
+        for w in self.matching(keys):
+            wid = w["id"]
+            if wid in taken or self.differs(w, records):
+                continue
+            if wid in self.only_elsewhere and not same_title_elsewhere(
+                    records, [*self.elsewhere.rows[wid], *self.noted.get(wid, [])]):
+                continue
+            if wid in self.waiting and self._titled_here(records, records):
+                continue
+            return w
+        return None
 
     def note(self, row, record, joins=True):
         """Remember that record is of this row, so its identifiers find the row from now on."""

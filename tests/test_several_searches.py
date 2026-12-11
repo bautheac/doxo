@@ -275,6 +275,60 @@ class TitleAlone(Searches):
         self.assertEqual(sorted(rows(self.second / "snowball-1.jsonl")), ["S1-0001"])
 
 
+class SharedTitle(Searches):
+    """The first search holds W0001 with a DOI. The second already holds another paper of
+    the same title, with a DOI of its own."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.first / "works.jsonl", [{"id": "W0001", "title": KNOWN, "doi": "10.2139/x", "arxiv": None}])
+        write(self.second / "works.jsonl", [
+            {"id": "W0002", "title": "Seed", "openalex": "WSEED2", "doi": None, "arxiv": None},
+            {"id": "W0003", "title": KNOWN, "doi": "10.2139/y", "arxiv": None}])
+        write(self.second / "included.jsonl", [])
+
+    def expand(self, doi):
+        def serve(request):
+            if request.url.endswith("api.crossref.org/works"):
+                ssrn = request.params["filter"] == "prefix:10.2139"
+                return Response({"message": {"items": [{"title": [KNOWN], "DOI": doi}] if ssrn else []}})
+            if request.url.endswith("/paper/batch"):
+                return Response([])
+            if request.url.endswith("/papers/"):
+                return Response({"recommendedPapers": []})
+            return Response({}, 404)
+
+        toml = self.second / "search.toml"
+        toml.write_text(toml.read_text().replace('["W0035", "W0047", "W1141"]', "[]"))
+        run("lit_expand.py", [str(self.second)], serve)
+        return {i: r["doi"] for i, r in rows(self.second / "expand.jsonl").items()}
+
+    def snowball(self, **candidate):
+        (self.second / "seeds-1.txt").write_text("W0002\n")
+
+        def serve(request):
+            if request.url.endswith("/works/WSEED2"):
+                return Response({"referenced_works": ["WNEW"]})
+            if request.params["filter"].startswith("cites:"):
+                return Response({"results": [], "meta": {}})
+            return Response({"results": [{"id": "WNEW", "title": KNOWN, **candidate}]})
+
+        run("lit_snowball.py", [str(self.second), "1", str(self.second / "seeds-1.txt")], serve)
+        return {i: r["doi"] for i, r in rows(self.second / "snowball-1.jsonl").items()}
+
+    def test_expansion_lists_the_first_search_s_paper_under_its_id(self):
+        self.assertEqual(self.expand("10.2139/x"), {"W0001": "10.2139/x"})
+
+    def test_snowballing_lists_the_first_search_s_paper_under_its_id(self):
+        self.assertEqual(self.snowball(doi="10.2139/x"), {"W0001": "10.2139/x"})
+
+    def test_expansion_does_not_list_the_paper_the_second_search_holds(self):
+        self.assertEqual(self.expand("10.2139/y"), {})
+
+    def test_a_candidate_that_only_the_title_tells_is_taken_for_the_one_held_here(self):
+        self.assertEqual(self.snowball(), {})
+
+
 def preprint(n):
     """A record whose work needs no request to be added or exported."""
     return record(n, doi=None, arxiv=f"2501.0000{n}", abstract="An abstract.")
