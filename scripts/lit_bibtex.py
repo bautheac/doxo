@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Stage 7: export included works (status inc) to BibTeX. DOIs via Crossref content negotiation; arXiv-only works as @misc.
-A work with neither takes its hand-made entry from <search dir>/manual.bib.
+One bibliography holds the included works of every search: <search dir> and the search-*
+folders beside it. A work with neither DOI nor arXiv ID takes its hand-made entry from a
+search's manual.bib, the earliest that has one.
 A request that still fails after retries stops the run before <out.bib> is written.
-The head of <out.bib> names the "log" of <search dir>/search.toml, and the search folder beside it.
+The head of <out.bib> names the "log" of each search.toml, and each search folder beside it.
 
 Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
@@ -16,8 +18,7 @@ from shared.source_fetch import Failed, fetch, in_path, stop_unwritten
 from shared.work_identity import arxiv_in_doi
 
 D, OUT = sys.argv[1], sys.argv[2]
-LOG = search_definition.read(D, "log")["log"]
-FOLDER = os.path.join(os.path.dirname(LOG), os.path.basename(os.path.abspath(D)))
+search_definition.read(D, "log")  # stop now if this search has no definition
 RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
 
 
@@ -46,13 +47,21 @@ def clean_fields(bib):
     return "".join(out) + bib[i:]
 
 
+combined = shortlist.across_searches(D)
+works = [w for w in combined.works if shortlist.included(w)]
+logs, keys_in = [], []
+for search in combined.searches:
+    log = search_definition.read(search, "log")["log"]
+    logs.append(log)
+    keys_in.append(os.path.join(os.path.dirname(log), os.path.basename(os.path.abspath(search)), "included.jsonl"))
+
 manual = {}
-if os.path.exists(f"{D}/manual.bib"):
-    for block in re.split(r"^(?=% (?:W|S\d-|H-|E-)\d+$)", open(f"{D}/manual.bib").read(), flags=re.M):
-        m = re.match(r"% (\S+)\n(@.*)", block, re.S)
-        if m:
-            manual[m[1]] = m[2].strip()
-works = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
+for search in reversed(combined.searches):  # so that the earliest search's entry stays
+    if os.path.exists(f"{search}/manual.bib"):
+        for block in re.split(r"^(?=% (?:W|S\d-|H-|E-)\d+$)", open(f"{search}/manual.bib").read(), flags=re.M):
+            m = re.match(r"% (\S+)\n(@.*)", block, re.S)
+            if m:
+                manual[m[1]] = m[2].strip()
 entries, failed = [], []
 for w in works:
     doi = w.get("doi")
@@ -88,6 +97,7 @@ for w in works:
                  lambda m: m[1] + " and ".join(dict.fromkeys(m[2].split(" and "))) + m[3], bib, count=1)
     bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
     entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
-head = f"% Included set of the literature search logged in {LOG}\n% Keys are the work ids in {FOLDER}/included.jsonl\n\n"
+searched = "search" if len(logs) == 1 else "searches"
+head = f"% Included set of the literature {searched} logged in {', '.join(logs)}\n% Keys are the work ids in {', '.join(keys_in)}\n\n"
 write_text(OUT, head + "\n\n".join(entries) + "\n")
 print(f"{len(entries)} entries; failed: {failed}")

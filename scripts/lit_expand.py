@@ -132,7 +132,8 @@ def any_title_key(w):
 
 # Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
 # even when a source stops returning one or a later search finds the same work.
-rows = Kept(f"{D}/expand.jsonl", "E-{:04d}", lambda w: sure_keys(w) + any_title_key(w), "via")
+rows = Kept(f"{D}/expand.jsonl", "E-{:04d}", lambda w: sure_keys(w) + any_title_key(w), "via",
+            held_here=[w for w in known if "id" in w])
 row_of, added = {}, set()  # position in found -> ID of its row; IDs new in this run
 # Records that an identifier finds an earlier row for go first, so that a title is
 # weighed against every identifier the row has.

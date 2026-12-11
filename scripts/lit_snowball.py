@@ -76,7 +76,8 @@ for sid in seed_ids:
 
 # Every earlier candidate of this round stays, under its ID: screening files, seed lists,
 # PDFs and Altero items refer to it.
-round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: sure_keys(w) + title_keys(w), "via")
+round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: sure_keys(w) + title_keys(w), "via",
+                  held_here=known.values())
 held_oa = {w.get("openalex") for w in round_rows.rows}
 cand = {k: v for k, v in cand.items() if k not in known_oa or k in held_oa}
 

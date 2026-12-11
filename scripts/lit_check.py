@@ -3,17 +3,20 @@
 
 Usage: python3 scripts/lit_check.py [repo root]
 Checks, for docs/research/search-*/ and docs/research/references.bib:
-  - IDs are unique in included.jsonl, and so are the DOIs and titles of included works.
-    Rows that merged_into makes one work count once: the first work's row if there is one.
-    No other row of it is included while that one is not
-  - references.bib holds exactly the included works, with the same inclusion codes
+  - IDs are unique in each included.jsonl. Rows that merged_into, in any search, makes one
+    work count once: the first work's row if there is one. No other row of it is included
+    in the same search while that one is not
+  - over all searches, the DOIs and titles of included works are unique
+  - an ID that two searches hold is one work: its rows share a DOI, arXiv ID, source ID or title
+  - references.bib holds exactly the included works of every search, with the inclusion
+    codes of the earliest search that includes each
   - under each marker line there is one entry, keyed to that work, with the same
     first author as included.jsonl
-  - every ID in a screening or seed file has a record. An excluded hand-search hit
+  - every ID in a screening or seed file has a record in its search. An excluded hand-search hit
     may instead carry its title and arXiv ID on the decision line
 Prints one line per problem and exits 1 if there is any.
 """
-import collections, glob, json, os, re, sys, unicodedata
+import collections, glob, itertools, json, os, re, sys, unicodedata
 
 
 def rows(path):
@@ -40,24 +43,41 @@ def repeated(pairs):
     return [(v, ids) for v, ids in held.items() if len(ids) > 1]
 
 
-def standing_rows(search, found):
+def first(into, wid):
+    seen = set()
+    while wid in into and wid not in seen:
+        seen.add(wid)
+        wid = into[wid]
+    return wid
+
+
+def standing_rows(into, found):
     """{shortlist ID: the ID of the row that stands for its work}."""
-    into = {r["id"]: r["merged_into"] for path in glob.glob(f"{search}/*.jsonl")
-            for r in rows(path) if r.get("merged_into")}
-
-    def first(wid):
-        seen = set()
-        while wid in into and wid not in seen:
-            seen.add(wid)
-            wid = into[wid]
-        return wid
-
     chosen = {}  # the work's first ID -> the ID of its row
     for w in found:
-        work = first(w["id"])
+        work = first(into, w["id"])
         if work not in chosen or w["id"] == work:
             chosen[work] = w["id"]
-    return {w["id"]: chosen[first(w["id"])] for w in found}
+    return {w["id"]: chosen[first(into, w["id"])] for w in found}
+
+
+def marks(r):
+    """What tells which paper a row is: its identifiers and its title."""
+    doi, arxiv = (r.get("doi") or "").lower().split("doi.org/")[-1], r.get("arxiv") or ""
+    if doi.startswith("10.48550/arxiv."):
+        doi, arxiv = "", arxiv or doi[len("10.48550/arxiv."):]
+    found = {("doi", doi), ("arxiv", re.sub(r"v\d+$", "", arxiv)), ("title", letters(r.get("title"))),
+             ("openalex", r.get("openalex")), ("s2", r.get("s2"))}
+    return {(kind, value) for kind, value in found if value}
+
+
+def clashes(held):
+    """An ID two searches hold for different works. held is {ID: {search name: marks}}."""
+    for wid, by_search in sorted(held.items()):
+        named = [(name, found) for name, found in by_search.items() if found]
+        for (a, ours), (b, theirs) in itertools.combinations(named, 2):
+            if not ours & theirs:
+                yield f"{wid} names different works in {a} and {b}"
 
 
 def bib_entries(path):
@@ -107,32 +127,40 @@ def screened_ids(search):
 
 def check(root):
     research = os.path.join(root, "docs/research")
-    problems, included = [], {}
-    for search in sorted(glob.glob(f"{research}/search-*/")):
-        search = search.rstrip("/")
+    problems, included = [], {}  # included: the work's first ID -> its row
+    searches = [s.rstrip("/") for s in sorted(glob.glob(f"{research}/search-*/"))]
+    records = {s: [r for path in glob.glob(f"{s}/*.jsonl") for r in rows(path) if "id" in r] for s in searches}
+    into = {r["id"]: r["merged_into"] for s in searches for r in records[s] if r.get("merged_into")}
+    held = {}
+    for search in searches:
+        for r in records[search]:
+            held.setdefault(r["id"], {}).setdefault(os.path.basename(search), set()).update(marks(r))
+    problems += clashes(held)
+    for search in searches:
         shortlist = f"{search}/included.jsonl"
         found = rows(shortlist) if os.path.exists(shortlist) else []  # a new search has none yet
         for wid, ids in repeated((w["id"], w["id"]) for w in found):
             problems.append(f"included.jsonl: ID {wid} appears {len(ids)} times")
-        stands_for = standing_rows(search, found)
+        stands_for = standing_rows(into, found)
         status = {w["id"]: w["status"] for w in found}
         for w in found:
             other = stands_for[w["id"]]
             if w["status"] == "inc" and status[other] != "inc":
                 problems.append(f"included.jsonl: {w['id']} is included but is the same work as {other}, which is not")
-        inc = [w for w in found if w["status"] == "inc" and stands_for[w["id"]] == w["id"]]
-        for doi, ids in repeated((w["id"], (w.get("doi") or "").lower()) for w in inc):
-            problems.append(f"included.jsonl: {', '.join(ids)} share DOI {doi}")
-        for _, ids in repeated((w["id"], letters(w.get("title"))) for w in inc):
-            problems.append(f"included.jsonl: {', '.join(ids)} share a title")
-        included.update({w["id"]: w for w in inc})
+        for w in found:
+            if w["status"] == "inc" and stands_for[w["id"]] == w["id"]:
+                included.setdefault(first(into, w["id"]), w)
 
-        known = {w["id"] for w in found}
-        for path in glob.glob(f"{search}/*.jsonl"):
-            known |= {w["id"] for w in rows(path) if "id" in w}
+        known = {r["id"] for r in records[search]}
         for name, wid in screened_ids(search):
             if wid not in known:
                 problems.append(f"{name}: {wid} has no record")
+
+    for doi, ids in repeated((w["id"], (w.get("doi") or "").lower()) for w in included.values()):
+        problems.append(f"included.jsonl: {', '.join(ids)} share DOI {doi}")
+    for _, ids in repeated((w["id"], letters(w.get("title"))) for w in included.values()):
+        problems.append(f"included.jsonl: {', '.join(ids)} share a title")
+    included = {w["id"]: w for w in included.values()}
 
     above, blocks = bib_entries(f"{research}/references.bib")
     if re.search(r"^@\w+\{", above, re.M):

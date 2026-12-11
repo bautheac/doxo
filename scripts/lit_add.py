@@ -8,7 +8,8 @@ and screening-extra.txt, in that order: a later line on a work replaces an earli
 screening-second.txt is the agreement sample and is not read. Metadata comes from works.jsonl
 (W ids), snowball-*.jsonl (S ids), hand.jsonl (H ids) and expand.jsonl (E ids). A search
 need not have all of these files. Existing rows are never changed. A decision on a work
-marked merged_into another counts for the first, which alone gets a row. Where the IDs of one
+marked merged_into another counts for the first, which alone gets a row (if only another
+search has the first, the row keeps the ID screened). Where the IDs of one
 work were screened differently, "inc" wins over "unres" and that over "exc", whatever the order,
 and the difference is printed. Access routes are looked up for the new rows alone, as
 lit_access.py does it.
@@ -21,7 +22,7 @@ Usage:
 import glob, json, os, sys
 
 from shared import shortlist
-from shared.kept_rows import first_of, merged_ids
+from shared.kept_rows import RANK, first_of, merged_ids
 from shared.open_copy import look_up
 from shared.source_fetch import stop_unwritten
 
@@ -54,7 +55,6 @@ for name in ("screening_decisions.txt", *snowball, *LATER):
 
 # IDs marked as one work give it one decision. Between them "inc" wins over "unres" and
 # that over "exc", which on a second ID often only says "duplicate".
-RANK = {"inc": 2, "unres": 1}
 merged = merged_ids(D)
 judged = {}  # the work's first id -> (the id screened, its decision)
 for wid, said in decisions.items():
@@ -68,8 +68,10 @@ for wid, said in decisions.items():
         judged[first] = (wid, said)
 
 have = {first_of(merged, wid) for wid in shortlist.ids(D)}
-new = [shortlist.new_row(wid, decision, code, meta[wid], f"Added after the first run ({name})." if name in LATER else None)
-       for wid, (_, (decision, code, name)) in judged.items() if decision in ("inc", "unres") and wid not in have]
+# The first ID of a work may be one that only another search has: the row then takes the ID screened.
+new = [shortlist.new_row(rid, decision, code, meta[rid], f"Added after the first run ({name})." if name in LATER else None)
+       for wid, (screened, (decision, code, name)) in judged.items() if decision in ("inc", "unres") and wid not in have
+       for rid in [wid if wid in meta else screened]]
 if not new:
     sys.exit("nothing to add")
 uncoded = [w["id"] for w in new if not w["code"]]

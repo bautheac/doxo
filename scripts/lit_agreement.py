@@ -14,7 +14,7 @@ from shared import search_definition
 
 D = sys.argv[1]
 SAMPLE = search_definition.read(D, "agreement")["agreement"]
-wid = lambda n: f"W{int(n):04d}"
+wid = lambda n: f"W{int(n):04d}" if n.isdigit() else n  # a work another search numbered keeps its ID
 
 
 def rows(name):

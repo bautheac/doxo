@@ -190,7 +190,9 @@ class SearchDir(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.dir = pathlib.Path(tmp.name)
+        # Folders named search-* beside it are searches too, so it gets a parent of its own.
+        self.dir = pathlib.Path(tmp.name, "search-under-test")
+        self.dir.mkdir()
         shutil.copy(DEFINITION, self.dir)
 
     def assert_stops(self, script, args, serve, path, *named):
