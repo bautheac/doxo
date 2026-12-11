@@ -35,6 +35,7 @@ STAGES = (
     ("dedupe", "dedupe", "merge one Search's records into works, keeping every earlier row, its ID and its values"),
     ("snowball", "snowball", "run one snowball round of one Search through OpenAlex citations, keeping every earlier candidate, its ID and its values"),
     ("expand", "expand", "look up the sources the earlier stages left out of one Search, keeping every earlier row, its ID and its values"),
+    ("add", "add", "append the works one Search's screens judge eligible to its shortlist, creating that shortlist for a new Search"),
     ("agreement", "agreement", "report how far one Search's second screener agrees with the first screen"),
     ("check", "check", "check that the committed search data of the Review agrees with itself"),
 )

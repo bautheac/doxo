@@ -458,17 +458,26 @@ class SeedSearch(unittest.TestCase):
         self.assertEqual((self.dir / "hits.tsv").read_text().splitlines()[:-1], hits.splitlines())
 
 
-class Adding(SearchDir):
+class Adding(unittest.TestCase):
+    """`doxo add` on a Review: a rerun adds the new works and leaves the earlier rows as written."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_rerun_adds_new_works_and_leaves_earlier_rows_as_written(self):
         write(self.dir / "works.jsonl", [{"id": f"W000{n}", "title": f"Title {n}", "arxiv": f"2501.0000{n}"}
                                          for n in (1, 2)])
         (self.dir / "screening_decisions.txt").write_text("1 inc I1\n")
-        run("lit_add.py", [str(self.dir)], offline)
+        run_doxo(["add", self.SEARCH], self.review.root, offline)
         edited = (self.dir / "included.jsonl").read_text().replace("Title 1", "Repaired by hand")
         (self.dir / "included.jsonl").write_text(edited)
 
         (self.dir / "screening_decisions.txt").write_text("1 exc E1\n2 inc I1\n")
-        run("lit_add.py", [str(self.dir)], offline)
+        run_doxo(["add", self.SEARCH], self.review.root, offline)
 
         after = (self.dir / "included.jsonl").read_text()
         self.assertTrue(after.startswith(edited))

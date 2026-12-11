@@ -350,7 +350,7 @@ class Screened(Searches):
     def shortlist(self, folder, screen, *records):
         self.merge(folder, *records)
         (folder / "screening_decisions.txt").write_text(screen)
-        run("lit_add.py", [str(folder)], offline)
+        run_doxo(["add", folder.name], self.root, offline)
 
     def run_second(self, screen="2 inc I1\n3 inc I1\n"):
         self.shortlist(self.second, screen, preprint(2), preprint(3))
@@ -524,10 +524,10 @@ class SharedTitleUnderOneId(Screened):
 
         (self.second / "included.jsonl").unlink()
         (self.second / "screening-extra.txt").write_text("H-0001 inc I1\n")
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_add.py", [str(self.second)], offline)
+        printed, code = run_doxo(["add", self.second.name], self.root, offline)
 
-        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
         self.assertFalse((self.second / "included.jsonl").exists())
 
     def test_a_clash_under_an_id_merged_into_a_listed_work_stops_the_export(self):
@@ -671,7 +671,7 @@ class AccessRoutes(Screened):
     def test_adding_the_work_to_another_search_takes_the_route_and_asks_nothing(self):
         (self.second / "screening_decisions.txt").write_text("1 inc I1\n")
 
-        run("lit_add.py", [str(self.second)], offline)
+        run_doxo(["add", self.second.name], self.root, offline)
 
         self.assertEqual(self.route(), ("ACL Anthology", "https://example.org/1.pdf"))
 
@@ -699,7 +699,7 @@ class Disagreements(Screened):
         self.merge(self.second, preprint(1))
         (self.second / "screening_decisions.txt").write_text("1 inc I1\n")
 
-        printed = run("lit_add.py", [str(self.second)], offline)
+        printed = run_doxo(["add", self.second.name], self.root, offline).printed
 
         self.assertIn("W0001: excluded in search-2026-12-10, inc here: it counts as inc", printed)
 
@@ -707,7 +707,7 @@ class Disagreements(Screened):
         self.merge(self.second, preprint(1), preprint(3))
         (self.second / "screening_decisions.txt").write_text("1 exc E1\n3 inc I1\n")
 
-        printed = run("lit_add.py", [str(self.second)], offline)
+        printed = run_doxo(["add", self.second.name], self.root, offline).printed
 
         self.assertIn("W0001: inc in search-2026-12-10, excluded here: it counts as inc", printed)
 
@@ -758,7 +758,7 @@ class LaterStages(Searches):
             {"id": "W0002", "title": "Second", "arxiv": "2501.00002", "merged_into": "W0001"}])
         (self.second / "screening_decisions.txt").write_text("2 inc I1\n")
 
-        run("lit_add.py", [str(self.second)], offline)
+        run_doxo(["add", self.second.name], self.root, offline)
 
         self.assertEqual([(w["id"], w["title"]) for w in rows(self.second / "included.jsonl").values()],
                          [("W0002", "Second")])
