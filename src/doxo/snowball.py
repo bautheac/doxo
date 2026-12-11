@@ -1,0 +1,160 @@
+"""One snowball round of one **Search** through OpenAlex: backward references and forward citations.
+
+`doxo snowball <search> <round> <seed file>` asks OpenAlex for the works the seeds cite and the works
+that cite them. The seed file holds one work id per line (e.g. W0018), taken from works.jsonl or an
+earlier round's snowball file; it stays a path to a file. Writes `<search>/snowball-<round>.jsonl`
+with every new candidate, tagged by whether it passes the topic rule used before manual screening: the
+[topic_rule] of the Search's own search.toml. The round number keeps rounds comparable: it names the
+file and every ID in it.
+A request that still fails after retries stops the run before that file is written.
+A rerun of a round keeps every earlier row, its ID and its stored values, as src/doxo/kept_rows.py
+describes, and prints where OpenAlex differs from them.
+Asks OpenAlex with the openalex_api_key variable, and never prints a key.
+"""
+import argparse, json, os
+
+from doxo import search_definition
+from doxo.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
+from doxo.review import find
+from doxo.source_fetch import fetch, in_path, require, stop_unwritten
+from doxo.work_identity import norm_doi, title_key
+
+
+def main(argv):
+    """Run one snowball round of the Search named, in the Review of the current folder."""
+    parser = argparse.ArgumentParser(
+        prog="doxo snowball",
+        description="Run one snowball round through OpenAlex: the works the seeds cite and the works that "
+                    "cite them. Reads one work id per line from <seed file>, taken from works.jsonl or an "
+                    "earlier round's snowball file, and writes <search>/snowball-<round>.jsonl with every "
+                    "new candidate, tagged by whether it passes the topic rule used before manual "
+                    "screening: the [topic_rule] of the Search's own search.toml. A rerun of a round keeps "
+                    "every earlier row, its ID and its stored values, and prints where OpenAlex differs "
+                    "from them. A request that still fails after retries stops the run before that file "
+                    "is written. Never prints a key.",
+    )
+    parser.add_argument("search", metavar="<search>",
+                        help="name of the Search folder inside the Review's searches folder, "
+                             "such as search-2026-12-10; not a path")
+    parser.add_argument("round", metavar="<round>",
+                        help="the round number, such as 2; names snowball-<round>.jsonl and the S<round>- "
+                             "ids in it, so rounds stay comparable")
+    parser.add_argument("seed_file", metavar="<seed file>",
+                        help="path to a file of one work id per line, such as search-2026-12-10/"
+                             "seeds-2.txt, taken from works.jsonl or an earlier round's snowball file; "
+                             "blank lines and lines starting with # are ignored")
+    args = parser.parse_args(argv)
+    D = find().search(args.search)  # find() first: a bad format or name stops before any read
+    ROUND, SEEDS = args.round, args.seed_file
+    KEY = os.environ["openalex_api_key"]
+    TOPIC, AI, ROLE = search_definition.topic_rule(D)  # stop now if this search has none
+
+    known = {}
+    for path in [f"{D}/works.jsonl"] + [f"{D}/snowball-{r}.jsonl" for r in range(1, int(ROUND))]:
+        for l in open(path):
+            w = json.loads(l)
+            known[w["id"]] = w
+    seed_ids = [l.split()[0] for l in open(SEEDS) if l.strip() and not l.startswith("#")]
+
+    def oa(path, request=require, **params):
+        """The JSON answer. request=fetch where OpenAlex may not have the work: that
+        gives None. A request that still fails stops the run before anything is
+        written, so a partial round never replaces a full one."""
+        with stop_unwritten(f"{D}/snowball-{ROUND}.jsonl", on=path):
+            r = request(f"https://api.openalex.org/{path}", params={**params, "api_key": KEY})
+            return r and r.json()
+
+    def resolve(w):
+        if w.get("openalex"):
+            return w["openalex"]
+        if w.get("doi"):
+            j = oa(f"works/doi:{in_path(w['doi'])}", fetch, select="id")
+            if j:
+                return j["id"].rsplit("/", 1)[-1]
+        if w.get("arxiv"):
+            j = oa("works", filter=f"locations.landing_page_url:https://arxiv.org/abs/{w['arxiv']}", select="id")
+            if j["results"]:
+                return j["results"][0]["id"].rsplit("/", 1)[-1]
+        return None
+
+    known_oa = {w.get("openalex") for w in known.values()} - {None}
+    known_doi = {norm_doi(w.get("doi")) for w in known.values()} - {None}
+    known_t = {title_key(w.get("title")) for w in known.values()}
+
+    cand = {}  # openalex id -> set of (direction, seed)
+    unresolved = []
+    merged = merged_ids(D)
+    for sid in seed_ids:
+        w = first_work(known, merged, sid)
+        oid = resolve(w)
+        if not oid:
+            unresolved.append(sid)
+            continue
+        for ref in oa(f"works/{oid}", select="referenced_works").get("referenced_works") or []:
+            cand.setdefault(ref.rsplit("/", 1)[-1], set()).add(f"back:{sid}")
+        cursor = "*"
+        while cursor:
+            j = oa("works", filter=f"cites:{oid}", select="id", **{"per-page": 200, "cursor": cursor})
+            for c in j["results"]:
+                cand.setdefault(c["id"].rsplit("/", 1)[-1], set()).add(f"fwd:{sid}")
+            cursor = j.get("meta", {}).get("next_cursor") if j["results"] else None
+
+    # Every earlier candidate of this round stays, under its ID: screening files, seed lists,
+    # PDFs and Altero items refer to it.
+    round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: sure_keys(w) + title_keys(w), "via",
+                      held_here=known.values())
+    held_oa = {w.get("openalex") for w in round_rows.rows}
+    cand = {k: v for k, v in cand.items() if k not in known_oa or k in held_oa}
+
+    ids = list(cand)
+    out = []
+    for i in range(0, len(ids), 50):
+        j = oa("works", filter="openalex_id:" + "|".join(ids[i:i + 50]), **{"per-page": 50},
+               select="id,title,publication_year,doi,abstract_inverted_index,primary_location,type,cited_by_count,is_retracted,authorships")
+        for w in j["results"]:
+            inv = w.get("abstract_inverted_index") or {}
+            pos = {p: t for t, ps in inv.items() for p in ps}
+            abstract = " ".join(pos[p] for p in sorted(pos))
+            doi = norm_doi(w.get("doi"))
+            title = w.get("title") or ""
+            text = f"{title} {abstract}"
+            oid = w["id"].rsplit("/", 1)[-1]
+            out.append(dict(
+                openalex=oid, title=title, year=w.get("publication_year"), doi=doi,
+                authors=[a["author"]["display_name"] for a in w.get("authorships") or []],
+                venue=((w.get("primary_location") or {}).get("source") or {}).get("display_name"),
+                type=w.get("type"), cited_by=w.get("cited_by_count"), retracted=w.get("is_retracted"),
+                abstract=abstract[:3000], via=sorted(cand[oid]),
+                passes_rule=bool(TOPIC.search(text) and (AI.search(text) or ROLE.search(text))),
+            ))
+
+    # A candidate is an earlier row if it has that row's OpenAlex ID or DOI. Those are
+    # matched first, so that a title alone cannot take a row from its own candidate.
+    taken, unmatched, new = set(), [], []
+
+    def put(row, c):
+        taken.add(row["id"])
+        round_rows.fill(row, c)
+        round_rows.note(row, c)
+
+    for c in out:
+        row = round_rows.join(sure_keys(c))
+        if row:
+            put(row, c)
+        else:
+            unmatched.append(c)
+    for c in unmatched:
+        row = round_rows.by_title(title_keys(c), [c], taken)
+        if row:
+            put(row, c)
+        elif not ((c["doi"] and c["doi"] in known_doi) or title_key(c["title"]) in known_t):
+            new.append(c)
+    for c in sorted(new, key=lambda w: (not w["passes_rule"], -len(w["via"]))):
+        round_rows.new(c)
+    for c in new:  # two new candidates can be one work
+        round_rows.join(sure_keys(c))
+    round_rows.write()
+    works = round_rows.works()
+    print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); "
+          f"candidates {len(works)}, new {sum(c in works for c in new)}; "
+          f"pass topic rule {sum(w['passes_rule'] for w in works)}")

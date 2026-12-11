@@ -7,7 +7,7 @@ import json, unittest
 
 from doxo.check import check
 from doxo.review import find
-from fake_network import REVIEW_CONFIG, Library, Response, SearchDir, offline, review_toml, run, work, write
+from fake_network import REVIEW_CONFIG, Library, Response, SearchDir, offline, review_toml, run, run_doxo, throwaway_review, work, write
 
 TITLE = "Analyst reports written by large language models"
 OTHER = "What the preprint of that same paper was called"
@@ -208,17 +208,20 @@ class Seeds(Merged):
     """A seed list may name the later ID: the first work's record is what is looked up."""
 
     def test_snowball(self):
-        write(self.dir / "works.jsonl", [
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "works.jsonl", [
             {"id": "W0001", "title": "Seed", "openalex": "WFIRST", "doi": None},
             {"id": "W0002", "title": "Seed as a preprint", "openalex": None, "doi": None, "merged_into": "W0001"}])
-        (self.dir / "seeds-1.txt").write_text("W0002\n")
+        (search / "seeds-1.txt").write_text("W0002\n")
         asked = []
 
         def serve(request):
             asked.append(request.url.rsplit("/", 1)[-1])
             return Response({"results": [], "meta": {}})
 
-        printed = run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        printed = run_doxo(["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root,
+                           serve).printed
 
         self.assertIn("WFIRST", asked)
         self.assertIn("unresolved in OpenAlex: []", printed)
@@ -247,12 +250,14 @@ class Seeds(Merged):
 
 class SeedMergedElsewhere(Merged):
     def test_a_seed_marked_as_one_with_a_work_the_round_does_not_read_is_still_looked_up(self):
-        write(self.dir / "works.jsonl",
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "works.jsonl",
               [{"id": "W0001", "title": "Seed", "openalex": "WSEED", "doi": None, "merged_into": "E-0001"}])
-        (self.dir / "seeds-1.txt").write_text("W0001\n")
+        (search / "seeds-1.txt").write_text("W0001\n")
 
-        printed = run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")],
-                      lambda request: Response({"results": [], "meta": {}}))
+        printed = run_doxo(["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root,
+                           lambda request: Response({"results": [], "meta": {}})).printed
 
         self.assertIn("unresolved in OpenAlex: []", printed)
 

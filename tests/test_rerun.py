@@ -173,7 +173,11 @@ class Dedupe(unittest.TestCase):
         self.assertIn("works 1, new 1;", printed)
 
 
-class Snowball(SearchDir):
+class Snowball(unittest.TestCase):
+    """`doxo snowball` on a Review: a rerun keeps snowball-1.jsonl's rows, IDs and stored values."""
+
+    SEARCH = "search-2026-12-10"
+
     def openalex(self, references, status=200):
         def serve(request):
             url, params = request.url, request.params
@@ -186,10 +190,11 @@ class Snowball(SearchDir):
         return serve
 
     def snowball(self, serve):
-        run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        return run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root, serve)
 
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED", "doi": None}])
         (self.dir / "seeds-1.txt").write_text("W0001\n")
 
@@ -205,9 +210,10 @@ class Snowball(SearchDir):
     def test_failed_request_leaves_the_round_untouched(self):
         self.snowball(self.openalex(["W10"]))
         before = (self.dir / "snowball-1.jsonl").read_text()
-        with self.assertRaises(SystemExit):
-            self.snowball(self.openalex([], status=500))
 
+        printed, code = self.snowball(self.openalex([], status=500))
+
+        self.assertEqual(code, 1, printed)
         self.assertEqual((self.dir / "snowball-1.jsonl").read_text(), before)
 
 
@@ -222,7 +228,8 @@ class Snowball(SearchDir):
                 return Response({"results": [], "meta": {}})
             return Response({"results": [works[i] for i in request.params["filter"].split(":", 1)[1].split("|")]})
 
-        return run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        return run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root,
+                        serve).printed
 
     def candidates(self):
         return rows(self.dir / "snowball-1.jsonl")
@@ -262,7 +269,7 @@ class Snowball(SearchDir):
                 return Response({"results": [], "meta": {}})
             return Response({"results": [{"id": "W10", "title": "A sufficiently long candidate title, W10"}]})
 
-        run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root, serve)
 
         self.assertEqual({i: c["via"] for i, c in self.candidates().items()},
                          {"S1-0001": ["back:W0001", "back:W0002"]})
