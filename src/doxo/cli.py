@@ -29,7 +29,9 @@ PURPOSE = "Run a repeatable literature search of one Review: one subcommand per 
 # Rows of (subcommand, module in this package, the line `doxo --help` shows for it), in stage
 # order: search, dedupe, snowball, expand, add, access, versions, inbox, bibliography, sync,
 # check, agreement. A stage ticket adds one row and its module; see the docstring.
-STAGES = ()
+STAGES = (
+    ("check", "check", "check that the committed search data of the Review agrees with itself"),
+)
 
 
 def stage_module(name):

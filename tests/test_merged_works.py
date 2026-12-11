@@ -3,12 +3,11 @@
 W0002 is marked merged into W0001 in works.jsonl. Each test runs a whole stage on a
 throwaway search folder, with the network faked.
 """
-import json, pathlib, sys, unittest
+import json, unittest
 
-from fake_network import Library, Response, SearchDir, offline, run, work, write
-
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
-from lit_check import check  # noqa: E402
+from doxo.check import check
+from doxo.review import find
+from fake_network import REVIEW_CONFIG, Library, Response, SearchDir, offline, review_toml, run, work, write
 
 TITLE = "Analyst reports written by large language models"
 OTHER = "What the preprint of that same paper was called"
@@ -263,11 +262,12 @@ class Check(Merged):
         root = self.dir / "repo"
         search = root / "docs/research/search-x"
         search.mkdir(parents=True)
+        (root / "doxo.toml").write_text(review_toml(REVIEW_CONFIG))
         (search / "works.jsonl").write_text((self.dir / "works.jsonl").read_text())
         write(search / "included.jsonl", works)
         (root / "docs/research/references.bib").write_text("".join(
             f"% {w} I1\n@misc{{{w},\n  author = {{Ada Lovelace}}\n}}\n" for w in marked))
-        return check(str(root))[0]
+        return check(find(root))[0]
 
     def test_the_bibliography_needs_no_entry_for_the_later_row(self):
         self.assertEqual(self.problems(first(), later(doi="10.1/w0001")), [])

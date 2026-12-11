@@ -1,7 +1,7 @@
 """What identifies a work: how its title, DOI and arXiv ID are read, and published or preprint.
 
-The one place for these rules, so that every stage agrees. lit_check.py does not use it
-(docs/adr/0001).
+The one place for these rules, so that every stage agrees. `doxo check` does not use
+them, on purpose (docs/adr/0001).
 """
 import re
 import unicodedata
