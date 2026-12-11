@@ -13,23 +13,7 @@ def dropped(request):
     raise ConnectionResetError(f"while reading {request.url} {request.params}")
 
 
-class Stops(SearchDir):
-    """For stages that rewrite a committed file."""
-
-    def assert_stops(self, script, args, serve, path, *named):
-        """The stage exits, leaves path as it was and names what failed, without keys."""
-        before = path.read_text() if path.exists() else None
-        with self.assertRaises(SystemExit) as stopped:
-            run(script, args, serve)
-        self.assertEqual(path.read_text() if path.exists() else None, before)
-        message = str(stopped.exception.code)
-        for expected in (*named, path.name, "not written"):
-            self.assertIn(expected, message)
-        for secret in ENV.values():
-            self.assertNotIn(secret, message)
-
-
-class Dedupe(Stops):
+class Dedupe(SearchDir):
     def setUp(self):
         super().setUp()
         write(self.dir / "records.jsonl", [{"source": "mcp", "query": "Q1", "title": "A paper", "arxiv": "2501.00001"}])
@@ -45,7 +29,7 @@ class Dedupe(Stops):
         self.merge_stops(lambda request: Response("<html>Down for maintenance</html>"))
 
 
-class Snowball(Stops):
+class Snowball(SearchDir):
     def setUp(self):
         super().setUp()
         write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": None, "doi": "10.1/seed"}])
@@ -63,7 +47,7 @@ class Snowball(Stops):
         self.round_stops(dropped, "ConnectionResetError")
 
 
-class Expand(Stops):
+class Expand(SearchDir):
     def setUp(self):
         super().setUp()
         write(self.dir / "works.jsonl",
@@ -115,7 +99,7 @@ class Expand(Stops):
         self.assertIn("W0035 references: 0", printed)
 
 
-class Authors(Stops):
+class Authors(SearchDir):
     SIX, SEVEN = list("ABCDEF"), list("ABCDEFG")
 
     def setUp(self):
@@ -172,9 +156,9 @@ def seed_sources(**faults):
 
 
 class Search(SearchDir):
-    def search(self, serve, *only):
+    def search(self, serve):
         """hits.tsv as {(source, query family): (http, hits_reported, records_kept)}"""
-        self.printed = run("lit_search.py", [str(self.dir), *only], serve)
+        self.printed = run("lit_search.py", [str(self.dir)], serve)
         rows = [l.split("\t") for l in (self.dir / "hits.tsv").read_text().splitlines()]
         return {(r[0], r[1].split("_")[0]): tuple(r[2:]) for r in rows if r[0] != "source"}
 

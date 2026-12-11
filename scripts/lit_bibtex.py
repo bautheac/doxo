@@ -9,7 +9,7 @@ Usage:
 """
 import html, json, os, re, sys
 
-from shared.source_fetch import Failed, fetch, in_path
+from shared.source_fetch import Failed, fetch, in_path, stop_unwritten
 
 D, OUT = sys.argv[1], sys.argv[2]
 RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
@@ -54,15 +54,13 @@ for w in works:
         w["arxiv"], doi = w.get("arxiv") or doi.split("arxiv.", 1)[1], None
     bib = None
     if doi:
-        try:
+        with stop_unwritten(OUT, on=w["id"]):
             r = fetch(f"https://api.crossref.org/works/{in_path(doi)}/transform/application/x-bibtex",
                       params={"mailto": os.environ["crossref_mailto"]})
             if r:
                 bib = r.text.strip()
                 if not bib.startswith("@"):
                     raise Failed(r.source, "answer is not a BibTeX entry")
-        except Failed as e:
-            sys.exit(f"{e} on {w['id']}; {OUT} not written")
     if not bib and (w.get("arxiv") or doi):
         authors = " and ".join(w.get("authors") or []) or "Unknown"
         url = f"https://arxiv.org/abs/{w['arxiv']}" if w.get("arxiv") else f"https://doi.org/{doi}"

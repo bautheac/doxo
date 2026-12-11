@@ -13,7 +13,7 @@ Usage:
 import glob, html, json, sys
 
 from shared.open_copy import look_up
-from shared.source_fetch import Failed
+from shared.source_fetch import stop_unwritten
 
 D = sys.argv[1]
 KEEP = ["title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted"]
@@ -47,10 +47,8 @@ if not new:
     sys.exit("nothing to add")
 
 for w in new:
-    try:
+    with stop_unwritten(f"{D}/included.jsonl", on=w["id"]):
         look_up(w)
-    except Failed as e:
-        sys.exit(f"{e} on {w['id']}; {D}/included.jsonl not written")
     # a hand record may already name its open copy
     if w["access_route"] == "none found" and meta[w["id"]].get("oa_url"):
         w["access_route"], w["oa_url"] = meta[w["id"]]["access_route"], meta[w["id"]]["oa_url"]

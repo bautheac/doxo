@@ -10,15 +10,15 @@ Each script's header holds its usage line. This file holds what the headers cann
 4. `lit_expand.py`: sources the earlier stages left out, then screen by hand
 5. `lit_add.py`: append the later includes to `included.jsonl`
 6. `lit_access.py`: open-access routes
-7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both use `lit_match.py`)
+7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both use `lit_match.py`, as does `shared/open_copy.py`)
 8. `lit_bibtex.py <search dir> docs/research/references.bib`
 9. `lit_altero.py <search dir> "Digital Financial Analyst"`
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
-Modules that stages share are in `shared/`. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests.
+Stages share modules: `lit_match.py`, and those in `shared/`. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests.
 
-When a request still fails after retries:
+When a request still fails after retries (`lit_versions.py` tries each download only once):
 
 - `lit_dedupe.py`, `lit_snowball.py`, `lit_expand.py`, `lit_authors.py`, `lit_bibtex.py`, `lit_access.py` and `lit_add.py` stop and write nothing.
 - `lit_search.py` goes on and puts `failed:<status or error>` in the `http` column of `hits.tsv`. Records kept for that row are partial; rerun that `source:query`.

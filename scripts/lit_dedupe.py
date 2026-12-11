@@ -8,7 +8,7 @@ A request that still fails after retries stops the run before works.jsonl is wri
 """
 import glob, json, re, sys
 
-from shared.source_fetch import Failed, require
+from shared.source_fetch import require, stop_unwritten
 
 D = sys.argv[1]
 recs = [json.loads(l) for p in sorted(glob.glob(f"{D}/records*.jsonl")) for l in open(p)]
@@ -78,11 +78,9 @@ missing = [w for w in works if w["arxiv"] and not all(w.get(f) for f in ARXIV_FI
 ns = {"a": "http://www.w3.org/2005/Atom"}
 for i in range(0, len(missing), 50):
     batch = missing[i:i + 50]
-    try:
+    with stop_unwritten(f"{D}/works.jsonl"):
         feed = require("https://export.arxiv.org/api/query",
                        params={"id_list": ",".join(w["arxiv"] for w in batch), "max_results": 50}).atom()
-    except Failed as e:
-        sys.exit(f"{e}; {D}/works.jsonl not written")
     for e in feed.findall("a:entry", ns):
         aid = re.search(r"(\d{4}\.\d{4,5})", e.findtext("a:id", namespaces=ns)).group(1)
         for w in batch:

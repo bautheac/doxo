@@ -9,8 +9,10 @@ log; one that does nothing stops before it writes. A Failed names the source and
 status only, never a URL, parameter or header, which can hold a key. A redirect
 to another host, or off HTTPS, takes none of the caller's headers with it.
 """
+import contextlib
 import http.client
 import json
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -35,7 +37,18 @@ class Failed(Exception):
 
     def __init__(self, source, status):
         self.source, self.status = source, status
+        # True if asking again could go better: no HTTP answer, 429 or a server error.
+        self.transient = not isinstance(status, int) or status == 429 or status >= 500
         super().__init__(f"{source} failed: {f'HTTP {status}' if isinstance(status, int) else status}")
+
+
+@contextlib.contextmanager
+def stop_unwritten(path, on=None):
+    """For a stage that stops on a Failed: exit saying what failed, on what, and that path was not written."""
+    try:
+        yield
+    except Failed as e:
+        sys.exit(f"{e}{f' on {on}' if on else ''}; {path} not written")
 
 
 class Answer:
@@ -94,7 +107,7 @@ def check(url):
     raise ValueError("bad url")  # without the URL, which can hold a key
 
 
-def named(url):
+def source_and_pause(url):
     """(name of the source at url, seconds to wait after a request to it)"""
     host = urllib.parse.urlsplit(url).hostname
     return SOURCES.get(host, (host, 0))
@@ -104,7 +117,7 @@ def require(url, **request):
     """fetch() for a request that has no honest "not found": there a 404 is a failure."""
     answer = fetch(url, **request)
     if answer is None:
-        raise Failed(named(url)[0], 404)
+        raise Failed(source_and_pause(url)[0], 404)
     return answer
 
 
@@ -119,7 +132,7 @@ def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True,
     outcome.
     """
     check(url)
-    source, pause = named(url)
+    source, pause = source_and_pause(url)
     url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%")  # download links can hold spaces
     if params:
         url += "?" + urllib.parse.urlencode(params)
@@ -150,6 +163,7 @@ def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True,
         time.sleep(pause)
         if status == 404:
             return None
-        if isinstance(status, int) and status != 429 and status < 500:
+        failure = Failed(source, status)
+        if not failure.transient:
             break
-    raise Failed(source, status)
+    raise failure

@@ -81,7 +81,7 @@ def fetch_pdf(url, work):
     except ValueError:
         return "bad url"
     except Failed as e:
-        if isinstance(e.status, int) and e.status < 500 and e.status != 429:
+        if not e.transient:
             return f"http {e.status}"  # the host answered: not for us
         raise
     if r is None:

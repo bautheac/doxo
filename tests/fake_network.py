@@ -1,9 +1,10 @@
 """Run a whole stage offline, with the network faked.
 
 serve(request) answers every request a stage makes and returns a Response. It may
-raise OSError to stand for a dropped connection. Both ways of making requests are
-faked: urllib below its redirect and error handling, so those run for real, and
-the `requests` module. A stage's subprocesses are not reached.
+raise OSError to stand for a dropped connection. urllib, which every stage uses, is
+faked below its redirect and error handling, so those run for real. Importing
+`requests` fails, so that it cannot reach the live network. A stage's subprocesses
+are not reached.
 
 pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
 """
@@ -21,12 +22,11 @@ ENV = {name: f"SECRET-{name}" for name in (
 class Request:
     """url has no query string; params holds it, as strings. body is bytes or None."""
 
-    def __init__(self, method, url, params=None, headers=None, body=None):
+    def __init__(self, method, url, headers=None, body=None):
         parts = urllib.parse.urlsplit(url)
         self.method, self.body, self.headers = method.upper(), body, dict(headers or {})
         self.url = urllib.parse.urlunsplit(parts._replace(query=""))
         self.params = dict(urllib.parse.parse_qsl(parts.query))
-        self.params.update({k: str(v) for k, v in (params or {}).items()})
 
 
 class Response:
@@ -37,13 +37,6 @@ class Response:
             body = json.dumps(body)
         self.content = body.encode() if isinstance(body, str) else body
         self.status_code, self.headers = status, headers or {}
-
-    @property
-    def text(self):
-        return self.content.decode()
-
-    def json(self):
-        return json.loads(self.content)
 
 
 def offline(request):
@@ -67,28 +60,11 @@ def run(script, args, serve):
         raw.msg = ""
         return raw
 
-    def request(method, url, **kw):
-        body = json.dumps(kw["json"]).encode() if "json" in kw else None
-        return serve(Request(method, url, kw.get("params"), kw.get("headers"), body))
-
-    class Session:
-        def __init__(self):
-            self.headers = {}
-
-        def get(self, url, **kw):
-            return request("get", url, **kw)
-
-        def request(self, method, url, **kw):
-            return request(method, url, **kw)
-
-    requests = types.ModuleType("requests")
-    requests.Session = Session
-    requests.get = lambda url, **kw: request("get", url, **kw)
     pypdf = types.ModuleType("pypdf")
     pypdf.PdfReader = PdfReader
     printed = io.StringIO()
     # patch.dict also forgets the modules a run imports, so each run starts afresh.
-    with mock.patch.dict(sys.modules, {"requests": requests, "pypdf": pypdf}), mock.patch.dict(os.environ, ENV), \
+    with mock.patch.dict(sys.modules, {"requests": None, "pypdf": pypdf}), mock.patch.dict(os.environ, ENV), \
          mock.patch.object(urllib.request.HTTPSHandler, "https_open", urllib_open), \
          mock.patch.object(urllib.request.HTTPHandler, "http_open", urllib_open), \
          mock.patch.object(sys, "argv", [script, *args]), mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]), \
@@ -101,6 +77,12 @@ def write(path, rows):
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 
+def work(wid, **extra):
+    """An included work, as a row of included.jsonl."""
+    return {"id": wid, "status": "inc", "code": "I1", "title": f"Title of {wid}", "year": 2025,
+            "authors": ["Ada Lovelace"], "doi": f"10.1/{wid.lower()}", "arxiv": None, **extra}
+
+
 class SearchDir(unittest.TestCase):
     """A throwaway search folder in self.dir."""
 
@@ -108,3 +90,15 @@ class SearchDir(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = pathlib.Path(tmp.name)
+
+    def assert_stops(self, script, args, serve, path, *named):
+        """The stage exits, leaves path as it was and names what failed, without keys."""
+        before = path.read_text() if path.exists() else None
+        with self.assertRaises(SystemExit) as stopped:
+            run(script, args, serve)
+        self.assertEqual(path.read_text() if path.exists() else None, before)
+        message = str(stopped.exception.code)
+        for expected in (*named, path.name, "not written"):
+            self.assertIn(expected, message)
+        for secret in ENV.values():
+            self.assertNotIn(secret, message)

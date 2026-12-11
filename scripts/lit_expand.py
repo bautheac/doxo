@@ -16,7 +16,7 @@ A rerun keeps every earlier row and its ID (E-####) and adds only what is new.
 """
 import glob, json, os, re, sys
 
-from shared.source_fetch import Failed, fetch, require
+from shared.source_fetch import fetch, require, stop_unwritten
 
 D = sys.argv[1]
 S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}
@@ -37,11 +37,9 @@ QUERIES = {
 def get(url, request=require, **kw):
     """The JSON answer. request=fetch where Semantic Scholar may not know the
     paper: that gives None."""
-    try:
+    with stop_unwritten(f"{D}/expand.jsonl"):
         r = request(url, **kw)
         return r and r.json()
-    except Failed as e:
-        sys.exit(f"{e}; {D}/expand.jsonl not written")
 
 
 def ntitle(t):

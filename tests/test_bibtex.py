@@ -1,14 +1,9 @@
 """The bibliography export, run whole, with the DOI registry faked."""
 import unittest
 
-from fake_network import ENV, Response, SearchDir, run, write
+from fake_network import Response, SearchDir, run, work, write
 
 GOOD = "% a good bibliography from an earlier run\n"
-
-
-def work(wid, **extra):
-    return {"id": wid, "status": "inc", "code": "I1", "title": f"Title of {wid}", "year": 2025,
-            "authors": ["Ada Lovelace"], "doi": f"10.1/{wid.lower()}", "arxiv": None, **extra}
 
 
 def entry(title):
@@ -25,11 +20,8 @@ class Bibtex(SearchDir):
     def export(self, serve):
         return run("lit_bibtex.py", [str(self.dir), str(self.bib)], serve)
 
-    def assert_stops(self, serve):
-        with self.assertRaises(SystemExit) as stopped:
-            self.export(serve)
-        self.assertEqual(self.bib.read_text(), GOOD)
-        return str(stopped.exception.code)
+    def export_stops(self, serve, *named):
+        self.assert_stops("lit_bibtex.py", [str(self.dir), str(self.bib)], serve, self.bib, *named)
 
     def test_failure_that_survives_retries_writes_nothing_and_names_source_and_status(self):
         def serve(request):
@@ -37,12 +29,7 @@ class Bibtex(SearchDir):
                 return entry("First")
             return Response(status=429)
 
-        message = self.assert_stops(serve)
-
-        for expected in ("Crossref", "429", "W0002", "not written"):
-            self.assertIn(expected, message)
-        for secret in ENV.values():
-            self.assertNotIn(secret, message)
+        self.export_stops(serve, "Crossref", "429", "W0002")
 
     def test_server_error_that_clears_on_retry_gives_the_registry_entry(self):
         answers = iter([Response(status=503), entry("First"), entry("Second")])
@@ -56,15 +43,10 @@ class Bibtex(SearchDir):
         def serve(request):
             raise ConnectionResetError(f"while reading {request.url} {request.params}")
 
-        message = self.assert_stops(serve)
-
-        self.assertIn("Crossref failed: ConnectionResetError", message)
-        self.assertNotIn(ENV["crossref_mailto"], message)
+        self.export_stops(serve, "Crossref failed: ConnectionResetError")
 
     def test_answer_that_is_not_an_entry_writes_nothing(self):
-        message = self.assert_stops(lambda request: Response("<html>Down for maintenance</html>"))
-
-        self.assertIn("Crossref", message)
+        self.export_stops(lambda request: Response("<html>Down for maintenance</html>"), "Crossref")
 
     def test_work_the_registry_does_not_have_gets_the_bare_entry(self):
         def serve(request):

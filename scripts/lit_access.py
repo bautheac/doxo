@@ -12,7 +12,7 @@ import json, sys
 from collections import Counter
 
 from shared.open_copy import look_up
-from shared.source_fetch import Failed
+from shared.source_fetch import stop_unwritten
 
 D = sys.argv[1]
 with open(f"{D}/included.jsonl") as f:
@@ -20,10 +20,8 @@ with open(f"{D}/included.jsonl") as f:
 for w in works:
     if w.get("access_route") not in (None, "none found"):  # settled, perhaps by hand
         continue
-    try:
+    with stop_unwritten(f"{D}/included.jsonl", on=w["id"]):
         look_up(w)
-    except Failed as e:
-        sys.exit(f"{e} on {w['id']}; {D}/included.jsonl not written")
 with open(f"{D}/included.jsonl", "w") as f:
     for w in works:
         f.write(json.dumps(w) + "\n")

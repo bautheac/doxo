@@ -1,14 +1,13 @@
 """The open-copy lookup, run whole through its two stages, with the network faked."""
 import json, unittest
 
-from fake_network import ENV, Response, SearchDir, run, write
+from fake_network import ENV, Response, SearchDir, run, work, write
 
 TITLE = "Large Language Models as Financial Analysts"
 
 
 def row(wid, **extra):
-    return {"id": wid, "status": "inc", "code": "I1", "title": TITLE, "year": 2025,
-            "authors": ["Ada Lovelace"], "doi": f"10.1/{wid.lower()}", "arxiv": None, **extra}
+    return work(wid, **{"title": TITLE, **extra})
 
 
 def unpaywall(url=None):
@@ -30,16 +29,6 @@ class Lookup(SearchDir):
     def rows(self):
         return {r["id"]: r for r in map(json.loads, self.shortlist.read_text().splitlines())}
 
-    def assert_stops(self, stage, serve):
-        before = self.shortlist.read_text()
-        with self.assertRaises(SystemExit) as stopped:
-            stage(serve)
-        self.assertEqual(self.shortlist.read_text(), before)
-        message = str(stopped.exception.code)
-        for secret in ENV.values():
-            self.assertNotIn(secret, message)
-        return message
-
 
 class Access(Lookup):
     def test_failed_lookup_leaves_the_shortlist_unchanged_and_names_source_and_status(self):
@@ -53,10 +42,7 @@ class Access(Lookup):
                         return unpaywall("https://repo.example/1.pdf" if request.url.endswith("w0001") else None)
                     return core()
 
-                message = self.assert_stops(self.look_up, serve)
-
-                for expected in (source, "429", "W0002", "not written"):
-                    self.assertIn(expected, message)
+                self.assert_stops("lit_access.py", [str(self.dir)], serve, self.shortlist, source, "429", "W0002")
 
     def redirected_search(self, target):
         """Headers CORE's search sends, and those sent on after it redirects to target."""
@@ -83,14 +69,14 @@ class Access(Lookup):
 
         self.assertIn(ENV["core_api_key"], str(second))
 
-    def test_title_search_hit_with_a_different_title_is_rejected(self):
+    def test_title_search_record_with_a_different_title_is_rejected(self):
         write(self.shortlist, [row("W0001", doi=None)])
 
         self.look_up(lambda request: core({"title": f"A Survey of {TITLE}", "downloadUrl": "https://core.example/a.pdf"}))
 
         self.assertEqual((self.rows()["W0001"]["access_route"], self.rows()["W0001"]["oa_url"]), ("none found", None))
 
-    def test_title_search_hit_matches_despite_case_and_punctuation(self):
+    def test_title_search_record_matches_despite_case_and_punctuation(self):
         write(self.shortlist, [row("W0001", doi=None)])
 
         self.look_up(lambda request: core({"title": "LARGE LANGUAGE MODELS AS FINANCIAL ANALYSTS.",
@@ -137,10 +123,7 @@ class Add(Lookup):
                 return unpaywall("https://repo.example/2.pdf")
             return Response(status=503)
 
-        message = self.assert_stops(self.add, serve)
-
-        for expected in ("Unpaywall", "503", "W0003", "not written"):
-            self.assertIn(expected, message)
+        self.assert_stops("lit_add.py", [str(self.dir)], serve, self.shortlist, "Unpaywall", "503", "W0003")
 
     def test_new_works_are_appended_with_their_routes_and_old_rows_are_left_alone(self):
         before = self.shortlist.read_text()
