@@ -1,5 +1,5 @@
 """Stages that read or write the shortlist, each run whole on a throwaway search folder."""
-import json, unittest
+import json, shutil, unittest
 
 from fake_network import ENV, Library, Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
 
@@ -41,12 +41,18 @@ class WhichWorksNeedACopy(SearchDir):
             (self.fulltext / f"{wid}.pdf").write_text(pdf(wid))
 
     def test_versions_hunts_only_works_that_need_a_copy(self):
+        # The class stays a SearchDir for the stages still run by path, so the hunt runs on a copy of
+        # this folder inside a throwaway Review: the same shortlist and the same two held PDFs.
+        review = throwaway_review(self, self.dir.name)
+        search = review.search(self.dir.name)
+        shutil.copytree(str(self.dir), str(search), dirs_exist_ok=True)
+
         def serve(request):
             return Response({"organic_results": []} if "serpapi" in request.url else {})
 
-        run("lit_versions.py", [str(self.dir)], serve)
+        run_doxo(["versions", self.dir.name], review.root, serve)
 
-        rows = (self.dir / "versions.tsv").read_text().splitlines()[1:]
+        rows = (search / "versions.tsv").read_text().splitlines()[1:]
         self.assertEqual([r.split("\t")[0] for r in rows], ["W0001", "W0002"])
 
     def test_inbox_files_only_works_that_need_a_copy(self):

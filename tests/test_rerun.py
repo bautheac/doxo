@@ -507,7 +507,16 @@ class Access(unittest.TestCase):
         self.assertEqual((after["W0001"], after["W0002"]), (by_hand, excluded))
 
 
-class Versions(SearchDir):
+class Versions(unittest.TestCase):
+    """`doxo versions` on a Review: a rerun that finds nothing leaves every earlier row alone."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_rerun_that_finds_nothing_keeps_earlier_results_and_pdfs(self):
         write(self.dir / "included.jsonl", [work("W0001", access_route="none found"),
                                             work("W0002", access_route="none found")])
@@ -518,7 +527,7 @@ class Versions(SearchDir):
                    "W0002\trejected\t-\t2\tby hand\t"]
         (self.dir / "versions.tsv").write_text("\n".join([header, *earlier]) + "\n")
 
-        run("lit_versions.py", [str(self.dir)], lambda request: Response({}))
+        run_doxo(["versions", self.SEARCH], self.review.root, lambda request: Response({}))
 
         self.assertEqual((self.dir / "versions.tsv").read_text().splitlines(), [header, *earlier])
         self.assertEqual((self.dir / "fulltext" / "W0001.pdf").read_text(), "%PDF\nAs it was")
