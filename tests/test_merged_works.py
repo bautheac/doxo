@@ -1,13 +1,13 @@
 """Every reader takes a work and the one merged into it as one work.
 
-W0002 is marked merged into W0001 in works.jsonl. Each test runs a whole stage on a
-throwaway search folder, with the network faked.
+W0002 is marked merged into W0001 in works.jsonl. Each test runs a whole `doxo` stage on a
+throwaway Review, with the network faked.
 """
 import json, shutil, unittest
 
 from doxo.check import check
 from doxo.review import find
-from fake_network import REVIEW_CONFIG, Library, Response, SearchDir, offline, review_toml, run, run_doxo, throwaway_review, work, write
+from fake_network import REVIEW_CONFIG, Library, Response, SearchDir, offline, review_toml, run_doxo, throwaway_review, work, write
 
 TITLE = "Analyst reports written by large language models"
 OTHER = "What the preprint of that same paper was called"
@@ -177,8 +177,8 @@ class AnyDescription(Merged):
         return sorted(p.name for p in (search / "fulltext").glob("*.pdf"))
 
     def versions(self, title):
-        # Merged stays a SearchDir class for the stages still run by path, so the hunt runs on a copy
-        # of this folder inside a throwaway Review: the same rows, the same shortlist.
+        # Merged keeps SearchDir for its setUp alone now that every stage here runs as `doxo`, so the
+        # hunt runs on a copy of this folder inside a throwaway Review: the same rows, the same shortlist.
         review = throwaway_review(self, self.dir.name)
         search = review.search(self.dir.name)
         shutil.copytree(str(self.dir), str(search), dirs_exist_ok=True)
@@ -222,7 +222,12 @@ class LibrarySync(Merged):
         return library
 
     def sync(self, library):
-        return run("lit_altero.py", [str(self.dir), "Test"], library)
+        # Merged keeps SearchDir for its setUp alone, so the sync runs on a copy of this folder inside a
+        # throwaway Review: the same rows, the same shortlist, the same held PDF.
+        review = throwaway_review(self, self.dir.name, collection="Test")
+        shutil.copytree(str(self.dir), str(review.search(self.dir.name)), dirs_exist_ok=True)
+
+        return run_doxo(["sync"], review.root, library).printed
 
     def test_the_later_row_is_not_added(self):
         self.shortlist(first(access_route="none found"), later(access_route="none found"))
