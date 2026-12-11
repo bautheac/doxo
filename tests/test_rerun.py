@@ -298,7 +298,15 @@ class Snowball(SearchDir):
         self.assertIn("candidates 1, new 1;", printed)
 
 
-class Expand(SearchDir):
+class Expand(unittest.TestCase):
+    """`doxo expand` on a throwaway Review: a rerun keeps expand.jsonl's rows, IDs and stored values."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def sources(self, ssrn_titles):
         def serve(request):
             url, params = request.url, request.params
@@ -318,9 +326,9 @@ class Expand(SearchDir):
         write(self.dir / "works.jsonl",
               [{"id": w, "title": f"Seed {w}", "doi": None, "arxiv": None} for w in ("W0035", "W0047", "W1141")])
         write(self.dir / "included.jsonl", [])
-        run("lit_expand.py", [str(self.dir)], self.sources(["first", "second"]))
+        run_doxo(["expand", self.SEARCH], self.review.root, self.sources(["first", "second"]))
         before = ids(self.dir / "expand.jsonl", "title")
-        run("lit_expand.py", [str(self.dir)], self.sources(["third"]))
+        run_doxo(["expand", self.SEARCH], self.review.root, self.sources(["third"]))
         after = ids(self.dir / "expand.jsonl", "title")
 
         self.assertEqual(after, {**before, "third": "E-0003"})
@@ -338,7 +346,7 @@ class Expand(SearchDir):
             write(self.dir / "works.jsonl", [{"id": w, "title": f"Seed {w}", "doi": None, "arxiv": None}
                                              for w in ("W0035", "W0047", "W1141")])
             write(self.dir / "included.jsonl", [])
-        return run("lit_expand.py", [str(self.dir)], serve)
+        return run_doxo(["expand", self.SEARCH], self.review.root, serve).printed
 
     def records(self):
         return rows(self.dir / "expand.jsonl")
@@ -374,7 +382,7 @@ class Expand(SearchDir):
             return self.sources([])(request)
 
         self.expand()
-        return run("lit_expand.py", [str(self.dir)], serve)
+        return run_doxo(["expand", self.SEARCH], self.review.root, serve).printed
 
     def marked(self):
         return {i: r["merged_into"] for i, r in self.records().items() if r.get("merged_into")}

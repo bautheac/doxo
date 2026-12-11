@@ -33,6 +33,7 @@ PURPOSE = "Run a repeatable literature search of one Review: one subcommand per 
 STAGES = (
     ("search", "search", "run the seed search of one Search across the four sources"),
     ("dedupe", "dedupe", "merge one Search's records into works, keeping every earlier row, its ID and its values"),
+    ("expand", "expand", "look up the sources the earlier stages left out of one Search, keeping every earlier row, its ID and its values"),
     ("agreement", "agreement", "report how far one Search's second screener agrees with the first screen"),
     ("check", "check", "check that the committed search data of the Review agrees with itself"),
 )

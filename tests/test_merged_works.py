@@ -7,7 +7,8 @@ import json, unittest
 
 from doxo.check import check
 from doxo.review import find
-from fake_network import REVIEW_CONFIG, Library, Response, SearchDir, offline, review_toml, run, work, write
+from fake_network import (REVIEW_CONFIG, Library, Response, SearchDir, offline, review_toml, run,
+                          run_doxo, throwaway_review, work, write)
 
 TITLE = "Analyst reports written by large language models"
 OTHER = "What the preprint of that same paper was called"
@@ -224,12 +225,14 @@ class Seeds(Merged):
         self.assertIn("unresolved in OpenAlex: []", printed)
 
     def test_expansion(self):
-        write(self.dir / "works.jsonl", [
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "works.jsonl", [
             {"id": "W0001", "title": "The first work", "doi": None, "arxiv": None},
             {"id": "W0035", "title": "A seed since merged", "doi": None, "arxiv": None, "merged_into": "W0001"},
             {"id": "W0047", "title": "Seed two", "doi": None, "arxiv": None},
             {"id": "W1141", "title": "Seed three", "doi": None, "arxiv": None}])
-        self.shortlist()
+        write(search / "included.jsonl", [])
         asked = []
 
         def serve(request):
@@ -240,7 +243,7 @@ class Seeds(Merged):
             asked.append(request.params["query"])
             return Response({}, 404)
 
-        run("lit_expand.py", [str(self.dir)], serve)
+        run_doxo(["expand", "search-2026-12-10"], review.root, serve)
 
         self.assertEqual(asked, ["The first work", "Seed two", "Seed three"])
 
