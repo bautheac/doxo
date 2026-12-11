@@ -8,10 +8,13 @@ Usage:
 Optional third argument "source:query" reruns one pair and appends its results.
 
 Writes <out>/records.jsonl (one normalised record per hit) and <out>/hits.tsv
-(source, query, hits reported, records kept). Never prints keys.
+(source, query, http, hits reported, records kept). Never prints keys.
+A query that still fails after retries, on any page, has "failed:<status or error>"
+under http, and the run goes on. Its records, if any, are partial.
 """
-import json, os, re, sys, time, xml.etree.ElementTree as ET
-import requests
+import json, os, re, sys
+
+from shared.source_fetch import Failed, require
 
 OUT = sys.argv[1]
 PER_QUERY = 50
@@ -63,19 +66,6 @@ QUERIES = {
     ),
 }
 
-S = requests.Session()
-S.headers["User-Agent"] = "lit-search/1.0"
-
-
-def get(url, **kw):
-    for attempt in range(6):
-        r = S.get(url, timeout=60, **kw)
-        if r.status_code not in (429, 500, 502, 503, 504):
-            return r
-        time.sleep(2 ** attempt)
-    return r
-
-
 def norm_doi(d):
     if not d:
         return None
@@ -106,19 +96,21 @@ def inv_abstract(inv):
 def openalex(qid, q):
     flt = f"from_publication_date:{FROM_YEAR}-01-01"
     params = {"per-page": PER_QUERY, "api_key": os.environ["openalex_api_key"]}
-    results = []
     if q.startswith("title:"):
         # A title filter has no relevance ranking, so keep every hit (up to 400).
         params.update({"filter": f"{flt},title.search:{q[6:]}", "per-page": 200})
-        for page in (1, 2):
-            r = get("https://api.openalex.org/works", params={**params, "page": page})
-            j = r.json()
-            results += j.get("results", [])
+        pages = [{"page": 1}, {"page": 2}]
     else:
         params["search"], params["filter"] = q, flt
-        r = get("https://api.openalex.org/works", params=params)
-        j = r.json()
-        results = j.get("results", [])
+        pages = [{}]
+    code, total, results = 200, None, []
+    try:
+        for page in pages:
+            j = require("https://api.openalex.org/works", params={**params, **page}).json()
+            results += j["results"]
+            total = j["meta"]["count"]
+    except Failed as e:  # keep the pages that did answer, under a "failed" row
+        code = f"failed:{e.status}"
     recs = []
     for w in results:
         loc = (w.get("primary_location") or {})
@@ -131,20 +123,17 @@ def openalex(qid, q):
             abstract=inv_abstract(w.get("abstract_inverted_index")), cited_by=w.get("cited_by_count"),
             retracted=w.get("is_retracted"),
         ))
-    return r.status_code, j.get("meta", {}).get("count"), recs
+    return code, total, recs
 
 
 def s2(qid, q):
-    r = get("https://api.semanticscholar.org/graph/v1/paper/search", params={
+    j = require("https://api.semanticscholar.org/graph/v1/paper/search", params={
         "query": q, "limit": PER_QUERY, "year": f"{FROM_YEAR}-",
         "fields": "title,year,externalIds,venue,authors,abstract,citationCount,publicationTypes",
-    }, headers={"x-api-key": os.environ.get("semantic_scholar_api_key", "")})
-    time.sleep(1.1)
-    if r.status_code != 200:
-        return r.status_code, None, []
-    j = r.json()
+    }, headers={"x-api-key": os.environ.get("semantic_scholar_api_key", "")}).json()
+    total = j["total"]
     recs = []
-    for p in j.get("data", []):
+    for p in j.get("data", []):  # left out when there are no hits
         ids = p.get("externalIds") or {}
         recs.append(dict(
             title=p.get("title"), year=p.get("year"), doi=norm_doi(ids.get("DOI")), arxiv=ids.get("ArXiv"),
@@ -152,18 +141,15 @@ def s2(qid, q):
             authors=[a["name"] for a in p.get("authors", [])], abstract=p.get("abstract") or "",
             cited_by=p.get("citationCount"),
         ))
-    return r.status_code, j.get("total"), recs
+    return 200, total, recs
 
 
 def core(qid, q):
-    r = get("https://api.core.ac.uk/v3/search/works/", params={
+    j = require("https://api.core.ac.uk/v3/search/works/", params={
         "q": f"({q}) AND yearPublished>={FROM_YEAR}", "limit": PER_QUERY,
-    }, headers={"Authorization": f"Bearer {os.environ['core_api_key']}"})
-    if r.status_code != 200:
-        return r.status_code, None, []
-    j = r.json()
+    }, headers={"Authorization": f"Bearer {os.environ['core_api_key']}"}).json()
     recs = []
-    for w in j.get("results", []):
+    for w in j["results"]:
         ids = {i.get("type"): i.get("identifier") for i in (w.get("identifiers") or []) if isinstance(i, dict)}
         recs.append(dict(
             title=w.get("title"), year=w.get("yearPublished"), doi=norm_doi(w.get("doi")),
@@ -172,16 +158,14 @@ def core(qid, q):
             authors=[a.get("name") for a in (w.get("authors") or [])],
             abstract=(w.get("abstract") or "")[:3000], cited_by=w.get("citationCount"),
         ))
-    return r.status_code, j.get("totalHits"), recs
+    return 200, j.get("totalHits"), recs
 
 
 def arxiv(qid, q):
-    r = get("https://export.arxiv.org/api/query", params={
+    root = require("https://export.arxiv.org/api/query", params={
         "search_query": q, "max_results": PER_QUERY, "sortBy": "relevance",
-    })
-    time.sleep(3)
+    }).atom()
     ns = {"a": "http://www.w3.org/2005/Atom", "o": "http://a9.com/-/spec/opensearch/1.1/"}
-    root = ET.fromstring(r.content)
     total = root.findtext("o:totalResults", namespaces=ns)
     recs = []
     for e in root.findall("a:entry", ns):
@@ -196,7 +180,7 @@ def arxiv(qid, q):
             authors=[a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)],
             abstract=" ".join(e.findtext("a:summary", namespaces=ns).split()), cited_by=None,
         ))
-    return r.status_code, total, recs
+    return 200, total, recs
 
 
 SOURCES = {"openalex": (openalex, 0), "semanticscholar": (s2, 1), "core": (core, 0), "arxiv": (arxiv, 2)}
@@ -214,7 +198,8 @@ with open(f"{OUT}/records.jsonl", mode) as rec_f, open(f"{OUT}/hits.tsv", mode) 
             try:
                 code, total, recs = fn(qid, strings[idx])
             except Exception as e:  # record the failure, keep going
-                code, total, recs = f"error:{type(e).__name__}", None, []
+                why = e.status if isinstance(e, Failed) else type(e).__name__
+                code, total, recs = f"failed:{why}", None, []
             for rank, rec in enumerate(recs, 1):
                 rec_f.write(json.dumps(dict(source=name, query=qid, rank=rank, **rec)) + "\n")
             hit_f.write(f"{name}\t{qid}\t{code}\t{total}\t{len(recs)}\n")

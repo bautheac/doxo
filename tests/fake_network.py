@@ -3,7 +3,9 @@
 serve(request) answers every request a stage makes and returns a Response. It may
 raise OSError to stand for a dropped connection. Both ways of making requests are
 faked: urllib below its redirect and error handling, so those run for real, and
-the `requests` module.
+the `requests` module. A stage's subprocesses are not reached.
+
+pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
 """
 import contextlib, email.message, io, json, os, pathlib, runpy, sys, tempfile, time, types, unittest
 import urllib.parse, urllib.request, urllib.response
@@ -48,6 +50,12 @@ def offline(request):
     raise AssertionError(f"unexpected request to {request.url}")
 
 
+class PdfReader:
+    def __init__(self, stream):
+        text = stream.read().decode().split("\n", 1)[1]
+        self.pages = [types.SimpleNamespace(extract_text=lambda: text)]
+
+
 def run(script, args, serve):
     """Run scripts/<script> and return what it printed."""
     def urllib_open(handler, req):
@@ -76,9 +84,11 @@ def run(script, args, serve):
     requests = types.ModuleType("requests")
     requests.Session = Session
     requests.get = lambda url, **kw: request("get", url, **kw)
+    pypdf = types.ModuleType("pypdf")
+    pypdf.PdfReader = PdfReader
     printed = io.StringIO()
     # patch.dict also forgets the modules a run imports, so each run starts afresh.
-    with mock.patch.dict(sys.modules, {"requests": requests}), mock.patch.dict(os.environ, ENV), \
+    with mock.patch.dict(sys.modules, {"requests": requests, "pypdf": pypdf}), mock.patch.dict(os.environ, ENV), \
          mock.patch.object(urllib.request.HTTPSHandler, "https_open", urllib_open), \
          mock.patch.object(urllib.request.HTTPHandler, "http_open", urllib_open), \
          mock.patch.object(sys, "argv", [script, *args]), mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]), \

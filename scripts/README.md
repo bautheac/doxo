@@ -16,7 +16,13 @@ Each script's header holds its usage line. This file holds what the headers cann
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
-Modules that stages share are in `shared/`. `shared/source_fetch.py` makes requests and tells "not found" from "failed"; `lit_bibtex.py` uses it, the other stages still make their own requests.
+Modules that stages share are in `shared/`. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed"; `lit_access.py` still makes its own requests.
+
+When a request still fails after retries:
+
+- `lit_dedupe.py`, `lit_snowball.py`, `lit_expand.py`, `lit_authors.py` and `lit_bibtex.py` stop and write nothing.
+- `lit_search.py` goes on and puts `failed:<status or error>` in the `http` column of `hits.tsv`. Records kept for that row are partial; rerun that `source:query`.
+- `lit_versions.py` goes on and records the work as `failed` in `versions.tsv`, unless it found a copy or the row was already `found` or `rejected`. Rerun it to settle those works.
 
 After changing `included.jsonl`, run steps 8 and 9, then update the counts in the search log.
 
