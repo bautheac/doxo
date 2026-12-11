@@ -217,32 +217,51 @@ class Writes(Sync):
         key, = (k for k, d in self.library.items.items() if "extra" in d)
         self.assertEqual([c["md5"] for c in self.children(key)], [digest("W0001")])
 
-    def test_an_attachment_of_the_owner_s_without_a_file_is_not_uploaded_to(self):
-        """A link to a PDF on the web, or the owner's own PDF still on its way up."""
-        for theirs in ({"linkMode": "linked_url", "url": "https://owner.example/paper.pdf"},
-                       {"linkMode": "imported_file", "filename": "Lovelace - 2025.pdf"}):
-            with self.subTest(theirs["linkMode"]):
+    def test_a_pdf_attachment_of_the_owner_s_gets_no_second_pdf(self):
+        for theirs in ({"linkMode": "linked_file", "path": "/home/owner/paper.pdf"},
+                       {"linkMode": "imported_file", "filename": "Lovelace - 2025.pdf", "md5": "abc"},
+                       {"linkMode": "imported_url", "filename": "Lovelace - 2025.pdf"},
+                       # still on its way up, under the name the script would use
+                       {"linkMode": "imported_file", "filename": "W0001.pdf", "title": "Full Text PDF"}):
+            with self.subTest(theirs):
                 self.new_library()
                 self.shortlist(work("W0001"))
                 self.pdf("W0001")
                 parent = self.item("W0001")
-                key = self.attachment(parent, **theirs)
-                before = dict(self.library.items[key])
+                self.attachment(parent, **theirs)
+                before = copy.deepcopy(self.children(parent))
 
-                self.sync()
+                printed = self.sync()
 
-                self.assertEqual(self.library.items[key], before)
-                self.assertEqual([c["filename"] for c in self.children(parent) if c.get("md5")], ["W0001.pdf"])
+                self.assertEqual(self.children(parent), before)
+                self.assertIn("pdfs attached 0", printed)
+                # One with no file on the server may be a stopped upload, so the run says it is there.
+                self.assertEqual("W0001: no PDF added, it has one this script did not make" in printed,
+                                 "md5" not in theirs)
 
-    def test_the_owner_s_unfinished_upload_of_the_same_filename_is_not_uploaded_to(self):
+    def test_an_unfinished_upload_of_the_script_s_is_left_once_the_owner_adds_a_pdf(self):
         self.shortlist(work("W0001"))
         self.pdf("W0001")
-        key = self.attachment(self.item("W0001"), filename="W0001.pdf", title="Full Text PDF")
+        parent = self.item("W0001")
+        self.attachment(parent, filename="W0001.pdf", note="Uploaded by lit_altero.py")
+        self.attachment(parent, linkMode="linked_file", path="/home/owner/mine.pdf")
+        before = copy.deepcopy(self.children(parent))
+
+        self.sync()
+
+        self.assertEqual(self.children(parent), before)
+
+    def test_a_link_to_a_pdf_on_the_web_is_not_a_pdf(self):
+        self.shortlist(work("W0001"))
+        self.pdf("W0001")
+        parent = self.item("W0001")
+        key = self.attachment(parent, linkMode="linked_url", url="https://owner.example/paper.pdf")
         before = dict(self.library.items[key])
 
         self.sync()
 
         self.assertEqual(self.library.items[key], before)
+        self.assertEqual([c["filename"] for c in self.children(parent) if c.get("md5")], ["W0001.pdf"])
 
     def test_an_item_of_an_unknown_lit_id_gets_no_pdf(self):
         self.shortlist(work("W0001"))

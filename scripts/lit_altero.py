@@ -233,16 +233,18 @@ def plan(d, name):
         pdf = held.get(lid)  # held lists no unknown lit-id
         if lid in left_alone or not pdf:
             continue
-        kids = [k["data"] for k in every(f"/items/{i['key']}/children")
-                if k["data"].get("contentType") == "application/pdf"]
+        # A web link is not a PDF, whatever it points at.
+        pdfs = [k["data"] for k in every(f"/items/{i['key']}/children")
+                if k["data"].get("contentType") == "application/pdf" and k["data"].get("linkMode") != "linked_url"]
         # The server sets md5 only once the file is registered.
-        if any(k.get("md5") for k in kids):
+        if any(k.get("md5") for k in pdfs):
             continue
-        # Without it, the one this script made is an upload that stopped halfway.
-        # Any other is the user's, and is not touched.
-        ours = next((k["key"] for k in kids if MARKER in (k.get("note") or "")
-                     and k.get("filename") == os.path.basename(pdf)), None)
-        attach.append((lid, i["key"], pdf, ours))
+        # Without it, one this script made is an upload that stopped halfway. Any other is the
+        # user's: it is not touched, and the item gets no second PDF.
+        if any(MARKER not in (k.get("note") or "") or k.get("filename") != os.path.basename(pdf) for k in pdfs):
+            print(f"{lid}: no PDF added, it has one this script did not make")
+            continue
+        attach.append((lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
     attach += [(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
 
     return Plan(coll, changes, new, attach, f"targets={len(targets)} already={len(have)} new={len(new)}")
