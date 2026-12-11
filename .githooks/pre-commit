@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Scan staged content for credential values, then run scripts/check.sh on the staged tree.
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+
+sops_file=${RESEARCH_SOPS_FILE:-/srv/repos/homelab/secrets/research.sops.yaml}
+sops exec-env "$sops_file" "python3 -B scripts/secret_scan.py '$sops_file'"
+
+tree=$(mktemp -d)
+trap 'rm -rf "$tree"' EXIT
+git checkout-index --all --prefix="$tree/"
+bash "$tree/scripts/check.sh"

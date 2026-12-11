@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Check that the committed search data agrees with itself. Offline.
+
+Usage: python3 scripts/lit_check.py [repo root]
+Checks, for docs/research/search-*/ and docs/research/references.bib:
+  - IDs are unique in included.jsonl, and so are the DOIs and titles of included works
+  - references.bib holds exactly the included works, with the same inclusion codes
+  - under each marker line there is one entry, keyed to that work, with the same
+    first author as included.jsonl
+  - every ID in a screening or seed file has a record. An excluded hand-search hit
+    may instead carry its title and arXiv ID on the decision line
+Prints one line per problem and exits 1 if there is any.
+"""
+import collections, glob, json, os, re, sys, unicodedata
+
+
+def rows(path):
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+
+def lines(path):
+    with open(path, encoding="utf-8") as f:
+        return [l.split() for l in f if l.strip() and not l.startswith("#")]
+
+
+def letters(text):
+    text = unicodedata.normalize("NFKD", text or "")
+    return "".join(c for c in text.lower() if c.isalnum())
+
+
+def repeated(pairs):
+    """Values held by more than one ID, as (value, [ids])."""
+    held = collections.defaultdict(list)
+    for wid, value in pairs:
+        if value:
+            held[value].append(wid)
+    return [(v, ids) for v, ids in held.items() if len(ids) > 1]
+
+
+def bib_entries(path):
+    """(text above the first marker, [(work id, code, entry text)]). A marker is a "% <id> <code>" line."""
+    with open(path, encoding="utf-8") as f:
+        parts = re.split(r"^% ((?:W|S\d-|H-|E-)\d+) (\S+)\n", f.read(), flags=re.M)
+    return parts[0], [tuple(parts[i:i + 3]) for i in range(1, len(parts), 3)]
+
+
+def entry_problem(wid, authors, text):
+    """What is wrong with the text under a work's marker line, or None."""
+    keys = [k.replace("_", "-") for k in re.findall(r"^@\w+\{([^,\s]*),", text, re.M)]
+    if keys != [wid]:
+        return f"{wid} needs one entry keyed {wid}, found {', '.join(keys) or 'none'}"
+    m = re.search(r"\bauthor\s*=\s*\{(.*?)\}\s*[,}\n]", text, re.I | re.S)
+    if not m:
+        return f"{wid} entry has no author"
+    if authors and first_author_differs(authors[0], m[1]):
+        return f"{wid} first author differs from included.jsonl"
+    return None
+
+
+def first_author_differs(expected, field):
+    first = field.split(" and ")[0]
+    first = re.sub(r"\\[a-zA-Z'\"`^~=.]|[{}]", "", first)  # LaTeX accents
+    family = first.split(",")[0] if "," in first else first.split()[-1]
+    return letters(family) not in letters(expected)
+
+
+def screened_ids(search):
+    """(file name, work id) for every ID in a screening or seed file that needs a record."""
+    def wid(token):
+        return f"W{int(token):04d}" if token.isdigit() else token
+
+    for path in sorted(glob.glob(f"{search}/screening*.txt") + glob.glob(f"{search}/seeds-*.txt")):
+        for p in lines(path):
+            if p[0].startswith("H-") and p[1:2] == ["exc"] and "arxiv" in p:
+                continue
+            for token in p[1:] if p[0] == "title" else p[:1]:
+                yield os.path.basename(path), wid(token)
+    title_pass = f"{search}/title_pass.txt"
+    if os.path.exists(title_pass):
+        for p in lines(title_pass):
+            for token in p:
+                yield "title_pass.txt", wid(token)
+
+
+def check(root):
+    research = os.path.join(root, "docs/research")
+    problems, included = [], {}
+    for search in sorted(glob.glob(f"{research}/search-*/")):
+        search = search.rstrip("/")
+        found = rows(f"{search}/included.jsonl")
+        for wid, ids in repeated((w["id"], w["id"]) for w in found):
+            problems.append(f"included.jsonl: ID {wid} appears {len(ids)} times")
+        inc = [w for w in found if w["status"] == "inc"]
+        for doi, ids in repeated((w["id"], (w.get("doi") or "").lower()) for w in inc):
+            problems.append(f"included.jsonl: {', '.join(ids)} share DOI {doi}")
+        for _, ids in repeated((w["id"], letters(w.get("title"))) for w in inc):
+            problems.append(f"included.jsonl: {', '.join(ids)} share a title")
+        included.update({w["id"]: w for w in inc})
+
+        known = {w["id"] for w in found}
+        for path in glob.glob(f"{search}/*.jsonl"):
+            known |= {w["id"] for w in rows(path) if "id" in w}
+        for name, wid in screened_ids(search):
+            if wid not in known:
+                problems.append(f"{name}: {wid} has no record")
+
+    above, blocks = bib_entries(f"{research}/references.bib")
+    if re.search(r"^@\w+\{", above, re.M):
+        problems.append("references.bib: an entry sits above the first marker line")
+    for wid, ids in repeated((wid, wid) for wid, _, _ in blocks):
+        problems.append(f"references.bib: {wid} has {len(ids)} marker lines")
+    bib = {wid: (code, text) for wid, code, text in blocks}
+    for wid in sorted(included.keys() - bib.keys()):
+        problems.append(f"references.bib: no entry for included work {wid}")
+    for wid in sorted(bib.keys() - included.keys()):
+        problems.append(f"references.bib: {wid} is not an included work")
+    for wid in sorted(included.keys() & bib.keys()):
+        code, entry = bib[wid]
+        if code != included[wid].get("code"):
+            problems.append(f"references.bib: {wid} is coded {code}, included.jsonl says {included[wid].get('code')}")
+        problem = entry_problem(wid, included[wid].get("authors"), entry)
+        if problem:
+            problems.append(f"references.bib: {problem}")
+    return problems, len(included)
+
+
+if __name__ == "__main__":
+    problems, n = check(sys.argv[1] if len(sys.argv) > 1 else ".")
+    print("\n".join(problems) if problems else f"search data consistent: {n} included works")
+    sys.exit(1 if problems else 0)

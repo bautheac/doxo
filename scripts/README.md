@@ -1,0 +1,40 @@
+# Literature search scripts
+
+Each script's header holds its usage line. This file holds what the headers cannot: the order, and what can destroy data.
+
+## Order
+
+1. `lit_search.py`: seed search
+2. `lit_dedupe.py`: records to works
+3. `lit_snowball.py`: one run per round, then screen by hand
+4. `lit_expand.py`: sources the earlier stages left out, then screen by hand
+5. `lit_add.py`: append the later includes to `included.jsonl`
+6. `lit_access.py`: open-access routes
+7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both use `lit_match.py`)
+8. `lit_bibtex.py <search dir> docs/research/references.bib`
+9. `lit_altero.py <search dir> "Digital Financial Analyst"`
+
+`lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
+
+After changing `included.jsonl`, run steps 8 and 9, then update the counts in the search log.
+
+## Data rules
+
+- Work IDs (`W####`, `S<round>-####`, `E-####`, `H-####`) are permanent. Screening files, seed lists, PDF names and Altero items refer to them.
+- `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl` and `manual.bib` are written by hand. `works.jsonl` and `included.jsonl` also carry hand repairs.
+- `lit_search.py <dir>` truncates `records.jsonl` and `hits.tsv`. To rerun part of a search, give the third argument, `source:query`, which appends.
+- `lit_access.py <dir>` rewrites the route of every row in `included.jsonl`, including routes set by hand. For new rows only, use `lit_add.py`, or run it on a scratch copy that holds just those rows.
+- Before running a stage that rewrites a committed file, run it on a scratch copy and read the diff.
+
+## Credentials and services
+
+- Keys live in `/srv/repos/homelab/secrets/research.sops.yaml` and reach a script only through `sops exec-env <file> '<command>'`. `test-research-keys.sh` checks each one.
+- Shadow libraries are never a source. Paywalled PDFs come from the user's library login, through `fulltext/inbox/`.
+- Test `lit_altero.py` in a throwaway collection and delete it afterwards. Deleting a parent item deletes its attachments.
+- Read downloaded PDFs with `python3 -I`.
+
+## Checks
+
+`bash scripts/check.sh` runs every offline check. CI runs it on each pull request.
+
+Enable the pre-commit hook once per clone: `git config core.hooksPath .githooks`. It scans staged content for credential values, then runs the checks on the staged tree.
