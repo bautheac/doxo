@@ -33,6 +33,7 @@ from pypdf import PdfReader
 
 from lit_match import mismatch
 from shared import shortlist
+from shared.safe_write import write_text
 from shared.source_fetch import Failed, Redirects, fetch, in_path, require
 
 D = sys.argv[1]
@@ -170,9 +171,7 @@ def record(row):
     if old and row[1] in unsettled and old.split("\t")[1] not in unsettled:
         return
     rows[row[0]] = "\t".join(map(str, row))
-    with open(path + ".tmp", "w") as f:
-        f.write("\n".join([HEADER, *rows.values()]) + "\n")
-    os.replace(path + ".tmp", path)
+    write_text(path, "\n".join([HEADER, *rows.values()]) + "\n")
 
 
 def main():

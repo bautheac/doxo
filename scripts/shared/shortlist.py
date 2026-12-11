@@ -6,6 +6,8 @@ import html
 import json
 import os
 
+from shared.safe_write import write_jsonl, write_text
+
 # What a new row takes from the work's record, in the order the fields are written.
 FROM_RECORD = ("title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted")
 
@@ -28,10 +30,19 @@ def new_row(wid, code, record, note=None):
     return {**row, "note": note} if note else row
 
 
+def write(search, works):
+    write_jsonl(path(search), works)
+
+
 def add(search, rows):
-    """Add rows after the ones already there, creating the shortlist if there is none."""
-    with open(path(search), "a") as f:
-        f.writelines(json.dumps(w) + "\n" for w in rows)
+    """Add rows, keeping the text of those already there. Creates the shortlist if there is none."""
+    old = ""
+    if os.path.exists(path(search)):
+        with open(path(search)) as f:
+            old = f.read()
+    if old and not old.endswith("\n"):
+        old += "\n"
+    write_text(path(search), old + "".join(json.dumps(w) + "\n" for w in rows))
 
 
 def pdf_path(search, wid):

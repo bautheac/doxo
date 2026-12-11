@@ -7,8 +7,10 @@ Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
     'python3 scripts/lit_bibtex.py <search dir> <out.bib>'
 """
-import html, json, os, re, sys
+import html, os, re, sys
 
+from shared import shortlist
+from shared.safe_write import write_text
 from shared.source_fetch import Failed, fetch, in_path, stop_unwritten
 
 D, OUT = sys.argv[1], sys.argv[2]
@@ -46,7 +48,7 @@ if os.path.exists(f"{D}/manual.bib"):
         m = re.match(r"% (\S+)\n(@.*)", block, re.S)
         if m:
             manual[m[1]] = m[2].strip()
-works = [json.loads(l) for l in open(f"{D}/included.jsonl") if json.loads(l)["status"] == "inc"]
+works = [w for w in shortlist.read(D) if w["status"] == "inc"]
 entries, failed = [], []
 for w in works:
     doi = w.get("doi")
@@ -82,5 +84,5 @@ for w in works:
                  lambda m: m[1] + " and ".join(dict.fromkeys(m[2].split(" and "))) + m[3], bib, count=1)
     bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
     entries.append(f"% {w['id']} {w.get('code')}\n{bib}")
-open(OUT, "w").write("% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")
+write_text(OUT, "% Included set of the literature search logged in docs/research/search-log-2026-12-10.md\n% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl\n\n" + "\n\n".join(entries) + "\n")
 print(f"{len(entries)} entries; failed: {failed}")

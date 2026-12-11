@@ -8,6 +8,7 @@ A request that still fails after retries stops the run before works.jsonl is wri
 """
 import glob, json, re, sys
 
+from shared.safe_write import write_jsonl
 from shared.source_fetch import require, stop_unwritten
 
 D = sys.argv[1]
@@ -124,7 +125,5 @@ for w in works:
     if w["id"] is None:
         n += 1
         w["id"] = f"W{n:04d}"
-with open(f"{D}/works.jsonl", "w") as f:
-    for w in works:
-        f.write(json.dumps(w) + "\n")
+write_jsonl(f"{D}/works.jsonl", works)
 print(f"records {len(recs)} -> works {len(works)}; flagged retracted/withdrawn {sum(1 for w in works if w.get('retracted'))}")

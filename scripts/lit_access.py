@@ -8,7 +8,7 @@ Adds access_route and oa_url to included.jsonl. Only rows with no route or "none
 looked up, and never an excluded work; the rest are left as they are.
 A lookup that still fails after retries stops the run before included.jsonl is written.
 """
-import json, sys
+import sys
 from collections import Counter
 
 from shared import shortlist
@@ -22,7 +22,5 @@ for w in works:
         continue
     with stop_unwritten(shortlist.path(D), on=w["id"]):
         look_up(w)
-with open(f"{D}/included.jsonl", "w") as f:
-    for w in works:
-        f.write(json.dumps(w) + "\n")
+shortlist.write(D, works)
 print(Counter(w["access_route"].split(" (")[0] for w in works if w.get("access_route")))

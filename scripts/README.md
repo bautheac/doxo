@@ -8,7 +8,7 @@ Each script's header holds its usage line. This file holds what the headers cann
 2. `lit_dedupe.py`: records to works
 3. `lit_snowball.py`: one run per round, then screen by hand
 4. `lit_expand.py`: sources the earlier stages left out, then screen by hand
-5. `lit_add.py`: append the later includes to `included.jsonl`
+5. `lit_add.py`: add the screens' includes to `included.jsonl`. A new search has no such file: this creates it, so run it once before step 4, which reads it
 6. `lit_access.py`: open-access routes
 7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both use `lit_match.py`, as does `shared/open_copy.py`)
 8. `lit_bibtex.py <search dir> docs/research/references.bib`
@@ -16,7 +16,7 @@ Each script's header holds its usage line. This file holds what the headers cann
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
-Stages share modules: `lit_match.py`, and those in `shared/`. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests.
+Stages share modules: `lit_match.py`, and those in `shared/`. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `shared/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `shared/safe_write.py` replaces a file whole, so an interrupted write leaves the old one.
 
 When a request still fails after retries (`lit_versions.py` tries each download only once):
 
@@ -32,6 +32,7 @@ After changing `included.jsonl`, run steps 8 and 9, then update the counts in th
 - `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl` and `manual.bib` are written by hand. `works.jsonl` and `included.jsonl` also carry hand repairs.
 - `lit_search.py <dir>` truncates `records.jsonl` and `hits.tsv`. To rerun part of a search, give the third argument, `source:query`, which appends.
 - `lit_access.py <dir>` looks up only the rows in `included.jsonl` with no route or `none found`, so a route set by hand stays. `lit_add.py` looks up only the rows it appends.
+- `lit_altero.py` never adds an excluded work, and leaves an item it already has untouched, so that item's `lit-status` line keeps its old value.
 - Before running a stage that rewrites a committed file, run it on a scratch copy and read the diff.
 
 ## Credentials and services
