@@ -12,7 +12,7 @@ Each script's header holds its usage line. This file holds what the headers cann
 6. `lit_access.py`: open-access routes
 7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both file a PDF only on `shared/pdf_identity.py`'s say-so)
 8. `lit_bibtex.py <search dir> docs/research/references.bib`
-9. `lit_altero.py <search dir> "Digital Financial Analyst"`
+9. `lit_altero.py <search dir> "Digital Financial Analyst"`: run it with `--dry-run` first, which lists what it would write, old and new value for each changed field, and writes nothing
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
@@ -38,13 +38,14 @@ After changing `included.jsonl`, run steps 8 and 9, then update the counts in th
 - `lit_access.py <dir>` looks up only the rows in `included.jsonl` with no route or `none found`, so a route set by hand stays. `lit_add.py` looks up only the rows it appends.
 - `lit_add.py` reads every screen on each run and never changes a row. To drop a work, set its row's `status` to `exc` by hand and record `exc` in a screen. Recording `exc` alone leaves the row as it is; deleting the row alone brings it back on the next run. Settling an `unres` row is the same: edit the row, not only the screen.
 - `lit_altero.py` never adds an excluded work, and leaves an item it already has untouched, so that item's `lit-status` line keeps its old value.
+- `lit_altero.py` overwrites the fields it manages, authors among creators included; its header lists them. It uploads only into attachments carrying its note `Uploaded by lit_altero.py`. An upload stopped before that note existed is reported and left: delete the empty attachment by hand to have the PDF sent.
 - Before running a stage that rewrites a committed file, run it on a scratch copy and read the diff.
 
 ## Credentials and services
 
 - Keys live in `/srv/repos/homelab/secrets/research.sops.yaml` and reach a script only through `sops exec-env <file> '<command>'`. `test-research-keys.sh` checks each one.
 - Shadow libraries are never a source. Paywalled PDFs come from the user's library login, through `fulltext/inbox/`.
-- Test `lit_altero.py` in a throwaway collection and delete it afterwards. Deleting a parent item deletes its attachments.
+- Test `lit_altero.py` in a throwaway collection and delete it afterwards. Delete its items before the collection: deleting a collection leaves its items in the library. Deleting a parent item deletes its attachments. Leave the tags: they are shared with the real items.
 - Read downloaded PDFs with `python3 -I`.
 
 ## Checks

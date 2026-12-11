@@ -2,25 +2,36 @@
 
 Usage (keys come from SOPS, never printed):
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
-    'python3 scripts/lit_altero.py docs/research/search-2026-12-10 "Digital Financial Analyst"'
+    'python3 scripts/lit_altero.py docs/research/search-2026-12-10 "Digital Financial Analyst" --dry-run'
+
+--dry-run lists what would be created, changed and attached, and writes nothing.
+Drop it to write.
 
 Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
-has no PDF yet, so the PDF syncs to Zotero Desktop.
+has no PDF yet, so the PDF syncs to Zotero Desktop. A link to a web page is not a
+PDF. An upload of the script's own that stopped halfway is resumed: the script
+knows its attachments by the note "Uploaded by lit_altero.py" on them, never by
+filename. An item with any other PDF attachment (linked or stored, whether or not
+its file has arrived) gets nothing, and that attachment is never uploaded to.
 
 Targets: included works with no open-access copy, unresolved works, and every
 included work whose PDF is held in <dir>/fulltext/, so that those PDFs reach
 Altero. An excluded work is never added, and an item it already has is left
 untouched: no field changes and no PDF.
-Idempotent: reuses the collection by name, skips works already in it
+Idempotent: reuses the collection by name (and stops, writing nothing, if two
+have that name), skips works already in it
 (matched on the "lit-id:" line in each item's Extra field), and brings the
 fields it manages on existing items (type, title, authors, date, DOI, URL,
 abstract, venue, and the lit-* and arXiv lines of Extra) in line with
-included.jsonl, keeping any other field and Extra line the user added.
+included.jsonl, keeping any other field and Extra line the user added, and any
+creator who is not an author (editor, translator and so on). A dry run shows
+the old and new value of each field it would change, shortened.
 Where two works are marked as one (merged_into), only one is a target, and neither a
 second item for it nor a change to the later one's item is made.
 An item whose lit-id is not in included.jsonl (a record since merged or
 removed) is reported and left untouched.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -28,6 +39,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import NamedTuple
 
 from shared import shortlist
 from shared.kept_rows import first_of, merged_ids
@@ -56,6 +68,10 @@ def raw(method, url, body, headers):
         return r.read()
 
 
+# Kept by the server on every attachment item this script makes. A filename proves nothing.
+MARKER = "Uploaded by lit_altero.py"
+
+
 def attach_pdf(parent, path, key=None):
     """Zotero file-upload flow: attachment item, upload authorization, upload, register.
 
@@ -67,7 +83,7 @@ def attach_pdf(parent, path, key=None):
         res = call("POST", "/items", [{
             "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
             "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
-            "tags": [], "relations": {},
+            "note": MARKER, "tags": [], "relations": {},
         }])
         if res.get("failed"):
             raise RuntimeError(json.dumps(res["failed"]))
@@ -107,6 +123,13 @@ def creators(w):
     return [{"creatorType": "author", "name": a} for a in (w.get("authors") or [])]
 
 
+def with_authors(held, authors):
+    """An item's creators with its authors replaced. Editors, translators and the rest are the user's."""
+    if [c for c in held if c.get("creatorType") == "author"] == authors:
+        return held
+    return authors + [c for c in held if c.get("creatorType") != "author"]
+
+
 def managed(w):
     """The fields this script owns on an item; everything else belongs to the user."""
     t = item_type(w)
@@ -137,35 +160,72 @@ def to_item(w, coll, reason):
             "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": reason}]}
 
 
-def sync(item, w):
-    """Bring the managed fields of an existing item in line with the record. True if changed."""
+def change(item, w):
+    """(item data with the managed fields in line with the work's shortlist row, names of the fields
+    that differ), or None if nothing differs."""
     data, want = item["data"], managed(w)
     user_extra = [l for l in (data.get("extra") or "").splitlines() if not l.startswith(MANAGED_EXTRA)]
     want["extra"] = "\n".join([want["extra"]] + user_extra)
-    if all(data.get(k, [] if k == "creators" else "") == v for k, v in want.items()):
-        return False
+    want["creators"] = with_authors(data.get("creators", []), want["creators"])
+    differ = [k for k, v in want.items() if data.get(k, [] if k == "creators" else "") != v]
+    if not differ:
+        return None
     # A type change must not carry the old type's venue field.
     new = {k: v for k, v in data.items() if k not in VENUE_FIELD.values()}
     new.update(want)
-    call("PUT", f"/items/{item['key']}", new, {"If-Unmodified-Since-Version": str(item["version"])})
-    return True
+    differ += [k for k in VENUE_FIELD.values() if data.get(k) and k not in new]
+    return new, sorted(differ)
+
+
+def every(path):
+    """All of a listing. The server gives it a page at a time."""
+    rows = []
+    while True:
+        page = call("GET", f"{path}?limit=100&start={len(rows)}")
+        if not page:
+            return rows
+        rows += page
 
 
 def collection_items(coll):
     """Map lit-id to item for every top-level item in the collection."""
-    have, start = {}, 0
-    while True:
-        page = call("GET", f"/collections/{coll}/items/top?limit=100&start={start}")
-        for i in page:
-            for line in (i["data"].get("extra") or "").splitlines():
-                if line.startswith("lit-id: "):
-                    have[line[8:].strip()] = i
-        if len(page) < 100:
-            return have
-        start += 100
+    have = {}
+    for i in every(f"/collections/{coll}/items/top"):
+        for line in (i["data"].get("extra") or "").splitlines():
+            if line.startswith("lit-id: "):
+                have[line[8:].strip()] = i
+    return have
 
 
-def main(d, name):
+class Change(NamedTuple):
+    lid: str
+    item: dict  # as read
+    data: dict  # as it would be sent
+    fields: list  # names of those that differ
+
+
+class New(NamedTuple):
+    work: dict
+    reason: str  # why it is a target
+
+
+class Upload(NamedTuple):
+    lid: str
+    parent: str | None  # item key, None for an item still to be created
+    pdf: str
+    resume: str | None  # key of the script's own attachment whose upload stopped
+
+
+class Plan(NamedTuple):
+    collection: str | None  # its key, None if it has to be created
+    changes: list[Change]
+    new: list[New]
+    uploads: list[Upload]
+    summary: str
+
+
+def plan(d, name):
+    """Read the shortlist and the library and decide what to write. Writes nothing."""
     works, ones, held = shortlist.read(d), shortlist.one_per_work(d), shortlist.copies(d)
     targets = []
     for w in ones:
@@ -174,18 +234,16 @@ def main(d, name):
         elif not shortlist.excluded(w) and w["id"] in held:
             targets.append((w, "has-fulltext"))
 
-    colls = call("GET", "/collections?limit=100")
-    coll = next((c["key"] for c in colls if c["data"]["name"] == name), None)
-    if coll is None:
-        res = call("POST", "/collections", [{"name": name}])
-        coll = res["successful"]["0"]["key"]
-        print("created collection", coll)
-    else:
+    named = [c["key"] for c in every("/collections") if c["data"]["name"] == name]
+    if len(named) > 1:
+        sys.exit(f'{len(named)} collections are named "{name}" ({", ".join(named)}): '
+                 "rename all but one. Nothing written.")
+    coll = named[0] if named else None
+    if coll:
         print("reusing collection", coll)
+    have = collection_items(coll) if coll else {}
 
-    have = collection_items(coll)
-
-    fixed = 0
+    changes = []
     by_id = {w["id"]: w for w in works}
     excluded = {w["id"] for w in works if shortlist.excluded(w)}
     later = by_id.keys() - {w["id"] for w in ones}
@@ -193,15 +251,10 @@ def main(d, name):
     for lid, i in have.items():
         if lid not in by_id:
             print(f"unknown lit-id {lid}: item left as is")
-            continue
-        if lid in left_alone:
+        elif lid in left_alone:
             print(f"{'excluded' if lid in excluded else 'merged'} work {lid}: item left as is")
-            continue
-        try:
-            fixed += sync(i, by_id[lid])
-        except urllib.error.HTTPError as e:
-            print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
-    print("items synced", fixed)
+        elif changed := change(i, by_id[lid]):
+            changes.append(Change(lid, i, *changed))
 
     merged = merged_ids(d)
     in_library = {first_of(merged, lid): lid for lid in have}
@@ -209,33 +262,113 @@ def main(d, name):
     for w, reason in targets:
         other = in_library.get(first_of(merged, w["id"]))
         if other is None:
-            new.append(to_item(w, coll, reason))
+            new.append(New(w, reason))
         elif w["id"] not in have:
             print(f"{w['id']} not added: the library holds it as {other}")
-    for i in range(0, len(new), 50):
-        res = call("POST", "/items", new[i : i + 50])
-        if res.get("failed"):
-            print("failed:", json.dumps(res["failed"]))
-        print("posted", len(res.get("successful", {})), "items")
-    print(f"targets={len(targets)} already={len(have)} new={len(new)}")
 
-    if new:
-        have = collection_items(coll)
-    attached = 0
+    uploads = []
     for lid, i in have.items():
-        pdf = held.get(lid) or shortlist.pdf_path(d, lid)
-        if lid in left_alone or not os.path.exists(pdf):
+        pdf = held.get(lid)  # held lists no unknown lit-id
+        if lid in left_alone or not pdf:
             continue
-        kids = [k for k in call("GET", f"/items/{i['key']}/children")
-                if k["data"].get("contentType") == "application/pdf"]
-        # The server sets md5 only once the file is registered; a PDF child
-        # without it is an upload that stopped halfway.
-        if any(k["data"].get("md5") for k in kids):
+        # A web link is not a PDF, whatever it points at.
+        pdfs = [k["data"] for k in every(f"/items/{i['key']}/children")
+                if k["data"].get("contentType") == "application/pdf" and k["data"].get("linkMode") != "linked_url"]
+        # The server sets md5 only once the file is registered.
+        if any(k.get("md5") for k in pdfs):
             continue
-        attach_pdf(i["key"], pdf, kids[0]["key"] if kids else None)
-        attached += 1
+        # Without it, one this script made is an upload that stopped halfway. Any other is the
+        # user's: it is not touched, and the item gets no second PDF.
+        if any(MARKER not in (k.get("note") or "") or k.get("filename") != os.path.basename(pdf) for k in pdfs):
+            print(f"{lid}: no PDF added, it has one this script did not make")
+            continue
+        uploads.append(Upload(lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
+    uploads += [Upload(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
+
+    return Plan(coll, changes, new, uploads, f"targets={len(targets)} already={len(have)} new={len(new)}")
+
+
+def shown(field, value):
+    """A field's value as the preview gives it. Of the creators, only the authors can change."""
+    if field != "creators":
+        return value
+    return "; ".join(c.get("name") or f"{c.get('firstName', '')} {c.get('lastName', '')}".strip()
+                     for c in value or [] if c.get("creatorType") == "author")
+
+
+def old_and_new(old, new, width=60):
+    """Both values, quoted, each cut to width from shortly before where they part."""
+    start = max(0, len(os.path.commonprefix([old, new])) - width // 3)
+
+    def cut(s):
+        s = ("..." if start else "") + s[start:start + width] + ("..." if len(s) > start + width else "")
+        return json.dumps(s, ensure_ascii=False)
+
+    return f"{cut(old)} -> {cut(new)}"
+
+
+def preview(todo, name):
+    if todo.collection is None:
+        print(f'would create collection "{name}"')
+    for lid, item, data, fields in todo.changes:
+        print(f"would change {lid}:")
+        for f in fields:
+            print(f"  {f}: {old_and_new(shown(f, item['data'].get(f, '')), shown(f, data.get(f, '')))}")
+    for w, reason in todo.new:
+        print(f"would create {w['id']} ({reason}, {item_type(w)}): {w.get('title') or ''}")
+    for lid, _, pdf, resume in todo.uploads:
+        print(f"would {'resume the upload of' if resume else 'attach'} {os.path.basename(pdf)} to {lid}")
+    print(todo.summary)
+    print("dry run: nothing written")
+
+
+def send(todo, name):
+    coll = todo.collection
+    if coll is None:
+        res = call("POST", "/collections", [{"name": name}])
+        coll = res["successful"]["0"]["key"]
+        print("created collection", coll)
+
+    fixed = 0
+    for lid, item, data, _ in todo.changes:
+        try:
+            call("PUT", f"/items/{item['key']}", data, {"If-Unmodified-Since-Version": str(item["version"])})
+            fixed += 1
+        except urllib.error.HTTPError as e:
+            print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
+    print("items synced", fixed)
+
+    created = {}  # lit-id -> key of its new item
+    for i in range(0, len(todo.new), 50):
+        batch = todo.new[i : i + 50]
+        res = call("POST", "/items", [to_item(w, coll, reason) for w, reason in batch])
+        for n, why in res.get("failed", {}).items():
+            lid = batch[int(n)].work["id"]
+            left_out = "".join(f"; {os.path.basename(u.pdf)} not attached" for u in todo.uploads if u.lid == lid)
+            print(f"not created {lid}: {why.get('code')} {why.get('message')}{left_out}")
+        for n, item in res.get("successful", {}).items():
+            created[batch[int(n)].work["id"]] = item["key"]
+        print("posted", len(res.get("successful", {})), "items")
+    print(todo.summary)
+
+    attached = 0
+    for lid, parent, pdf, resume in todo.uploads:
+        parent = parent or created.get(lid)
+        if parent:
+            attach_pdf(parent, pdf, resume)
+            attached += 1
     print("pdfs attached", attached)
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Sync a search's shortlist into an Altero collection.")
+    parser.add_argument("search", help="search folder")
+    parser.add_argument("collection", help="collection name, created if there is none")
+    parser.add_argument("--dry-run", action="store_true", help="list what would be written, and write nothing")
+    args = parser.parse_args()
+    todo = plan(args.search, args.collection)
+    (preview if args.dry_run else send)(todo, args.collection)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main()
