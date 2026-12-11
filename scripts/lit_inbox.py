@@ -25,8 +25,7 @@ from lit_match import mismatch  # noqa: E402
 from shared import shortlist  # noqa: E402
 
 D = sys.argv[1]
-FT = os.path.join(D, "fulltext")
-INBOX = os.path.join(FT, "inbox")
+INBOX = os.path.join(shortlist.fulltext_dir(D), "inbox")
 
 
 todo = {w["id"]: w for w in shortlist.read(D) if shortlist.needs_copy(D, w)}

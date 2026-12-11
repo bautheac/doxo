@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Adds to included.jsonl the works that the screens marked "inc" and it lacks, creating
-the file for a new search.
+"""Adds to included.jsonl the works that the screens marked "inc" or "unres" and it lacks,
+creating the file for a new search. A work marked "exc" gets no row.
 
 Reads decisions from screening_decisions.txt, screening-snowball-*.txt, screening-rescreen.txt
 and screening-extra.txt, in that order: a later line on a work replaces an earlier one.
@@ -40,15 +40,18 @@ decisions = {}  # work id -> (decision, code, file)
 for name in ("screening_decisions.txt", *snowball, *LATER):
     for line in lines(f"{D}/{name}"):
         p = line.split()
-        if len(p) >= 3 and not line.startswith("#"):
+        if len(p) >= 2 and not line.startswith("#"):
             wid = f"W{int(p[0]):04d}" if p[0].isdigit() else p[0]
-            decisions[wid] = (p[1], p[2], name)
+            decisions[wid] = (p[1], p[2] if len(p) > 2 else None, name)
 
-have = {w["id"] for w in shortlist.read(D)} if os.path.exists(shortlist.path(D)) else set()
-new = [shortlist.new_row(wid, code, meta[wid], f"Added after the first run ({name})." if name in LATER else None)
-       for wid, (decision, code, name) in decisions.items() if decision == "inc" and wid not in have]
+have = shortlist.ids(D)
+new = [shortlist.new_row(wid, decision, code, meta[wid], f"Added after the first run ({name})." if name in LATER else None)
+       for wid, (decision, code, name) in decisions.items() if decision in ("inc", "unres") and wid not in have]
 if not new:
     sys.exit("nothing to add")
+uncoded = [w["id"] for w in new if not w["code"]]
+if uncoded:
+    sys.exit(f"{shortlist.path(D)} not written: no code on the decision for {' '.join(uncoded)}")
 
 for w in new:
     with stop_unwritten(shortlist.path(D), on=w["id"]):

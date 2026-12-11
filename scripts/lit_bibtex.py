@@ -48,7 +48,7 @@ if os.path.exists(f"{D}/manual.bib"):
         m = re.match(r"% (\S+)\n(@.*)", block, re.S)
         if m:
             manual[m[1]] = m[2].strip()
-works = [w for w in shortlist.read(D) if w["status"] == "inc"]
+works = [w for w in shortlist.read(D) if shortlist.included(w)]
 entries, failed = [], []
 for w in works:
     doi = w.get("doi")

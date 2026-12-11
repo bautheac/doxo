@@ -67,7 +67,7 @@ def ident(w):
 
 known = [json.loads(l) for p in sorted(glob.glob(f"{D}/*.jsonl")) if not p.endswith(("expand.jsonl", "included.jsonl"))
          for l in open(p)]
-included = [w for w in shortlist.read(D) if w["status"] == "inc"]
+included = [w for w in shortlist.read(D) if shortlist.included(w)]
 by_id = {w["id"]: w for w in known if "id" in w}
 by_id.update({w["id"]: w for w in included})
 found = []  # (record, route)

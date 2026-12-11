@@ -170,8 +170,8 @@ def main(d, name):
     works = shortlist.read(d)
     targets = []
     for w in works:
-        if shortlist.wants_copy(w):
-            targets.append((w, "needs-abstract" if w["status"] == "unres" else "needs-fulltext"))
+        if shortlist.needs_library_access(w):
+            targets.append((w, "needs-abstract" if shortlist.unresolved(w) else "needs-fulltext"))
         elif not shortlist.excluded(w) and os.path.exists(shortlist.pdf_path(d, w["id"])):
             targets.append((w, "has-fulltext"))
 

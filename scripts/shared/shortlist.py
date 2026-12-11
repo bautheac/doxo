@@ -6,7 +6,7 @@ import html
 import json
 import os
 
-from shared.safe_write import write_jsonl, write_text
+from shared.safe_write import jsonl, write_jsonl, write_text
 
 # What a new row takes from the work's record, in the order the fields are written.
 FROM_RECORD = ("title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted")
@@ -21,12 +21,24 @@ def read(search):
         return [json.loads(l) for l in f]
 
 
-def new_row(wid, code, record, note=None):
-    """The row for a newly included work."""
+def _lines(search):
+    """The lines as written, none if there is no shortlist yet."""
+    if not os.path.exists(path(search)):
+        return []
+    with open(path(search)) as f:
+        return f.readlines()
+
+
+def ids(search):
+    return {json.loads(l)["id"] for l in _lines(search)}
+
+
+def new_row(wid, status, code, record, note=None):
+    """The row for a work newly judged "inc" or "unres"."""
     def clean(v):  # Crossref titles and abstracts carry HTML entities
         return " ".join(html.unescape(v).split()) if isinstance(v, str) else v
 
-    row = {"id": wid, "status": "inc", "code": code, **{k: clean(record.get(k)) for k in FROM_RECORD}}
+    row = {"id": wid, "status": status, "code": code, **{k: clean(record.get(k)) for k in FROM_RECORD}}
     return {**row, "note": note} if note else row
 
 
@@ -36,28 +48,37 @@ def write(search, works):
 
 def add(search, rows):
     """Add rows, keeping the text of those already there. Creates the shortlist if there is none."""
-    old = ""
-    if os.path.exists(path(search)):
-        with open(path(search)) as f:
-            old = f.read()
+    old = "".join(_lines(search))
     if old and not old.endswith("\n"):
         old += "\n"
-    write_text(path(search), old + "".join(json.dumps(w) + "\n" for w in rows))
+    write_text(path(search), old + jsonl(rows))
+
+
+def fulltext_dir(search):
+    return os.path.join(search, "fulltext")
 
 
 def pdf_path(search, wid):
-    return os.path.join(search, "fulltext", f"{wid}.pdf")
+    return os.path.join(fulltext_dir(search), f"{wid}.pdf")
+
+
+def included(w):
+    return w["status"] == "inc"
 
 
 def excluded(w):
     return w["status"] == "exc"
 
 
-def wants_copy(w):
+def unresolved(w):
+    return w["status"] == "unres"
+
+
+def needs_library_access(w):
     """No open copy is known for it, or it cannot be judged yet. Never an excluded work."""
-    return not excluded(w) and (w["status"] == "unres" or w.get("access_route") == "none found")
+    return not excluded(w) and (unresolved(w) or w.get("access_route") == "none found")
 
 
 def needs_copy(search, w):
-    """Wants a copy and no PDF of it is held."""
-    return wants_copy(w) and not os.path.exists(pdf_path(search, w["id"]))
+    """Needs library access and no PDF of it is held."""
+    return needs_library_access(w) and not os.path.exists(pdf_path(search, w["id"]))

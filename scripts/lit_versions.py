@@ -33,11 +33,10 @@ from pypdf import PdfReader
 
 from lit_match import mismatch
 from shared import shortlist
-from shared.safe_write import write_text
+from shared.safe_write import write_bytes, write_text
 from shared.source_fetch import Failed, Redirects, fetch, in_path, require
 
 D = sys.argv[1]
-OUT = os.path.join(D, "fulltext")
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
 BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|annas-archive|albayanres", re.I)
 STOP = {"a", "an", "the", "of", "and", "or", "in", "on", "for", "to", "from", "by", "with", "do", "is", "at"}
@@ -176,7 +175,7 @@ def record(row):
 
 def main():
     todo = [w for w in shortlist.read(D) if shortlist.needs_copy(D, w)]
-    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(shortlist.fulltext_dir(D), exist_ok=True)
     rows = []
     for w in todo:
         tried, note, got, failed = [], "", None, []
@@ -199,8 +198,7 @@ def main():
                     continue
                 if isinstance(res, bytes):
                     got = u
-                    with open(shortlist.pdf_path(D, w["id"]), "wb") as f:
-                        f.write(res)
+                    write_bytes(shortlist.pdf_path(D, w["id"]), res)
                     break
             if got or scholar_done:
                 break

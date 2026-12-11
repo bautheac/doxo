@@ -75,6 +75,23 @@ class FullDisk(SearchDir):
         self.assert_kept("references.bib", "lit_bibtex.py", [str(self.dir), str(self.dir / "references.bib")], offline)
 
 
+class Downloading(SearchDir):
+    def test_a_download_cut_short_leaves_no_copy(self):
+        write(self.dir / "included.jsonl", [work("W0001", access_route="none found")])
+
+        def serve(request):
+            if "openalex" in request.url:
+                return Response({"locations": [{"pdf_url": "https://host.example/paper.pdf"}]})
+            if request.url == "https://host.example/paper.pdf":
+                return Response("%PDF\nTitle of W0001 Ada Lovelace")
+            return Response({})
+
+        with full_disk(self.dir), self.assertRaises(OSError):
+            run("lit_versions.py", [str(self.dir)], serve)
+
+        self.assertEqual(list((self.dir / "fulltext").iterdir()), [])
+
+
 class Adding(SearchDir):
     def test_a_shortlist_saved_without_a_final_newline_keeps_its_last_row(self):
         old = json.dumps(work("W0001"))

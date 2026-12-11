@@ -134,6 +134,35 @@ class FirstShortlist(SearchDir):
 
         self.assertEqual([r["id"] for r in self.added()], ["W0001", "S1-0001"])
 
+    def test_a_later_decision_without_a_code_still_wins(self):
+        (self.dir / "screening-extra.txt").write_text("W0003 exc\n")
+
+        self.assertEqual([r["id"] for r in self.added()], ["W0001", "S1-0001"])
+
+    def test_an_include_without_a_code_stops_the_run(self):
+        (self.dir / "screening-extra.txt").write_text("W0003 inc\n")
+
+        self.assert_stops("lit_add.py", [str(self.dir)], offline, self.dir / "included.jsonl", "W0003", "code")
+
+    def test_recording_exc_alone_leaves_an_existing_row_as_it_was(self):
+        before = self.added()
+        (self.dir / "screening-extra.txt").write_text("W0003 exc E7\n")
+
+        with self.assertRaises(SystemExit):  # nothing to add
+            run("lit_add.py", [str(self.dir)], offline)
+
+        self.assertEqual([json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()], before)
+
+    def test_an_unresolved_work_gets_a_row_to_be_chased(self):
+        (self.dir / "screening-extra.txt").write_text("W0002 unres - no abstract\n")
+
+        rows = {r["id"]: r for r in self.added()}
+
+        self.assertEqual((rows["W0002"]["status"], rows["W0002"]["code"]), ("unres", "-"))
+        self.assertEqual(list(rows["W0002"]), ["id", "status", "code", "title", "year", "doi", "arxiv", "openalex",
+                                               "venue", "authors", "abstract", "retracted", "note", "access_route",
+                                               "oa_url"])
+
 
 if __name__ == "__main__":
     unittest.main()
