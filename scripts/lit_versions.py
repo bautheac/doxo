@@ -23,7 +23,6 @@ Usage (keys come from SOPS, never printed):
     'uv run --with pypdf python3 scripts/lit_versions.py docs/research/search-2026-12-10'
 """
 import io
-import json
 import os
 import re
 import sys
@@ -33,6 +32,7 @@ import urllib.request
 from pypdf import PdfReader
 
 from lit_match import mismatch
+from shared import shortlist
 from shared.source_fetch import Failed, Redirects, fetch, in_path, require
 
 D = sys.argv[1]
@@ -176,10 +176,7 @@ def record(row):
 
 
 def main():
-    works = [json.loads(l) for l in open(os.path.join(D, "included.jsonl"))]
-    todo = [w for w in works
-            if (w["status"] == "unres" or w.get("access_route") == "none found")
-            and not os.path.exists(os.path.join(OUT, f"{w['id']}.pdf"))]
+    todo = [w for w in shortlist.read(D) if shortlist.needs_copy(D, w)]
     os.makedirs(OUT, exist_ok=True)
     rows = []
     for w in todo:
@@ -203,7 +200,7 @@ def main():
                     continue
                 if isinstance(res, bytes):
                     got = u
-                    with open(os.path.join(OUT, f"{w['id']}.pdf"), "wb") as f:
+                    with open(shortlist.pdf_path(D, w["id"]), "wb") as f:
                         f.write(res)
                     break
             if got or scholar_done:

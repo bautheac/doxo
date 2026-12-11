@@ -13,7 +13,6 @@ Usage:
   uv run --with pypdf python3 -I scripts/lit_inbox.py docs/research/search-2026-12-10
 """
 import hashlib
-import json
 import os
 import sys
 
@@ -22,16 +21,14 @@ from pypdf import PdfReader
 # python3 -I leaves the script's own directory off the path.
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from lit_match import mismatch  # noqa: E402
+from shared import shortlist  # noqa: E402
 
 D = sys.argv[1]
 FT = os.path.join(D, "fulltext")
 INBOX = os.path.join(FT, "inbox")
 
 
-works = [json.loads(l) for l in open(os.path.join(D, "included.jsonl"))]
-todo = {w["id"]: w for w in works
-        if (w["status"] == "unres" or w.get("access_route") == "none found")
-        and not os.path.exists(os.path.join(FT, f"{w['id']}.pdf"))}
+todo = {w["id"]: w for w in shortlist.read(D) if shortlist.needs_copy(D, w)}
 
 seen, pairs, names = set(), [], []
 for name in sorted(os.listdir(INBOX)):
@@ -50,7 +47,7 @@ filed = set()
 for _, name, wid in sorted(pairs, reverse=True):
     if name in filed or wid not in todo:
         continue
-    os.rename(os.path.join(INBOX, name), os.path.join(FT, f"{wid}.pdf"))
+    os.rename(os.path.join(INBOX, name), shortlist.pdf_path(D, wid))
     filed.add(name)
     print(f"{name}\t-> {wid}\t{todo.pop(wid)['title'][:60]}")
 

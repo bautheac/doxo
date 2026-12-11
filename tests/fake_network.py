@@ -7,6 +7,7 @@ faked below its redirect and error handling, so those run for real. Importing
 are not reached.
 
 pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
+Anything else is unreadable. Library is an in-memory Altero for lit_altero.py.
 """
 import contextlib, email.message, io, json, os, pathlib, runpy, sys, tempfile, time, types, unittest
 import urllib.parse, urllib.request, urllib.response
@@ -16,7 +17,8 @@ SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
 # Distinct values, so a test can assert that none is ever printed.
 ENV = {name: f"SECRET-{name}" for name in (
     "openalex_api_key", "semantic_scholar_api_key", "core_api_key", "serpapi_key",
-    "crossref_mailto", "unpaywall_email")}
+    "crossref_mailto", "unpaywall_email", "altero_api_key", "altero_user_id")}
+ENV["altero_api_url"] = "https://library.example"
 
 
 class Request:
@@ -44,9 +46,56 @@ def offline(request):
 
 
 class PdfReader:
-    def __init__(self, stream):
-        text = stream.read().decode().split("\n", 1)[1]
+    def __init__(self, source):  # a stream or a path, as pypdf takes both
+        blob = source.read() if hasattr(source, "read") else pathlib.Path(source).read_bytes()
+        if not blob.startswith(b"%PDF\n"):
+            raise ValueError("not a PDF")
+        text = blob.decode().split("\n", 1)[1]
         self.pages = [types.SimpleNamespace(extract_text=lambda: text)]
+
+
+class Library:
+    """items maps each key to that item's data."""
+
+    def __init__(self, *items):
+        self.collections, self.items = {}, {}
+        for data in items:
+            self.add_item(data)
+
+    def add_item(self, data):
+        key = f"K{len(self.items) + 1}"
+        self.items[key] = data
+        return key
+
+    def add_collection(self, name):
+        key = f"C{len(self.collections) + 1}"
+        self.collections[key] = name
+        return key
+
+    def listing(self, wanted):
+        return Response([{"key": k, "version": 1, "data": d} for k, d in self.items.items() if wanted(d)])
+
+    def __call__(self, request):
+        path = request.url.split(f"/users/{ENV['altero_user_id']}", 1)[-1]
+        parts, post = path.strip("/").split("/"), request.method == "POST"
+        if path == "/collections":
+            if post:
+                key = self.add_collection(json.loads(request.body)[0]["name"])
+                return Response({"successful": {"0": {"key": key}}})
+            return Response([{"key": k, "data": {"name": n}} for k, n in self.collections.items()])
+        if path.endswith("/items/top"):
+            return self.listing(lambda d: parts[1] in d.get("collections", []))
+        if path == "/items" and post:
+            new = [self.add_item(d) for d in json.loads(request.body)]
+            return Response({"successful": {str(n): {"key": k} for n, k in enumerate(new)}})
+        if path.endswith("/children"):
+            return self.listing(lambda d: d.get("parentItem") == parts[1])
+        if path.endswith("/file"):
+            return Response({"exists": 1})
+        if request.method == "PUT":
+            self.items[parts[1]] = json.loads(request.body)
+            return Response("")
+        raise AssertionError(f"unexpected library request: {request.method} {path}")
 
 
 def run(script, args, serve):

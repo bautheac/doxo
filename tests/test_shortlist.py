@@ -1,0 +1,93 @@
+"""Stages that read or write the shortlist, each run whole on a throwaway search folder."""
+import json, unittest
+
+from fake_network import Library, Response, SearchDir, offline, run, work, write
+
+TITLES = {
+    "W0001": "Analyst reports written by language models",
+    "W0002": "Earnings calls and machine interpretation",
+    "W0003": "Sentiment of chief executives in filings",
+    "W0004": "Forecast dispersion after annual disclosures",
+    "W0005": "Retrieval over historical regulatory filings",
+    "W0006": "Information discovery by sell side research",
+}
+
+
+def shortlisted(wid, **extra):
+    return work(wid, title=TITLES[wid], **extra)
+
+
+def pdf(wid):
+    return f"%PDF\n{TITLES[wid]} Ada Lovelace"
+
+
+class WhichWorksNeedACopy(SearchDir):
+    """W0001 and W0002 need a copy. W0003 and W0004 are excluded, W0004 with its PDF
+    held. W0005 has an open route. W0006 has no route but its PDF is held."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.dir / "included.jsonl", [
+            shortlisted("W0001", access_route="none found"),
+            shortlisted("W0002", status="unres", access_route="Unpaywall (publisher)"),
+            shortlisted("W0003", status="exc", code="E2", access_route="none found"),
+            shortlisted("W0004", status="exc", code="E2", access_route="arXiv"),
+            shortlisted("W0005", access_route="arXiv"),
+            shortlisted("W0006", access_route="none found"),
+        ])
+        self.fulltext = self.dir / "fulltext"
+        (self.fulltext / "inbox").mkdir(parents=True)
+        for wid in ("W0004", "W0006"):
+            (self.fulltext / f"{wid}.pdf").write_text(pdf(wid))
+
+    def test_versions_hunts_only_works_that_need_a_copy(self):
+        def serve(request):
+            return Response({"organic_results": []} if "serpapi" in request.url else {})
+
+        run("lit_versions.py", [str(self.dir)], serve)
+
+        rows = (self.dir / "versions.tsv").read_text().splitlines()[1:]
+        self.assertEqual([r.split("\t")[0] for r in rows], ["W0001", "W0002"])
+
+    def test_inbox_files_only_works_that_need_a_copy(self):
+        for wid in ("W0001", "W0002", "W0003"):
+            (self.fulltext / "inbox" / f"download-{wid}.pdf").write_text(pdf(wid))
+
+        printed = run("lit_inbox.py", [str(self.dir)], offline)
+
+        self.assertEqual(sorted(p.name for p in self.fulltext.glob("*.pdf")),
+                         ["W0001.pdf", "W0002.pdf", "W0004.pdf", "W0006.pdf"])
+        self.assertEqual([p.name for p in (self.fulltext / "inbox").iterdir()], ["download-W0003.pdf"])
+        self.assertIn("still missing: none", printed)
+
+    def test_library_gets_no_excluded_work(self):
+        library = Library()
+
+        run("lit_altero.py", [str(self.dir), "Test"], library)
+
+        added = {d["extra"].split()[1]: d["tags"][1]["tag"] for d in library.items.values() if "extra" in d}
+        self.assertEqual(added, {"W0001": "needs-fulltext", "W0002": "needs-abstract", "W0006": "needs-fulltext"})
+
+    def test_library_leaves_the_item_of_an_excluded_work_alone(self):
+        item = {"itemType": "journalArticle", "title": "My own title", "collections": ["C1"],
+                "extra": "lit-id: W0004\nlit-status: inc I1"}
+        library = Library(dict(item))
+        library.add_collection("Test")
+
+        printed = run("lit_altero.py", [str(self.dir), "Test"], library)
+
+        self.assertEqual(library.items["K1"], item)
+        self.assertEqual([d for d in library.items.values() if d.get("parentItem") == "K1"], [])
+        self.assertIn("excluded work W0004: item left as is", printed)
+
+    def test_access_lookup_skips_excluded_works(self):
+        rows = [shortlisted("W0003", status="exc", access_route="none found"), shortlisted("W0004", status="exc")]
+        write(self.dir / "included.jsonl", rows)
+
+        run("lit_access.py", [str(self.dir)], offline)
+
+        self.assertEqual([json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()], rows)
+
+
+if __name__ == "__main__":
+    unittest.main()
