@@ -58,7 +58,7 @@ boolean = 'title:(analyst OR analysts OR "equity research") AND (AI OR LLM OR LL
 plain = 'AI LLM analyst'
 arxiv = '(ti:analyst OR ti:analysts OR ti:"equity research") AND (ti:AI OR ti:LLM OR ti:LLMs OR ti:"language model" OR ti:"language models" OR ti:GPT OR ti:ChatGPT)'
 
-# The second screener's sample, so that lit_agreement.py can draw it again.
+# The second screener's sample, so that `doxo agreement` can draw it again.
 [agreement]
 random_seed = 20261210
 abstract = 50  # title passes drawn for the abstract sample, which was drawn first
