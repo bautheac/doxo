@@ -16,11 +16,11 @@ Each script's header holds its usage line. This file holds what the headers cann
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
-Modules that stages share are in `shared/`. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed"; `lit_access.py` still makes its own requests.
+Modules that stages share are in `shared/`. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests.
 
 When a request still fails after retries:
 
-- `lit_dedupe.py`, `lit_snowball.py`, `lit_expand.py`, `lit_authors.py` and `lit_bibtex.py` stop and write nothing.
+- `lit_dedupe.py`, `lit_snowball.py`, `lit_expand.py`, `lit_authors.py`, `lit_bibtex.py`, `lit_access.py` and `lit_add.py` stop and write nothing.
 - `lit_search.py` goes on and puts `failed:<status or error>` in the `http` column of `hits.tsv`. Records kept for that row are partial; rerun that `source:query`.
 - `lit_versions.py` goes on and records the work as `failed` in `versions.tsv`, unless it found a copy or the row was already `found` or `rejected`. Rerun it to settle those works.
 
@@ -31,7 +31,7 @@ After changing `included.jsonl`, run steps 8 and 9, then update the counts in th
 - Work IDs (`W####`, `S<round>-####`, `E-####`, `H-####`) are permanent. Screening files, seed lists, PDF names and Altero items refer to them.
 - `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl` and `manual.bib` are written by hand. `works.jsonl` and `included.jsonl` also carry hand repairs.
 - `lit_search.py <dir>` truncates `records.jsonl` and `hits.tsv`. To rerun part of a search, give the third argument, `source:query`, which appends.
-- `lit_access.py <dir>` rewrites the route of every row in `included.jsonl`, including routes set by hand. For new rows only, use `lit_add.py`, or run it on a scratch copy that holds just those rows.
+- `lit_access.py <dir>` looks up only the rows in `included.jsonl` with no route or `none found`, so a route set by hand stays. `lit_add.py` looks up only the rows it appends.
 - Before running a stage that rewrites a committed file, run it on a scratch copy and read the diff.
 
 ## Credentials and services

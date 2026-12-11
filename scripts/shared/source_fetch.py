@@ -6,7 +6,8 @@
 
 A failure is never an empty answer. The calling stage chooses to stop, skip or
 log; one that does nothing stops before it writes. A Failed names the source and
-status only, never a URL, parameter or header, which can hold a key.
+status only, never a URL, parameter or header, which can hold a key. A redirect
+to another host, or off HTTPS, takes none of the caller's headers with it.
 """
 import http.client
 import json
@@ -62,6 +63,20 @@ class Answer:
         return root
 
 
+class Redirects(urllib.request.HTTPRedirectHandler):
+    """urllib would send Authorization and x-api-key on to whatever host a redirect names."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        old, to = (urllib.parse.urlsplit(u)[:2] for u in (req.full_url, newurl))
+        if new and old != to:
+            new.headers = {k: v for k, v in new.headers.items() if k == "User-agent"}
+        return new
+
+
+_opener = urllib.request.build_opener(Redirects)
+
+
 def named(url):
     """(name of the source at url, seconds to wait after a request to it)"""
     host = urllib.parse.urlsplit(url).hostname
@@ -79,7 +94,8 @@ def require(url, **request):
 def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True, limit=None):
     """GET url, or POST body to it as JSON.
 
-    opener replaces urllib's own, e.g. to refuse some redirects; what its handlers
+    opener replaces the default, e.g. to refuse some redirects; build it on a
+    subclass of Redirects, so that headers are still dropped. What its handlers
     raise, other than urllib's errors, reaches the caller. retry=False tries once,
     for a link where there are others to try. limit caps the bytes read.
     """
@@ -95,8 +111,7 @@ def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True,
         if attempt:
             time.sleep(5 * 2 ** (attempt - 1))
         try:
-            send = opener.open if opener else urllib.request.urlopen
-            with send(urllib.request.Request(url, data, headers), timeout=90) as r:
+            with (opener or _opener).open(urllib.request.Request(url, data, headers), timeout=90) as r:
                 content = r.read(limit)
         except urllib.error.HTTPError as e:
             status = e.code

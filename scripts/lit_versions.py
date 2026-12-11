@@ -33,7 +33,7 @@ import urllib.request
 from pypdf import PdfReader
 
 from lit_match import mismatch
-from shared.source_fetch import Failed, fetch, require
+from shared.source_fetch import Failed, Redirects, fetch, require
 
 D = sys.argv[1]
 OUT = os.path.join(D, "fulltext")
@@ -46,7 +46,7 @@ class Blocked(Exception):
     pass
 
 
-class BlockRedirect(urllib.request.HTTPRedirectHandler):
+class BlockRedirect(Redirects):
     """Refuse a redirect to a shadow library, not only a first URL on one."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
