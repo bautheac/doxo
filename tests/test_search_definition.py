@@ -1,10 +1,10 @@
-"""What differs between searches comes from <search dir>/search.toml, not from the stages.
+"""What differs between Searches comes from <search>/search.toml, not from the stages.
 
-Each test runs a whole stage on a small search directory, with the network faked.
+Each test runs a whole `doxo` stage on a throwaway Review, with the network faked.
 """
 import json, unittest
 
-from fake_network import Library, Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
+from fake_network import Library, Response, offline, run_doxo, throwaway_review, work, write
 
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -19,14 +19,6 @@ boolean = '("tide" OR "tidal") AND moon'
 plain = "tides and the moon"
 arxiv = 'abs:tide AND abs:moon'
 '''
-
-
-class Another(SearchDir):
-    """A search that shares nothing with the current one."""
-
-    def setUp(self):
-        super().setUp()
-        (self.dir / "search.toml").write_text(ANOTHER)
 
 
 class SeedSearch(unittest.TestCase):
@@ -137,12 +129,20 @@ class Snowball(unittest.TestCase):
         self.assertIn("lacks topic_rule", printed)
 
 
-class LibrarySync(Another):
+class LibrarySync(unittest.TestCase):
+    """`doxo sync` on a Search that shares nothing with the current one."""
+
+    def setUp(self):
+        """The stage takes no name: this Review holds one Search, with ANOTHER's definition."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
+        (self.dir / "search.toml").write_text(ANOTHER)
+
     def test_a_new_item_is_tagged_for_its_own_search(self):
         write(self.dir / "included.jsonl", [work("W0001", access_route="none found")])
         library = Library()
 
-        run("lit_altero.py", [str(self.dir), "Test"], library)
+        run_doxo(["sync"], self.review.root, library)
 
         self.assertEqual([t["tag"] for t in library.items["K1"]["tags"]], ["lit-search-2030-01-02", "needs-fulltext"])
 

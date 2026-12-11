@@ -1,10 +1,10 @@
 """Every stage reads titles, DOIs, arXiv IDs and "published or preprint" the same way.
 
-Each test runs a whole stage on a throwaway search folder, with the network faked.
+Each test runs a whole `doxo` stage on a throwaway Review, with the network faked.
 """
 import json, unittest
 
-from fake_network import Library, Response,SearchDir, offline, run, run_doxo, throwaway_review, work, write
+from fake_network import Library, Response, SearchDir, offline, run_doxo, throwaway_review, work, write
 
 # One title, as two sources might spell it.
 ACCENTED = "Na\u00efve na\u00efvet\u00e9 in analysts' r\u00e9sum\u00e9 forecasts"
@@ -117,8 +117,8 @@ class OpenCopies(SearchDir):
         write(self.dir / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])
 
     def test_version_hunting_takes_the_scholar_result(self):
-        # The class stays a SearchDir for the stages that still take a folder path, so this run
-        # builds the Review it names its Search in.
+        # The class keeps SearchDir for its setUp alone now that every stage here runs as `doxo`, so
+        # this run builds the Review it names its Search in.
         review = throwaway_review(self, "search-2026-12-10")
         search = review.search("search-2026-12-10")
         write(search / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])
@@ -149,9 +149,17 @@ class OpenCopies(SearchDir):
 
         self.assertEqual(rows(search / "included.jsonl")[0]["access_route"], "CORE")
 
-class PublishedOrPreprint(SearchDir):
+class PublishedOrPreprint(unittest.TestCase):
+    """`doxo sync` on a Review: which item type a work's DOI, venue and status say it has."""
+
+    SEARCH = "search-2026-12-10"
     DOIS = ("10.48550/arxiv.2501.00001", "10.2139/ssrn.1", "10.5281/zenodo.1", "10.17605/osf.io/a",
             "10.6084/m9.figshare.1", "10.21203/rs.3.rs-1/v1", "10.31219/osf.io/b", "10.31235/osf.io/c")
+
+    def setUp(self):
+        """The stage takes no name: the Searches and the collection come from the Review's config."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
 
     def test_the_library_types_every_listed_preprint_server_as_a_preprint(self):
         write(self.dir / "included.jsonl", [
@@ -159,7 +167,7 @@ class PublishedOrPreprint(SearchDir):
             for n, doi in enumerate(self.DOIS, 1)])
         library = Library()
 
-        run("lit_altero.py", [str(self.dir), "Test"], library)
+        run_doxo(["sync"], self.review.root, library)
 
         self.assertEqual({d["DOI"]: d["itemType"] for d in library.items.values()},
                          dict.fromkeys(self.DOIS, "preprint"))
@@ -169,7 +177,7 @@ class PublishedOrPreprint(SearchDir):
               [work("W0001", doi="https://doi.org/10.1145/1", venue="ICAIF", access_route="none found")])
         library = Library()
 
-        run("lit_altero.py", [str(self.dir), "Test"], library)
+        run_doxo(["sync"], self.review.root, library)
 
         self.assertEqual([(d["itemType"], d["url"]) for d in library.items.values()],
                          [("conferencePaper", "https://doi.org/10.1145/1")])

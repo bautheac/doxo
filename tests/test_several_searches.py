@@ -3,11 +3,11 @@
 Each test runs whole stages on a throwaway docs/research with a first and a second search
 folder, with the network faked.
 """
-import json, pathlib, tempfile, unittest
+import hashlib, json, pathlib, tempfile, unittest
 
 from doxo.check import check
 from doxo.review import find
-from fake_network import (DEFINITION, REVIEW_CONFIG, Library, Response, offline, review_toml, run,
+from fake_network import (DEFINITION, REVIEW_CONFIG, Library, Response, offline, review_toml,
                           run_doxo, work, write)
 
 KNOWN = "A sufficiently long title that both searches find"
@@ -364,8 +364,8 @@ class Screened(Searches):
         (folder / "fulltext").mkdir(exist_ok=True)
         (folder / "fulltext" / f"{wid}.pdf").write_text(f"%PDF\nA sufficiently long paper title number {n}")
 
-    def sync(self, folder=None, *options):
-        return run("lit_altero.py", [str(folder or self.second), "Test", *options], self.library)
+    def sync(self, *options):
+        return run_doxo(["sync", *options], self.root, self.library).printed
 
     def items(self):
         return {d["extra"].splitlines()[0][8:]: d for d in self.library.items.values() if "extra" in d}
@@ -437,9 +437,11 @@ class Clashes(Screened):
         self.assertEqual(code, 1, printed)
         self.assertIn("W0001 names different works", printed)
 
-        with self.subTest("library sync"), self.assertRaises(SystemExit) as stopped:
-            run("lit_altero.py", [str(self.second), "Test"], self.library)
-        self.assertIn("W0001 names different works", str(stopped.exception.code))
+        with self.subTest("library sync"):
+            printed, code = run_doxo(["sync"], self.root, self.library)
+
+            self.assertEqual(code, 1, printed)
+            self.assertIn("W0001 names different works", printed)
 
         self.assertFalse(self.bib.exists())
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
@@ -465,9 +467,10 @@ class SharedTitleUnderOneId(Screened):
         self.assertEqual(code, 1, printed)
         self.assertIn("H-0001 names different works", printed)
 
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_altero.py", [str(self.second), "Test"], self.serve)
-        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        printed, code = run_doxo(["sync"], self.root, self.serve)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
 
         self.assertFalse(self.bib.exists())
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
@@ -477,7 +480,7 @@ class SharedTitleUnderOneId(Screened):
 
     def assert_one_work(self):
         run_doxo(["bibliography"], self.second, self.serve)
-        run("lit_altero.py", [str(self.second), "Test"], self.serve)
+        run_doxo(["sync"], self.root, self.serve)
         self.assertEqual(list(self.items()), ["H-0001"])
         self.assertEqual(check(self.review), ([], 1))
 
@@ -568,7 +571,7 @@ class LibrarySync(Screened):
         super().setUp()
         for wid, n in (("W0001", 1), ("W0002", 2)):
             self.pdf(self.first, wid, n)
-        self.sync(self.first)
+        self.sync()
 
     def tags(self):
         return {i: [t["tag"] for t in d["tags"]] for i, d in self.items().items()}
@@ -594,12 +597,12 @@ class LibrarySync(Screened):
             "W0001": ["lit-search-2026-12-10", "has-fulltext"],
             "W0002": ["lit-search-2026-12-10", "has-fulltext", "lit-search-2027-03-01"],
             "W0003": ["lit-search-2027-03-01", "has-fulltext"]})
-        self.assertIn("items synced 0", self.sync(self.first))
+        self.assertIn("items synced 0", self.sync())
 
     def test_a_dry_run_shows_the_tag_an_item_would_gain(self):
         self.run_second()
 
-        printed = self.sync(None, "--dry-run").splitlines()
+        printed = self.sync("--dry-run").splitlines()
 
         self.assertIn('  tags: "...-12-10; has-fulltext" -> "...-12-10; has-fulltext; lit-search-2027-03-01"',
                       printed)
@@ -625,6 +628,21 @@ class LibrarySync(Screened):
 
         self.assertEqual(self.items()["W0002"], before)
 
+    def test_a_pdf_two_searches_hold_goes_up_from_the_earliest(self):
+        """The stage names no Search, so a work two Searches hold a different copy of goes up as the
+        earliest Search's, the same rule that picks which row speaks for a shared work."""
+        self.pdf(self.second, "W0001", 7)  # another file of the same work, in the later Search
+        self.library = Library()
+        mine = hashlib.md5((self.first / "fulltext" / "W0001.pdf").read_bytes()).hexdigest()
+        theirs = hashlib.md5((self.second / "fulltext" / "W0001.pdf").read_bytes()).hexdigest()
+        self.assertNotEqual(mine, theirs)
+
+        self.sync()
+
+        attached = {d["md5"] for d in self.library.items.values() if d.get("md5")}
+        self.assertIn(mine, attached)
+        self.assertNotIn(theirs, attached)
+
 
 class ExcludedUnderItsFirstId(Screened):
     """The first search's W0001 reached the library. The second includes W0002, marked as the
@@ -635,7 +653,7 @@ class ExcludedUnderItsFirstId(Screened):
         write(self.first / "included.jsonl", [work("W0001", access_route="none found")])
         write(self.first / "works.jsonl", [{"id": "W0001", "title": "Title of W0001", "doi": "10.1/w0001"},
                                            {"id": "W0002", "title": "As published", "merged_into": "W0001"}])
-        self.sync(self.first)
+        self.sync()
         write(self.first / "included.jsonl", [work("W0001", status="exc", code="E1", access_route="none found")])
         write(self.second / "works.jsonl", [{"id": "W0002", "title": "As published", "merged_into": "W0001"}])
         write(self.second / "included.jsonl",
@@ -700,7 +718,7 @@ class AccessRoutes(Screened):
                 (folder / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
                 self.assertEqual(run_doxo(["inbox", folder.name], self.root, offline).printed,
                                  "still missing: none\n")
-        self.assertIn("targets=0", self.sync(None, "--dry-run"))
+        self.assertIn("targets=0", self.sync("--dry-run"))
 
 
 class Disagreements(Screened):
