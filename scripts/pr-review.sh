@@ -8,11 +8,16 @@ pr=${1:?usage: pr-review.sh <pr number> [minutes]}
 minutes=${2:-15}
 bot='bautheac-pr-reviewer[bot]'
 
-read -r head branch < <(gh pr view "$pr" --json headRefOid,headRefName --jq '"\(.headRefOid) \(.headRefName)"')
-if [[ $(git branch --show-current) == "$branch" && $(git rev-parse HEAD) != "$head" ]]; then
-  echo "PR #$pr is at ${head:0:7}, not at your HEAD. Push or pull first." >&2
-  exit 1
-fi
+# GitHub can take a few seconds after a push to move the pull request's head.
+for attempt in 1 2 3 4 5 6; do
+  read -r head branch < <(gh pr view "$pr" --json headRefOid,headRefName --jq '"\(.headRefOid) \(.headRefName)"')
+  [[ $(git branch --show-current) == "$branch" && $(git rev-parse HEAD) != "$head" ]] || break
+  if ((attempt == 6)); then
+    echo "PR #$pr is at ${head:0:7}, not at your HEAD. Push or pull first." >&2
+    exit 1
+  fi
+  sleep 5
+done
 
 # The newest review of this head, or nothing.
 review() {
