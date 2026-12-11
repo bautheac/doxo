@@ -2,7 +2,7 @@
 
 `doxo add <search>` writes `<search>/included.jsonl`: a row for each work the screens marked "inc"
 or "unres" that has no row yet. A work marked "exc" gets no row. A new **Search** has no such file,
-and this stage creates it: that is the ordering dependency scripts/README.md warns about, because
+and this stage creates it: that is the ordering dependency README.md warns about, because
 `doxo expand` reads the file this one writes.
 
 Existing rows are never changed, and every screen is read again on each run. A screen may spell

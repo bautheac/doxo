@@ -1,0 +1,229 @@
+"""The repository docs, checked against what the command actually does.
+
+`README.md` and `docs/protocol.md` make claims the code can disagree with: the twelve stages and their
+order, the arguments each takes, the variables each asks with, the way a project installs and pins doxo,
+and nothing about the owner's machine. A claim nothing checks does rot: the scripts README this ticket
+deleted named a library host, a secret file, and two stage names that were never in this repository.
+
+The stage order, the arguments and the variables come from the `doxo` command itself, run in-process with
+the network faked, so a stage ticket that adds a row to `doxo --help` cannot leave the README behind. The
+README states the stages as a numbered list, one line each, with the command in bold backticks:
+
+    1. **`doxo search <search> [source:query]`** ... Asks with `openalex_api_key`.
+
+Every text file of the tree is scanned for the owner's library host and for the two stage names that
+never existed here: nothing may repeat them, so they stay where they belong, in git history. The secret
+stores and the install route are checked over the docs and the package, because `scripts/secret_scan.py`
+and `.githooks/pre-commit` are this repository's own tooling, and the spec lets a hook keep a default
+path to the file it scans.
+
+`src/doxo/` is in the pointer check as far as its docstrings go: one stop line still names the deleted
+file, and what a stage prints is output, which a docs ticket may not change. `tests/fixtures/search.toml`
+is exempt for the same reason it still holds old script names: it is fixture data, not documentation.
+"""
+import ast, os, pathlib, re, unittest
+
+from fake_network import ENV, offline, run_doxo
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OWN = pathlib.Path(__file__).resolve()
+README = ROOT / "README.md"
+PACKAGE = ROOT / "src" / "doxo"
+DOCS = [README, ROOT / "AGENTS.md", *sorted((ROOT / "docs").rglob("*.md"))]
+
+# What the docs and the package must never name: a place keys live, a path to one, a package index.
+STORES = ("/srv", "sops", "homelab", "exec-env", "keyring", "vault", "1password", "pypi")
+
+# What no file in the repository may name at all, now or later: the owner's library host, and the two
+# names the scripts README carried for things that never lived in this repository. Both belong to
+# git history.
+GONE = ("papers.bautheac.net", "lit_authors", "test-research-keys")
+
+# Folders a checkout grows for itself, never a documentation source, and the text extensions it scans.
+PRUNED = {".git", ".qwen", ".venv", "__pycache__"}
+SUFFIXES = {".md", ".py", ".sh", ".toml", ".json", ".yml", ".yaml"}
+
+# A row of the README's stage list: (subcommand, the arguments the README shows, the whole line).
+STAGE_ROW = re.compile(r"^\d+\.\s+\*\*`doxo (\S+)([^`]*)`\*\*")
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$", re.M)
+
+
+def help_text(argv):
+    """What the command prints for these words, with argparse's wrapping undone."""
+    printed, code = run_doxo(argv, serve=offline)
+    assert code == 0, f"doxo {' '.join(argv)} failed: {printed}"
+    # argparse wraps the usage and the description to the terminal width, so they are read back flat.
+    return " ".join(printed.split())
+
+
+def help_stages():
+    """The subcommands `doxo --help` lists, in the order it prints them.
+
+    A stage line starts at a four-space indent; its wrapped help continues deeper in, so the indent
+    picks out one line per subcommand however narrow the terminal is.
+    """
+    printed, code = run_doxo(["--help"], serve=offline)
+    assert code == 0, printed
+    entries = re.compile(r"^ {4}(\S+)(?:\s|$)", re.M)
+    return [m.group(1) for m in entries.finditer(printed.split("stages:\n", 1)[1])]
+
+
+def help_usage(stage):
+    """The arguments `doxo <stage> --help` shows in its usage line, minus the help flag."""
+    printed, code = run_doxo([stage, "--help"], serve=offline)
+    assert code == 0, printed
+    usage = " ".join(printed.split("\n\n", 1)[0].split()).split()
+    assert usage[:3] == ["usage:", "doxo", stage], f"unexpected usage line: {usage}"
+    return " ".join(word for word in usage[3:] if word != "[-h]")
+
+
+def readme_stage_rows():
+    """The README's stage list, in the order it lists them."""
+    rows = []
+    for line in README.read_text().splitlines():
+        match = STAGE_ROW.match(line)
+        if match:
+            rows.append((match.group(1), " ".join(match.group(2).split()), line))
+    return rows
+
+
+def credential_names(text):
+    """The credential variable names this text uses."""
+    return sorted(name for name in ENV if name in text)
+
+
+def repository_text():
+    """Every text file of the repository as a reviewer clones it.
+
+    This checkout's own folders are left out: they hold no documentation. `tests/` stays in, because the
+    tests cite these docs, and the one file that must name a forbidden string skips itself.
+    """
+    found = []
+    for folder, dirs, files in os.walk(ROOT):
+        dirs[:] = sorted(d for d in dirs if d not in PRUNED)
+        found += [pathlib.Path(folder, name) for name in sorted(files)
+                  if pathlib.Path(name).suffix.lower() in SUFFIXES]
+    return found
+
+
+def instructions():
+    """The files that tell a reader what to run: every markdown file, and the tests that cite the docs."""
+    return [path for path in repository_text()
+            if path.suffix.lower() == ".md" or path.suffix == ".py" and (ROOT / "tests") in path.parents]
+
+
+def heading_slugs(text):
+    """The anchors a document's own headings give a link."""
+    return {re.sub(r"[^a-z0-9 -]", "", title.lower().replace("`", "")).strip().replace(" ", "-")
+            for _, title in HEADING.findall(text)}
+
+
+class ReadmeListsTheStages(unittest.TestCase):
+    """The README's stage list is the command's stage list, in order, one line each."""
+
+    def test_the_readme_lists_every_subcommand_in_stage_order(self):
+        listed = [stage for stage, _, _ in readme_stage_rows()]
+
+        self.assertEqual(listed, help_stages(), "the README's stages are not the ones doxo --help lists")
+
+    def test_the_readme_shows_each_stage_the_arguments_it_takes(self):
+        for stage, arguments, _ in readme_stage_rows():
+            with self.subTest(stage=stage):
+                self.assertEqual(arguments, help_usage(stage), f"the README's arguments for {stage} are wrong")
+
+    def test_the_readme_gives_each_stage_one_line(self):
+        rows = readme_stage_rows()
+        self.assertEqual(len(rows), len(help_stages()))
+        for stage, _, line in rows:
+            with self.subTest(stage=stage):
+                self.assertTrue(line.split("`**", 1)[-1].strip(), f"the README says nothing about {stage}")
+
+
+class ReadmeNamesTheVariablesEachStageNeeds(unittest.TestCase):
+    """The README's per-stage variables are exactly the ones that stage's own --help names."""
+
+    def test_each_stage_line_names_the_variables_its_help_names(self):
+        for stage, _, line in readme_stage_rows():
+            with self.subTest(stage=stage):
+                self.assertEqual(credential_names(line), credential_names(help_text([stage, "--help"])),
+                                 f"the README's variables for {stage} are not what doxo {stage} --help names")
+
+
+class InstallIsFromGitAtATag(unittest.TestCase):
+    """doxo is installed from its git repository at a tag, and pinned there, never from an index."""
+
+    def test_the_readme_installs_from_git_at_a_tag(self):
+        text = README.read_text()
+        for form in ('uv tool install "git+https://github.com/bautheac/doxo.git@v',
+                     "doxo @ git+https://github.com/bautheac/doxo.git@v"):
+            self.assertIn(form, text, "the README shows no way to install doxo from git at a tag")
+
+    def test_no_doc_installs_doxo_from_a_package_index(self):
+        for path in DOCS:
+            words = " ".join(path.read_text().split()).lower()
+            for way in ("pip install doxo", "uv add doxo", "conda install"):
+                self.assertNotIn(way, words, f"{path.relative_to(ROOT)} installs doxo from an index")
+
+
+class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
+    """The docs read as a general tool: no host, no secret store, no stage that is not here."""
+
+    def test_no_file_names_the_library_host_or_a_stage_that_was_never_here(self):
+        for path in repository_text():
+            if path == OWN:  # this file forbids these strings, so it has to spell them out
+                continue
+            words = path.read_text(encoding="utf-8", errors="replace").lower()
+            for gone in GONE:
+                self.assertNotIn(gone.lower(), words, f"{path.relative_to(ROOT)} names {gone}")
+
+    def test_no_doc_or_package_file_names_a_secret_store_or_a_path_to_keys(self):
+        for path in DOCS + sorted(PACKAGE.glob("*.py")):
+            words = path.read_text().lower()
+            for store in STORES:
+                self.assertNotIn(store, words, f"{path.relative_to(ROOT)} names {store}")
+
+    def test_the_readme_and_protocol_name_no_stage_script(self):
+        # The one old script name the README must keep is the note doxo sync finds its own uploads by:
+        # it is written into the library, so the docs quote it as data rather than run it as a command.
+        for path in (README, ROOT / "docs" / "protocol.md"):
+            text = path.read_text()
+            self.assertNotIn("scripts/lit_", text, f"{path.name} runs a stage as a script")
+            for match in re.finditer(r"lit_\w+\.py", text):
+                self.assertTrue(text[:match.start()].endswith("Uploaded by "),
+                                f"{path.name} names {match.group()} as a stage")
+
+
+class LinksResolve(unittest.TestCase):
+    """Every link a reader can follow out of the README and the protocol goes somewhere."""
+
+    def test_every_relative_link_points_at_a_file_that_is_there(self):
+        for path in (README, ROOT / "docs" / "protocol.md"):
+            text = path.read_text()
+            anchors = heading_slugs(text)
+            for target in LINK.findall(text):
+                with self.subTest(link=target, path=path.name):
+                    place, _, anchor = target.partition("#")
+                    if place.startswith(("http://", "https://", "mailto:")):
+                        continue
+                    if place:
+                        self.assertTrue((path.parent / place).resolve().exists(), f"{path.name} links {place!r}")
+                    if anchor:
+                        self.assertIn(anchor, anchors, f"{path.name} links an anchor it has no heading for")
+                    self.assertTrue(place or anchor, f"{path.name} holds an empty link")
+
+    def test_no_instruction_points_at_the_deleted_scripts_readme(self):
+        for path in instructions():
+            if path == OWN:
+                continue
+            self.assertNotIn("scripts/README", path.read_text(encoding="utf-8", errors="replace"),
+                             f"{path.relative_to(ROOT)} points at a deleted file")
+        # In the package only its docstrings are instructions: a stage's stop line is output, and the
+        # ticket forbids changing what a stage prints.
+        for path in sorted(PACKAGE.glob("*.py")):
+            doc = ast.get_docstring(ast.parse(path.read_text())) or ""
+            self.assertNotIn("scripts/README", doc, f"{path.name}'s docstring points at a deleted file")
+
+
+if __name__ == "__main__":
+    unittest.main()

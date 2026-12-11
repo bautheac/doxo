@@ -68,7 +68,7 @@ class Command(unittest.TestCase):
 
         self.assertEqual(code, 0)
         words = " ".join(printed.split())
-        # scripts/README.md's ordering warning: expand reads the file only this stage creates.
+        # README.md's ordering warning: expand reads the file only this stage creates.
         self.assertIn("A new Search has no such file, so this creates it", words)
         self.assertIn("doxo expand reads it", words)
         self.assertIn("an existing row is never changed", words)

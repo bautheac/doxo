@@ -1,6 +1,6 @@
 """What is particular to one search, from <search dir>/search.toml.
 
-A stage reads it before it asks anything or writes anything. scripts/README.md
+A stage reads it before it asks anything or writes anything. README.md
 describes the keys.
 """
 import os

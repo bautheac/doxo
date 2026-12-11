@@ -33,7 +33,7 @@ class Command(unittest.TestCase):
         printed, code = run_doxo(["expand", "--help"], serve=offline)
 
         self.assertEqual(code, 0)
-        # scripts/README.md's ordering warning: this stage reads a file another stage creates.
+        # README.md's ordering warning: this stage reads a file another stage creates.
         self.assertIn("included.jsonl, which only doxo add creates", " ".join(printed.split()))
 
     def test_the_command_lists_the_stage_above_agreement(self):
