@@ -2,7 +2,7 @@
 import builtins, contextlib, json, pathlib, unittest
 from unittest import mock
 
-from fake_network import Response, SearchDir, offline, run_doxo, throwaway_review, work, write
+from fake_network import Response, offline, run_doxo, throwaway_review, work, write
 
 
 @contextlib.contextmanager
@@ -27,8 +27,8 @@ def full_disk(folder):
         yield
 
 
-class FullDisk(SearchDir):
-    """The class keeps SearchDir for its setUp alone now that every stage here runs as `doxo`."""
+class FullDisk(unittest.TestCase):
+    """A stage run while the disk fills up: the file it was rewriting keeps the bytes it had."""
 
     def assert_kept_doxo(self, folder, name, argv, cwd, serve):
         """The same for a run of the `doxo` command in the Review of `cwd`, working on `folder`."""
@@ -89,11 +89,7 @@ class FullDisk(SearchDir):
         self.assert_kept_doxo(review.bibliography.parent, review.bibliography.name,
                               ["bibliography"], review.root, offline)
 
-
-class Downloading(SearchDir):
     def test_a_download_cut_short_leaves_no_copy(self):
-        # The class stays a SearchDir for the stages that still take a folder path, so this run
-        # builds the Review it names its Search in.
         review = throwaway_review(self, "search-2026-12-10")
         search = review.search("search-2026-12-10")
         write(search / "included.jsonl", [work("W0001", access_route="none found")])

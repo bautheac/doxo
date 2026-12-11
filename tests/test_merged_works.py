@@ -7,7 +7,7 @@ import json, shutil, unittest
 
 from doxo.check import check
 from doxo.review import find
-from fake_network import REVIEW_CONFIG, Library, Response, SearchDir, offline, review_toml, run_doxo, throwaway_review, work, write
+from fake_network import REVIEW_CONFIG, Library, Response, offline, review_toml, run_doxo, throwaway_review, work, write
 
 TITLE = "Analyst reports written by large language models"
 OTHER = "What the preprint of that same paper was called"
@@ -21,9 +21,13 @@ def later(**extra):
     return work("W0002", title=OTHER, **extra)
 
 
-class Merged(SearchDir):
+class Merged(unittest.TestCase):
+    """The merged pair, staged in `self.dir` for a test to copy into the Review it runs its stage on."""
+
     def setUp(self):
-        super().setUp()
+        # A Search folder is only ever named from inside a Review, so the staging copy sits in one.
+        staged = throwaway_review(self, "search-under-test")
+        self.dir = staged.search("search-under-test")
         write(self.dir / "works.jsonl", [
             {"id": "W0001", "title": TITLE, "doi": "10.1/w0001", "arxiv": None, "authors": ["Ada Lovelace"]},
             {"id": "W0002", "title": OTHER, "doi": "10.1/w0002", "arxiv": None, "authors": ["Ada Lovelace"],
@@ -177,8 +181,8 @@ class AnyDescription(Merged):
         return sorted(p.name for p in (search / "fulltext").glob("*.pdf"))
 
     def versions(self, title):
-        # Merged keeps SearchDir for its setUp alone now that every stage here runs as `doxo`, so the
-        # hunt runs on a copy of this folder inside a throwaway Review: the same rows, the same shortlist.
+        # The hunt names a Search rather than a folder, so this one is copied into a Review of its own
+        # to run on: the same rows, the same shortlist.
         review = throwaway_review(self, self.dir.name)
         search = review.search(self.dir.name)
         shutil.copytree(str(self.dir), str(search), dirs_exist_ok=True)
@@ -222,8 +226,8 @@ class LibrarySync(Merged):
         return library
 
     def sync(self, library):
-        # Merged keeps SearchDir for its setUp alone, so the sync runs on a copy of this folder inside a
-        # throwaway Review: the same rows, the same shortlist, the same held PDF.
+        # The sync takes no name and reads the collection from doxo.toml, so it runs on a copy of this
+        # folder inside a throwaway Review of its own: the same rows, shortlist and held PDF.
         review = throwaway_review(self, self.dir.name, collection="Test")
         shutil.copytree(str(self.dir), str(review.search(self.dir.name)), dirs_exist_ok=True)
 

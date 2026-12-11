@@ -5,7 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The package is installed by `uv run`, which is how the tests reach the doxo command.
-PYTHONDONTWRITEBYTECODE=1 uv run -q --with python-dotenv==1.2.4 \
-  python -W ignore::ResourceWarning -m unittest discover -q -s tests
-uvx ruff@0.17.7 check --no-cache --isolated --select E9,F scripts src tests
+PYTHONDONTWRITEBYTECODE=1 uv run -q python -W ignore::ResourceWarning -m unittest discover -q -s tests
+# The package, its tests and this repository's own tooling, over their named folders. Not a glob over
+# the whole tree: a checkout can sit beside other checkouts of the same repository, which are not
+# this one's to lint.
+uvx ruff@0.17.7 check --no-cache --isolated --select E9,F src tests scripts
 shellcheck scripts/*.sh .githooks/*

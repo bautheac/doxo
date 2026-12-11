@@ -15,7 +15,7 @@ from fake_network import ENV, Response, offline, run_doxo, throwaway_review, wor
 NAME = "search-2026-12-10"
 PAPER = {"title": "A paper", "year": 2025, "doi": None, "arxiv": "2501.00001", "authors": ["Ada Lovelace"]}
 
-# What `python3 scripts/lit_add.py <search dir>` wrote for a new Search at the base commit: the two
+# What the add stage wrote for a new Search at the base commit: the two
 # included works and the snowball candidate, the excluded one absent, in the order the screens named
 # them, with the row's fields in shortlist.FROM_RECORD's order and an arXiv route asked for by nobody.
 FIRST_SHORTLIST = (

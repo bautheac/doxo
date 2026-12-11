@@ -4,7 +4,7 @@ Each test runs a whole `doxo` stage on a throwaway Review, with the network fake
 """
 import json, unittest
 
-from fake_network import Library, Response, SearchDir, offline, run_doxo, throwaway_review, work, write
+from fake_network import Library, Response, offline, run_doxo, throwaway_review, work, write
 
 # One title, as two sources might spell it.
 ACCENTED = "Na\u00efve na\u00efvet\u00e9 in analysts' r\u00e9sum\u00e9 forecasts"
@@ -109,16 +109,10 @@ class KnownWorks(unittest.TestCase):
 
         self.assertEqual(rows(self.dir / "expand.jsonl"), [])
 
-class OpenCopies(SearchDir):
+class OpenCopies(unittest.TestCase):
     """A source that leaves the accents off a title is still talking about the same work."""
 
-    def setUp(self):
-        super().setUp()
-        write(self.dir / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])
-
     def test_version_hunting_takes_the_scholar_result(self):
-        # The class keeps SearchDir for its setUp alone now that every stage here runs as `doxo`, so
-        # this run builds the Review it names its Search in.
         review = throwaway_review(self, "search-2026-12-10")
         search = review.search("search-2026-12-10")
         write(search / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])

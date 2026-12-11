@@ -55,9 +55,9 @@ class WrittenBytes(unittest.TestCase):
     """What the stage leaves behind, byte for byte, for one Search and these answers."""
 
     def test_the_printed_line_and_the_round_file_are_the_old_script_s(self):
-        """Every line and byte `python3 scripts/lit_snowball.py <dir> 1 <seeds>` left at the integration
-        tip for these answers, including the order: a candidate that passes the topic rule sorts first,
-        and the one with no title long enough to merge on is the last row."""
+        """Every line and byte the snowball stage left at the integration tip for these answers,
+        including the order: a candidate that passes the topic rule sorts first, and the one with no
+        title long enough to merge on is the last row."""
         found = [{"id": "W10", "publication_year": 2024, "doi": "10.1/x", "type": "article", "cited_by_count": 7,
                   "is_retracted": False, "abstract_inverted_index": {"Analyst": [0], "reports": [1], "by": [2],
                                                                      "LLMs": [3]},

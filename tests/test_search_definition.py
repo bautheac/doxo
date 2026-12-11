@@ -2,9 +2,9 @@
 
 Each test runs a whole `doxo` stage on a throwaway Review, with the network faked.
 """
-import json, unittest
+import json, re, unittest
 
-from fake_network import Library, Response, offline, run_doxo, throwaway_review, work, write
+from fake_network import ROOT, Library, Response, offline, run_doxo, throwaway_review, work, write
 
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -58,6 +58,21 @@ class SeedSearch(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("search.toml", printed)
         self.assertEqual((self.dir / "records.jsonl").read_text(), "earlier\n")
+
+    def test_the_stop_line_points_at_the_readme_heading_that_starts_a_search(self):
+        """A researcher told the file is missing is also told where to learn to write one, and both
+        halves of that instruction have to be true: the document, and the heading inside it."""
+        (self.dir / "search.toml").unlink(missing_ok=True)
+
+        printed, code = run_doxo(["search", self.dir.name], self.review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        pointer = re.search(r'see "(?P<heading>[^"]+)" in (?P<file>\S+)', printed)
+        self.assertIsNotNone(pointer, f"the stop line names nothing to read: {printed}")
+        self.assertEqual(pointer["file"], "README.md")
+        headings = set(re.findall(r"^#{1,6}\s+(.*?)\s*$", (ROOT / "README.md").read_text(), re.M))
+        self.assertIn(pointer["heading"], headings,
+                      f"the stop line points at {pointer['heading']!r}, which README.md has no heading for")
 
 
 class Expand(unittest.TestCase):

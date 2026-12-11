@@ -1,7 +1,7 @@
 """The open-copy lookup, run whole through its two stages, with the network faked."""
 import json, unittest
 
-from fake_network import ENV, Response, SearchDir, offline, run_doxo, throwaway_review, work, write
+from fake_network import ENV, Response, offline, run_doxo, throwaway_review, work, write
 
 TITLE = "Large Language Models as Financial Analysts"
 
@@ -70,10 +70,8 @@ class Command(unittest.TestCase):
         self.assertEqual(tree(review.root), before, "a refused Search name writes nothing")
 
 
-class Lookup(SearchDir):
-    def setUp(self):
-        super().setUp()
-        self.shortlist = self.dir / "included.jsonl"
+class Lookup(unittest.TestCase):
+    """For a class that builds its own Review: the Shortlist it wrote, read back by Work ID."""
 
     def rows(self):
         return {r["id"]: r for r in map(json.loads, self.shortlist.read_text().splitlines())}

@@ -1,4 +1,4 @@
-# What is particular to this search. The stages read it: see scripts/README.md.
+# What is particular to this search. The stages read it: see "Starting a new Search" in README.md.
 
 tag = "lit-search-2026-12-10"  # put on each library item the sync creates
 log = "docs/research/search-log-2026-12-10.md"  # named at the head of the bibliography
