@@ -263,11 +263,32 @@ def plan(d, name):
     return Plan(coll, changes, new, attach, f"targets={len(targets)} already={len(have)} new={len(new)}")
 
 
+def shown(field, value):
+    """A field's value as the preview gives it. Of the creators, only the authors can change."""
+    if field != "creators":
+        return value
+    return "; ".join(c.get("name") or f"{c.get('firstName', '')} {c.get('lastName', '')}".strip()
+                     for c in value or [] if c.get("creatorType") == "author")
+
+
+def old_and_new(old, new, width=60):
+    """Both values, quoted, each cut to width from shortly before where they part."""
+    start = max(0, len(os.path.commonprefix([old, new])) - width // 3)
+
+    def cut(s):
+        s = ("..." if start else "") + s[start:start + width] + ("..." if len(s) > start + width else "")
+        return json.dumps(s, ensure_ascii=False)
+
+    return f"{cut(old)} -> {cut(new)}"
+
+
 def preview(todo, name):
     if todo.collection is None:
         print(f'would create collection "{name}"')
-    for lid, _, _, fields in todo.changes:
-        print(f"would change {lid}: {', '.join(fields)}")
+    for lid, item, data, fields in todo.changes:
+        print(f"would change {lid}:")
+        for f in fields:
+            print(f"  {f}: {old_and_new(shown(f, item['data'].get(f, '')), shown(f, data.get(f, '')))}")
     for w, reason in todo.new:
         print(f"would create {w['id']} ({reason}, {item_type(w)}): {w.get('title') or ''}")
     for lid, _, pdf, resume in todo.attach:

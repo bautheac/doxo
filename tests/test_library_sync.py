@@ -109,9 +109,24 @@ class DryRun(Sync):
 
         self.assertEqual(printed.splitlines(), [
             "reusing collection C1",
-            "would change W0002: DOI, creators, date, extra, url",
-            "would change W0003: DOI, creators, date, extra, url",
-            "would change W0004: DOI, creators, date, extra, url",
+            "would change W0002:",
+            '  DOI: "" -> "10.1/w0002"',
+            '  creators: "" -> "Ada Lovelace"',
+            '  date: "" -> "2025"',
+            '  extra: "lit-id: W0002" -> "lit-id: W0002\\nlit-status: inc I1"',
+            '  url: "" -> "https://doi.org/10.1/w0002"',
+            "would change W0003:",
+            '  DOI: "" -> "10.1/w0003"',
+            '  creators: "" -> "Ada Lovelace"',
+            '  date: "" -> "2025"',
+            '  extra: "lit-id: W0003" -> "lit-id: W0003\\nlit-status: inc I1"',
+            '  url: "" -> "https://doi.org/10.1/w0003"',
+            "would change W0004:",
+            '  DOI: "" -> "10.1/w0004"',
+            '  creators: "" -> "Ada Lovelace"',
+            '  date: "" -> "2025"',
+            '  extra: "lit-id: W0004" -> "lit-id: W0004\\nlit-status: inc I1"',
+            '  url: "" -> "https://doi.org/10.1/w0004"',
             "would create W0001 (needs-fulltext, journalArticle): Title of W0001",
             "would attach W0003.pdf to W0003",
             "would resume the upload of W0004.pdf to W0004",
@@ -119,6 +134,17 @@ class DryRun(Sync):
             "targets=3 already=3 new=1",
             "dry run: nothing written",
         ])
+
+    def test_a_long_value_is_shortened_around_where_it_changes(self):
+        self.new_library()
+        self.shortlist(work("W0001", title="x" * 100 + " new"))
+        self.item("W0001", title="x" * 100 + " old", abstractNote="A long abstract. " * 20)
+
+        printed = self.sync("--dry-run").splitlines()
+
+        self.assertIn('  abstractNote: "A long abstract. A long abstract. A long abstract. A long ab..." -> ""',
+                      printed)
+        self.assertIn('  title: "...xxxxxxxxxxxxxxxxxxx old" -> "...xxxxxxxxxxxxxxxxxxx new"', printed)
 
     def test_it_does_not_create_the_collection(self):
         self.library = Library()
