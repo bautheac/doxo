@@ -151,18 +151,24 @@ def sync(item, w):
     return True
 
 
+def every(path):
+    """All of a listing. The server gives it a page at a time."""
+    rows = []
+    while True:
+        page = call("GET", f"{path}?limit=100&start={len(rows)}")
+        if not page:
+            return rows
+        rows += page
+
+
 def collection_items(coll):
     """Map lit-id to item for every top-level item in the collection."""
-    have, start = {}, 0
-    while True:
-        page = call("GET", f"/collections/{coll}/items/top?limit=100&start={start}")
-        for i in page:
-            for line in (i["data"].get("extra") or "").splitlines():
-                if line.startswith("lit-id: "):
-                    have[line[8:].strip()] = i
-        if len(page) < 100:
-            return have
-        start += 100
+    have = {}
+    for i in every(f"/collections/{coll}/items/top"):
+        for line in (i["data"].get("extra") or "").splitlines():
+            if line.startswith("lit-id: "):
+                have[line[8:].strip()] = i
+    return have
 
 
 def main(d, name):
@@ -174,8 +180,7 @@ def main(d, name):
         elif not shortlist.excluded(w) and w["id"] in held:
             targets.append((w, "has-fulltext"))
 
-    colls = call("GET", "/collections?limit=100")
-    coll = next((c["key"] for c in colls if c["data"]["name"] == name), None)
+    coll = next((c["key"] for c in every("/collections") if c["data"]["name"] == name), None)
     if coll is None:
         res = call("POST", "/collections", [{"name": name}])
         coll = res["successful"]["0"]["key"]
@@ -226,7 +231,7 @@ def main(d, name):
         pdf = held.get(lid) or shortlist.pdf_path(d, lid)
         if lid in left_alone or not os.path.exists(pdf):
             continue
-        kids = [k for k in call("GET", f"/items/{i['key']}/children")
+        kids = [k for k in every(f"/items/{i['key']}/children")
                 if k["data"].get("contentType") == "application/pdf"]
         # The server sets md5 only once the file is registered; a PDF child
         # without it is an upload that stopped halfway.

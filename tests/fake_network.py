@@ -9,7 +9,7 @@ are not reached.
 pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
 Anything else is unreadable. Library is an in-memory Altero for lit_altero.py.
 """
-import contextlib, email.message, io, json, os, pathlib, runpy, sys, tempfile, time, types, unittest
+import contextlib, email.message, hashlib, io, json, os, pathlib, runpy, sys, tempfile, time, types, unittest
 import urllib.parse, urllib.request, urllib.response
 from unittest import mock
 
@@ -55,47 +55,97 @@ class PdfReader:
 
 
 class Library:
-    """items maps each key to that item's data."""
+    """An in-memory Altero, as far as lit_altero.py uses it. items maps each key to that item's data.
+
+    Listings are paged as Zotero pages them: 25 unless limit asks for more, never over 100.
+    A PUT replaces the item and is refused (412) if the item changed since the version it names.
+    A file reaches an item in three requests: authorise, send the bytes, register. Only
+    registering gives the item its md5.
+    """
+
+    STORAGE = "https://files.example/upload/"
 
     def __init__(self, *items):
         self.collections, self.items = {}, {}
+        self.versions, self.version = {}, 0
+        self.files, self.uploads = {}, {}  # md5 -> bytes, upload key -> [item key, md5, bytes]
         for data in items:
             self.add_item(data)
 
     def add_item(self, data):
         key = f"K{len(self.items) + 1}"
-        self.items[key] = data
+        self.put(key, data)
         return key
+
+    def put(self, key, data):
+        self.version += 1
+        self.items[key], self.versions[key] = data, self.version
 
     def add_collection(self, name):
         key = f"C{len(self.collections) + 1}"
         self.collections[key] = name
         return key
 
-    def listing(self, wanted):
-        return Response([{"key": k, "version": 1, "data": d} for k, d in self.items.items() if wanted(d)])
+    def page(self, request, rows):
+        start, limit = int(request.params.get("start", 0)), int(request.params.get("limit", 25))
+        return Response(rows[start:start + min(limit, 100)])
+
+    def listing(self, request, wanted):
+        return self.page(request, [
+            {"key": k, "version": self.versions[k], "data": {**d, "key": k, "version": self.versions[k]}}
+            for k, d in self.items.items() if wanted(d)])
 
     def __call__(self, request):
+        if request.url.startswith(self.STORAGE):
+            self.uploads[request.url[len(self.STORAGE):]][2] = request.body[1:-1]  # between prefix and suffix
+            return Response("", 201)
         path = request.url.split(f"/users/{ENV['altero_user_id']}", 1)[-1]
         parts, post = path.strip("/").split("/"), request.method == "POST"
         if path == "/collections":
             if post:
                 key = self.add_collection(json.loads(request.body)[0]["name"])
                 return Response({"successful": {"0": {"key": key}}})
-            return Response([{"key": k, "data": {"name": n}} for k, n in self.collections.items()])
+            return self.page(request, [{"key": k, "data": {"name": n}} for k, n in self.collections.items()])
         if path.endswith("/items/top"):
-            return self.listing(lambda d: parts[1] in d.get("collections", []))
+            return self.listing(request, lambda d: not d.get("parentItem") and parts[1] in d.get("collections", []))
         if path == "/items" and post:
             new = [self.add_item(d) for d in json.loads(request.body)]
             return Response({"successful": {str(n): {"key": k} for n, k in enumerate(new)}})
         if path.endswith("/children"):
-            return self.listing(lambda d: d.get("parentItem") == parts[1])
-        if path.endswith("/file"):
-            return Response({"exists": 1})
+            return self.listing(request, lambda d: d.get("parentItem") == parts[1])
+        if path.endswith("/file") and post:
+            return self.upload(parts[1], dict(urllib.parse.parse_qsl(request.body.decode())))
         if request.method == "PUT":
-            self.items[parts[1]] = json.loads(request.body)
-            return Response("")
+            named = {k.lower(): v for k, v in request.headers.items()}.get("if-unmodified-since-version")
+            if named is None:
+                return Response("no version named", 428)
+            if int(named) < self.versions[parts[1]]:
+                return Response("item has changed", 412)
+            self.put(parts[1], {k: v for k, v in json.loads(request.body).items() if k not in ("key", "version")})
+            return Response("", 204)
         raise AssertionError(f"unexpected library request: {request.method} {path}")
+
+    def upload(self, key, form):
+        """Authorise an upload to the item, or register one that arrived."""
+        data = self.items[key]
+        if data.get("linkMode") not in ("imported_file", "imported_url"):
+            return Response("not a stored file", 400)
+        if "upload" in form:
+            item, md5, blob = self.uploads.pop(form["upload"])
+            if item != key or blob is None or hashlib.md5(blob).hexdigest() != md5:
+                return Response("upload does not match", 412)
+            self.files[md5] = blob
+            self.put(key, {**data, "md5": md5})
+            return Response("", 204)
+        if data.get("md5"):
+            return Response("item has a file", 412)
+        if form["md5"] in self.files:
+            self.put(key, {**data, "md5": form["md5"]})
+            return Response({"exists": 1})
+        upload = f"U{len(self.uploads) + 1}"
+        self.uploads[upload] = [key, form["md5"], None]
+        return Response({"url": self.STORAGE + upload, "contentType": "multipart/form-data; boundary=b",
+                         "prefix": "<", "suffix": ">", "uploadKey": upload})
 
 
 def run(script, args, serve):
