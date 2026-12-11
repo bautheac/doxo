@@ -37,9 +37,10 @@ def nearest(name, held):
 
 
 def path_shaped(word):
-    """Whether a word names a place rather than a folder: a separator, `.` or `..`, or nothing at all.
-    An absolute path always holds a separator, so this refuses those too."""
-    return not word or word == "." or ".." in word or "/" in word or "\\" in word
+    """Whether a word names a place rather than a folder: a separator, `.` or `..` standing for itself,
+    or nothing at all. An absolute path always holds a separator, so this refuses those too. Dots
+    inside a name stay part of it: `search-2026..2027` is a folder, and format 1 calls it a Search."""
+    return not word or word in (".", "..") or "/" in word or "\\" in word
 
 
 def resolve(searches, name):
@@ -47,8 +48,9 @@ def resolve(searches, name):
 
     Exits on anything that is not one of this Review's Searches: a word that is a path says a name was
     expected, and a name with no folder behind it lists the Searches that do exist, nearest to what was
-    typed first. Because it opens nothing of its own, a stage that calls it before it reads a file or
-    asks a source leaves the Review exactly as it found it.
+    typed first. Because what comes back is always one of the searches folder's own entries, no word
+    names anything outside it. A stage that calls this before it reads a file or asks a source leaves
+    the Review exactly as it found it.
     """
     if path_shaped(name):
         sys.exit(f"expected a Search name, not a path: {name!r}; name the folder inside {searches}, "

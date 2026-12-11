@@ -27,19 +27,24 @@ def unsampled(search):
     (search / "search.toml").write_text((search / "search.toml").read_text().split("[agreement]")[0])
 
 
+def sample(search):
+    """A Search with a second screen: five works, three title passes of which one was already seen,
+    and two abstract decisions. Draws `title: n=3 agreement=33.3%` and `abstract: n=2 agreement=50.0%`."""
+    sampled(search, '[agreement]\nrandom_seed = 7\nabstract = 1\ntitle_excluded = 2\n'
+                    'title_passed = 1\nalready_seen = ["W0001"]\n')
+    write(search / "works.jsonl", [{"id": f"W000{n}"} for n in range(1, 6)])
+    # W0001 was seen, so the sample is the two other drops and one of the two other passes.
+    (search / "title_pass.txt").write_text("1 2 3\n")
+    (search / "screening-second.txt").write_text("title 2 3 4 5\n2 inc I1\n3 exc E1\n")
+    (search / "screening_decisions.txt").write_text("2 inc I1\n3 inc I1\n")
+
+
 class Figures(unittest.TestCase):
     """The figures come from the Search's own files and its own definition."""
 
     def test_the_sample_is_drawn_as_the_definition_says(self):
         review = throwaway_review(self, "search-2026-12-10")
-        search = review.search("search-2026-12-10")
-        sampled(search, '[agreement]\nrandom_seed = 7\nabstract = 1\ntitle_excluded = 2\n'
-                        'title_passed = 1\nalready_seen = ["W0001"]\n')
-        write(search / "works.jsonl", [{"id": f"W000{n}"} for n in range(1, 6)])
-        # W0001 was seen, so the sample is the two other drops and one of the two other passes.
-        (search / "title_pass.txt").write_text("1 2 3\n")
-        (search / "screening-second.txt").write_text("title 2 3 4 5\n2 inc I1\n3 exc E1\n")
-        (search / "screening_decisions.txt").write_text("2 inc I1\n3 inc I1\n")
+        sample(review.search("search-2026-12-10"))
 
         printed, code = run_doxo(["agreement", "search-2026-12-10"], review.root, serve=offline)
 
@@ -154,6 +159,17 @@ class ChoosesASearchByName(unittest.TestCase):
                 listed = [line.removeprefix("  ") for line in self.refuse(review, word)[1:]]
                 self.assertEqual(listed, ["search-2026-12-10"])
 
+    def test_dots_inside_a_name_are_part_of_the_name(self):
+        """`search-2026..2027` is a folder's name and a Search by format 1's rule: only a `..` standing
+        for a whole component is a path. Refusing it would list a Search that then refuses to open."""
+        review = self.review("search-2026..2027")
+        sample(review.search("search-2026..2027"))
+
+        printed, code = run_doxo(["agreement", "search-2026..2027"], review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("title: n=3 agreement=33.3%", printed)
+
     def test_a_review_with_no_search_says_so_without_an_empty_list(self):
         review = throwaway_review(self)
 
@@ -166,13 +182,7 @@ class ChoosesASearchByName(unittest.TestCase):
         """The rule lists a folder's entries rather than pattern-matching it, so a searches folder
         named `papers[2026]` is the path the config means, exactly as #13 found for the checker."""
         review = throwaway_review(self, "search-a", searches="papers[2026]")
-        search = review.search("search-a")
-        sampled(search, '[agreement]\nrandom_seed = 7\nabstract = 1\ntitle_excluded = 2\n'
-                        'title_passed = 1\nalready_seen = ["W0001"]\n')
-        write(search / "works.jsonl", [{"id": f"W000{n}"} for n in range(1, 6)])
-        (search / "title_pass.txt").write_text("1 2 3\n")
-        (search / "screening-second.txt").write_text("title 2 3 4 5\n2 inc I1\n3 exc E1\n")
-        (search / "screening_decisions.txt").write_text("2 inc I1\n3 inc I1\n")
+        sample(review.search("search-a"))
 
         printed, code = run_doxo(["agreement", "search-a"], review.root, serve=offline)
 
@@ -184,12 +194,7 @@ class ChoosesASearchByName(unittest.TestCase):
         a path: nothing here is taken relative to where the researcher stands."""
         review = self.review("search-2026-12-10")
         search = review.search("search-2026-12-10")
-        sampled(search, '[agreement]\nrandom_seed = 7\nabstract = 1\ntitle_excluded = 2\n'
-                        'title_passed = 1\nalready_seen = ["W0001"]\n')
-        write(search / "works.jsonl", [{"id": f"W000{n}"} for n in range(1, 6)])
-        (search / "title_pass.txt").write_text("1 2 3\n")
-        (search / "screening-second.txt").write_text("title 2 3 4 5\n2 inc I1\n3 exc E1\n")
-        (search / "screening_decisions.txt").write_text("2 inc I1\n3 inc I1\n")
+        sample(search)
 
         from_folder = search / "fulltext"
         from_folder.mkdir()
