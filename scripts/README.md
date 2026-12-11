@@ -1,6 +1,6 @@
 # Literature search scripts
 
-Each script's header holds its usage line. This file holds what the headers cannot: the order, and what can destroy data. The method and screening rules are in the [protocol](../docs/research/literature-search-protocol.md).
+Each script's header holds its usage line. This file holds what the headers cannot: the order, and what can destroy data. The method and screening rules are in the [protocol](../docs/protocol.md).
 
 ## Order
 
@@ -14,7 +14,7 @@ Each script's header holds its usage line. This file holds what the headers cann
 8. `lit_bibtex.py <search dir> docs/research/references.bib`: one bibliography from every search
 9. `lit_altero.py <search dir> "Digital Financial Analyst"`: one collection for every search. Run it with `--dry-run` first, which lists what it would write, old and new value for each changed field, and writes nothing
 
-`lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
+`lit_authors.py` was a one-off repair, and it stays in the research repository that holds the Review. `lit_agreement.py` recomputes screener agreement.
 
 ## The search definition
 
@@ -55,7 +55,7 @@ Stages share the modules in `shared/`. `shared/work_identity.py` owns how titles
 
 When a request still fails after retries (`lit_versions.py` tries each download only once):
 
-- `lit_dedupe.py`, `lit_snowball.py`, `lit_expand.py`, `lit_authors.py`, `lit_bibtex.py`, `lit_access.py` and `lit_add.py` stop and write nothing.
+- `lit_dedupe.py`, `lit_snowball.py`, `lit_expand.py`, `lit_bibtex.py`, `lit_access.py` and `lit_add.py` stop and write nothing.
 - `lit_search.py` goes on and puts `failed:<status or error>` in the `http` column of `hits.tsv`. Records kept for that row are partial; rerun that `source:query`.
 - `lit_versions.py` goes on and records the work as `failed` in `versions.tsv`, unless it found a copy or the row was already `found` or `rejected`. Rerun it to settle those works.
 
