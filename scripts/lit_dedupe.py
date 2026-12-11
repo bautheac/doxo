@@ -25,8 +25,8 @@ def keys(r):
     return doi_keys(r) + title_keys(r)
 
 
-for r in recs:
-    r["_k"] = keys(r)
+for i, r in enumerate(recs):
+    r["_k"], r["_at"] = keys(r), i
 
 
 def grouped(records, keys_of):
@@ -122,7 +122,8 @@ for g in by_title_only:
     else:
         new_groups.append(g)
 
-described = {wid: describe(g) for wid, g in found.items()}
+# In the order read, which decides between records that are otherwise as good.
+described = {wid: describe(sorted(g, key=lambda r: r["_at"])) for wid, g in found.items()}
 new = [describe(g) for g in new_groups]
 
 # Fill missing title, abstract, year and authors of arXiv works (MCP and web

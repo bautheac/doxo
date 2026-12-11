@@ -117,6 +117,16 @@ class Dedupe(SearchDir):
     def marked(self):
         return {i: w["merged_into"] for i, w in self.works().items() if w.get("merged_into")}
 
+    def test_a_rerun_on_the_same_records_finds_nothing_that_differs(self):
+        # The second record is the one an identifier finds the work by.
+        records = (record(1, doi=None, source="core", venue="As CORE names it"),
+                   record(1, doi=None, openalex="W9", venue="As OpenAlex names it"))
+        self.merge(*records)
+
+        printed = self.merge(*records)
+
+        self.assertNotIn("kept", printed)
+
     def test_a_title_alone_never_marks_two_works_as_one(self):
         title = "A sufficiently long title two different papers share"
         a, b = record(1, title=title), record(2, title=title)
