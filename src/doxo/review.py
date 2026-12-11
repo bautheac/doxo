@@ -58,6 +58,18 @@ class Review(NamedTuple):
         """
         return search_name.resolve(self.searches, name)
 
+    def all_searches(self):
+        """Every **Search** this Review holds, earliest first, as the folders themselves.
+
+        The two stages that work on the whole Review -- the bibliography and the library sync -- take no
+        Search name and read all of them: a Work is theirs if any Search includes it, and its row comes
+        from the earliest that has one. The order is `doxo.search_name`'s, the order of the folder names,
+        which is the same "earliest" the stages that name one Search mean by it. A searches folder that
+        holds no Search gives none, and these stages say so rather than write an empty file over the
+        Review's.
+        """
+        return [self.search(name) for name in search_name.names(self.searches)]
+
 
 def find(start=None):
     """The Review this folder belongs to, read from its doxo.toml.

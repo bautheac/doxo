@@ -1,10 +1,10 @@
 """Rerunning a stage keeps the IDs that screening files, PDF names and Altero items refer to.
 
-Each test runs the real script on a small search directory, with the network faked.
+Each test runs the `doxo` command on a throwaway Review, with the network faked.
 """
 import json, unittest
 
-from fake_network import Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
+from fake_network import Response, offline, run_doxo, throwaway_review, work, write
 
 
 def rows(path):
@@ -533,16 +533,25 @@ class Versions(unittest.TestCase):
         self.assertEqual((self.dir / "fulltext" / "W0001.pdf").read_text(), "%PDF\nAs it was")
 
 
-class Bibliography(SearchDir):
+class Bibliography(unittest.TestCase):
+    """`doxo bibliography` on a Review: a rerun writes the same keys and the same hand-made entry."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes no name: it exports every Search of the Review, so it needs a Review."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_rerun_keeps_every_key_and_the_entry_made_by_hand(self):
         write(self.dir / "included.jsonl", [work("W0001", doi=None), work("W0002", doi=None, arxiv="2501.00002")])
         (self.dir / "manual.bib").write_text("% W0001\n@book{W0001,\n  author = {Ada Lovelace}\n}\n")
-        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
-        once = (self.dir / "out.bib").read_text()
+        run_doxo(["bibliography"], self.review.root, offline)
+        once = self.review.bibliography.read_text()
 
-        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+        run_doxo(["bibliography"], self.review.root, offline)
 
-        self.assertEqual((self.dir / "out.bib").read_text(), once)
+        self.assertEqual(self.review.bibliography.read_text(), once)
         self.assertIn("@book{W0001,", once)
         self.assertIn("@misc{W0002,", once)
 

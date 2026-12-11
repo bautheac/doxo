@@ -147,13 +147,21 @@ class LibrarySync(Another):
         self.assertEqual([t["tag"] for t in library.items["K1"]["tags"]], ["lit-search-2030-01-02", "needs-fulltext"])
 
 
-class Bibliography(Another):
+class Bibliography(unittest.TestCase):
+    """`doxo bibliography` on a Search that shares nothing with the current one."""
+
+    def setUp(self):
+        """The stage takes no name; this Review holds one Search, with ANOTHER's definition."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
+        (self.dir / "search.toml").write_text(ANOTHER)
+
     def test_the_head_names_the_search_s_own_log_and_folder(self):
         write(self.dir / "included.jsonl", [work("W0001", doi=None, arxiv="2501.00001")])
 
-        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+        run_doxo(["bibliography"], self.review.root, offline)
 
-        self.assertEqual((self.dir / "out.bib").read_text().splitlines()[:2], [
+        self.assertEqual(self.review.bibliography.read_text().splitlines()[:2], [
             "% Included set of the literature search logged in docs/research/search-log-2030-01-02.md",
             f"% Keys are the work ids in docs/research/{self.dir.name}/included.jsonl"])
 

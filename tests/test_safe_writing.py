@@ -2,7 +2,7 @@
 import builtins, contextlib, json, pathlib, unittest
 from unittest import mock
 
-from fake_network import Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
+from fake_network import Response, SearchDir, offline, run_doxo, throwaway_review, work, write
 
 
 @contextlib.contextmanager
@@ -28,13 +28,7 @@ def full_disk(folder):
 
 
 class FullDisk(SearchDir):
-    def assert_kept(self, name, script, args, serve):
-        path = self.dir / name
-        before, files = path.read_text(), sorted(p.name for p in self.dir.iterdir())
-        with full_disk(self.dir), self.assertRaises(OSError):
-            run(script, args, serve)
-        self.assertEqual(path.read_text(), before)
-        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), files)  # no part file left behind
+    """The class keeps SearchDir for its setUp alone now that every stage here runs as `doxo`."""
 
     def assert_kept_doxo(self, folder, name, argv, cwd, serve):
         """The same for a run of the `doxo` command in the Review of `cwd`, working on `folder`."""
@@ -87,10 +81,13 @@ class FullDisk(SearchDir):
                               ["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root, serve)
 
     def test_export_keeps_the_bibliography(self):
-        write(self.dir / "included.jsonl", [work("W0001", doi=None, arxiv="2501.00001")])
-        (self.dir / "references.bib").write_text("% W0001 I1\n@misc{W0001, title={Good entry}}\n")
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", doi=None, arxiv="2501.00001")])
+        review.bibliography.write_text("% W0001 I1\n@misc{W0001, title={Good entry}}\n")
 
-        self.assert_kept("references.bib", "lit_bibtex.py", [str(self.dir), str(self.dir / "references.bib")], offline)
+        self.assert_kept_doxo(review.bibliography.parent, review.bibliography.name,
+                              ["bibliography"], review.root, offline)
 
 
 class Downloading(SearchDir):

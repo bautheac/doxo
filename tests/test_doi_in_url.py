@@ -1,7 +1,7 @@
 """A DOI is sent whole: "#" and "?" in one must not cut the request short."""
 import unittest
 
-from fake_network import Response, SearchDir, run, run_doxo, throwaway_review, write
+from fake_network import Response, run_doxo, throwaway_review, write
 
 DOI = "10.1/(a)<1>#b?c"
 SENT = "10.1/(a)%3C1%3E%23b%3Fc"
@@ -9,16 +9,8 @@ WORK = {"id": "W0001", "status": "inc", "code": "I1", "title": "A paper", "year"
         "authors": ["Ada Lovelace"], "doi": DOI, "arxiv": None}
 
 
-class DoiInUrl(SearchDir):
-    def asked(self, script, args, answer):
-        urls = []
-
-        def serve(request):
-            urls.append(request.url)
-            return answer
-
-        run(script, args, serve)
-        return urls
+class DoiInUrl(unittest.TestCase):
+    """Every stage that puts a DOI in a url, run as `doxo` on a throwaway Review."""
 
     def asked_doxo(self, argv, cwd, answer):
         """The urls `doxo` is asked for, run in the Review of `cwd`."""
@@ -42,9 +34,10 @@ class DoiInUrl(SearchDir):
         self.assertEqual(urls, [f"https://api.unpaywall.org/v2/{SENT}"])
 
     def test_bibliography_export(self):
-        write(self.dir / "included.jsonl", [WORK])
+        review = throwaway_review(self, "search-2026-12-10")
+        write(review.search("search-2026-12-10") / "included.jsonl", [WORK])
 
-        urls = self.asked("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], Response("@misc{k, title={T}}"))
+        urls = self.asked_doxo(["bibliography"], review.root, Response("@misc{k, title={T}}"))
 
         self.assertEqual(urls, [f"https://api.crossref.org/works/{SENT}/transform/application/x-bibtex"])
 

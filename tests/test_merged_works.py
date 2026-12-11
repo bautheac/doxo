@@ -98,10 +98,13 @@ class Adding(Merged):
 class Copies(Merged):
     def test_the_bibliography_holds_the_work_once(self):
         self.shortlist(first(doi=None, arxiv="2501.00001"), later(doi=None, arxiv="2501.00001"))
+        # The stage takes no name: the folder Merged.setUp and this test filled it goes into a Review.
+        review = throwaway_review(self, self.dir.name)
+        shutil.copytree(str(self.dir), str(review.search(self.dir.name)), dirs_exist_ok=True)
 
-        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+        run_doxo(["bibliography"], review.root, offline)
 
-        bib = (self.dir / "out.bib").read_text()
+        bib = review.bibliography.read_text()
         self.assertIn("% W0001", bib)
         self.assertNotIn("% W0002", bib)
 
