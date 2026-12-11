@@ -1,0 +1,114 @@
+"""`doxo check` reports a bibliography that does not hold a real entry for each included work, and
+every other way a Review's committed data disagrees with itself.
+
+The checker's tests, moved off `scripts/lit_check.py` onto the `doxo` command with their assertions
+unchanged, plus the exit codes the script never had. What a Review config must hold, and what it
+points the checker at, is in tests/test_review.py.
+"""
+import unittest
+
+from fake_network import offline, run_doxo, throwaway_review, write
+
+ENTRY = "@misc{W0001,\n  title = {T},\n  author = {Ada Lovelace},\n  year = {2025}\n}\n"
+SHORTLIST = {"id": "W0001", "status": "inc", "code": "I1", "title": "T", "authors": ["Ada Lovelace"]}
+
+
+class Bibliography(unittest.TestCase):
+    """One Search's shortlist against the bibliography, the two files the config names."""
+
+    def review(self, body, before=""):
+        review = throwaway_review(self, "search-x")
+        write(review.search("search-x") / "included.jsonl", [SHORTLIST])
+        review.bibliography.write_text(before + "% W0001 I1\n" + body)
+        return review
+
+    def problems(self, body, before=""):
+        printed, code = run_doxo(["check"], self.review(body, before).root, serve=offline)
+        self.assertEqual(code, 1, printed)  # a problem is a failing run, as it was for the script
+        return printed.splitlines()
+
+    def test_whole_entry_passes(self):
+        printed, code = run_doxo(["check"], self.review(ENTRY).root, serve=offline)
+        self.assertEqual(code, 0)
+        self.assertEqual(printed, "search data consistent: 1 included works\n")
+
+    def test_marker_without_an_entry(self):
+        self.assertEqual(self.problems(""), ["references.bib: W0001 needs one entry keyed W0001, found none"])
+
+    def test_entry_for_another_work(self):
+        self.assertEqual(self.problems(ENTRY.replace("W0001", "W0002")),
+                         ["references.bib: W0001 needs one entry keyed W0001, found W0002"])
+
+    def test_entry_without_an_author(self):
+        self.assertEqual(self.problems(ENTRY.replace("  author = {Ada Lovelace},\n", "")),
+                         ["references.bib: W0001 entry has no author"])
+
+    def test_block_pasted_twice(self):
+        self.assertEqual(self.problems(ENTRY + "\n% W0001 I1\n" + ENTRY),
+                         ["references.bib: W0001 has 2 marker lines"])
+
+    def test_entry_above_the_first_marker(self):
+        self.assertEqual(self.problems(ENTRY, before=ENTRY),
+                         ["references.bib: an entry sits above the first marker line"])
+
+    def test_a_new_search_with_no_shortlist_yet_passes(self):
+        review = throwaway_review(self, "search-new")
+        review.bibliography.write_text("")
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(printed, "search data consistent: 0 included works\n")
+
+    def test_it_checks_the_searches_and_bibliography_the_config_names(self):
+        """Nothing in the checker knows about docs/research: both paths come from doxo.toml."""
+        review = throwaway_review(self, "search-a", searches="papers", bibliography="papers/library.bib")
+        write(review.search("search-a") / "included.jsonl", [SHORTLIST])
+        review.bibliography.write_text("")
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(printed.splitlines(), ["references.bib: no entry for included work W0001"])
+
+    def test_a_search_folder_path_with_glob_characters_is_read_as_a_path(self):
+        """A configured folder name is a path, not a pattern: a `[` in it must not hide the Records."""
+        review = throwaway_review(self, "search-a", "search-b", searches="papers[2026]")
+        write(review.search("search-a") / "works.jsonl",
+              [{"id": "W0001", "title": "Analyst reports written by large language models", "year": 2024,
+                "doi": "10.1/aaa", "arxiv": None, "authors": ["Ada Lovelace"]}])
+        write(review.search("search-b") / "works.jsonl",
+              [{"id": "W0001", "title": "Entirely unrelated earnings call forecast benchmark", "year": 2025,
+                "doi": "10.1/bbb", "arxiv": None, "authors": ["Grace Hopper"]}])
+        review.bibliography.write_text("")
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("W0001 names different works in search-a and search-b", printed.splitlines())
+
+
+class Command(unittest.TestCase):
+    """What `doxo check` offers a researcher: no arguments, and a help line of its own."""
+
+    def test_help_says_what_the_stage_writes_and_how_it_exits(self):
+        printed, code = run_doxo(["check", "--help"], serve=offline)
+        self.assertEqual(code, 0)
+        self.assertIn("usage: doxo check", printed)
+        self.assertIn("writes nothing", printed.lower())
+
+    def test_the_command_takes_no_path(self):
+        printed, code = run_doxo(["check", "docs/research"], serve=offline)
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments: docs/research", printed)
+
+    def test_help_lists_the_stage_with_its_one_line(self):
+        printed, code = run_doxo(["--help"], serve=offline)
+        self.assertEqual(code, 0)
+        # argparse wraps the list at its own width, so the line is read back unwrapped.
+        self.assertIn("check that the committed search data of the Review agrees with itself",
+                      " ".join(printed.split()))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,17 +7,19 @@ tests that run whole stages, unchanged.
 import ast, importlib, sys, unittest
 from unittest import mock
 
-from fake_network import SCRIPTS
+from fake_network import ROOT, SCRIPTS
+
+PACKAGE = ROOT / "src/doxo"
 
 # The modules the stages share, under the name the package gives each.
 SHARED = ("source_fetch", "shortlist", "work_identity", "kept_rows", "safe_write", "open_copy",
           "pdf_identity", "search_definition")
 
 
-def package_imports(script):
-    """Each `from doxo...` line of a script: the module, and the names it takes from it."""
+def package_imports(path):
+    """Each `from doxo...` line of a file: the module, and the names it takes from it."""
     taken = {}
-    for node in ast.walk(ast.parse(script.read_text(), filename=str(script))):
+    for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
         if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "doxo":
             taken[node.module] = [alias.name for alias in node.names]
     return taken
@@ -39,10 +41,14 @@ class SharedModulesInThePackage(unittest.TestCase):
                         except AttributeError:  # as `from doxo import shortlist` takes a module
                             importlib.import_module(f"{module}.{name}")
 
-    def test_only_the_checker_takes_nothing_from_the_package(self):
-        """ADR 0001: lit_check.py imports no shared module, deliberately. Everyone else does now."""
-        users = {s.name for s in sorted(SCRIPTS.glob("lit_*.py")) if package_imports(s)}
-        self.assertEqual(users, {s.name for s in SCRIPTS.glob("lit_*.py")} - {"lit_check.py"})
+    def test_the_checker_reads_the_bibliography_with_its_own_code(self):
+        """ADR 0001: doxo check parses the bibliography itself, so it cannot accept what the writer
+        gets wrong. The Review config is the only module it takes from the package."""
+        self.assertEqual(list(package_imports(PACKAGE / "check.py")), ["doxo.review"])
+
+    def test_every_other_script_still_takes_something_from_the_package(self):
+        unused = {s.name for s in SCRIPTS.glob("lit_*.py") if not package_imports(s)}
+        self.assertEqual(unused, set())
 
     def test_no_copy_of_the_shared_modules_remains_beside_the_scripts(self):
         self.assertFalse((SCRIPTS / "shared").exists())

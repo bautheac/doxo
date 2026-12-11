@@ -15,7 +15,7 @@ A DOI, arXiv ID or source ID is evidence that two descriptions are one work. A t
 weak evidence: it finds a row only where no identifier both carry differs, and it never
 marks two rows as one. For a work that only another search holds it is weaker still, and
 same_title_elsewhere asks more of it.
-lit_check.py does not use this (docs/adr/0001).
+`doxo check` does not use this (docs/adr/0001).
 """
 import glob
 import itertools

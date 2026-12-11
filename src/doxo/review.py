@@ -1,0 +1,110 @@
+"""The Review: what is particular to one research project, read from its `doxo.toml`.
+
+A stage calls `find()` first -- before it opens a data file or asks a source anything -- and takes its
+searches folder, its bibliography path and its library collection from what comes back. None of the
+three is ever a constant of this package or an argument on the command line, which is what lets one
+doxo drive any number of research projects and a mistyped name create no second collection.
+
+`doxo.toml` sits at the root of a research project and is found by walking up from the current folder
+to the filesystem root, the way git finds `.git`. Its paths are relative to itself, so the project works
+wherever it is cloned. All four fields are required; the shape, with one project's values, is:
+
+    format = 1
+    searches = "docs/research"                   # holds the search-* folders
+    bibliography = "docs/research/references.bib"
+    collection = "Digital Financial Analyst"     # the library collection doxo sync writes to
+"""
+import json
+import os
+import pathlib
+import sys
+import tomllib
+from typing import NamedTuple
+
+CONFIG = "doxo.toml"
+
+# The data formats this doxo reads, oldest first. Format 1 is today's layout: a searches folder of
+# search-* folders, each holding its own search.toml, and one bibliography for the whole Review.
+# A config in another format stops doxo, so a newer or older doxo cannot misread the data and rewrite
+# it. There is no upgrade command: pin the doxo that reads the format the Review states.
+FORMATS = (1,)
+
+# Each text field, and what doxo reads it as. With format these are all a config may hold: the
+# sentence below is what an error tells a reader who has written something else.
+TEXT = (("searches", "a folder"), ("bibliography", "a file"), ("collection", "a name"))
+FIELDS = ("format",) + tuple(name for name, _ in TEXT)
+HOLDS = "a Review config holds format, searches, bibliography and collection"
+
+
+class Review(NamedTuple):
+    """One research project's Review, as its config states it."""
+
+    root: pathlib.Path  # the folder holding doxo.toml
+    config: pathlib.Path  # the doxo.toml itself, for error messages
+    searches: pathlib.Path  # the folder holding the search-* folders
+    bibliography: pathlib.Path  # the .bib file the bibliography stage writes
+    collection: str  # the library collection the sync stage writes to
+    format: int  # the data format the Review's files are in
+
+
+def find(start=None):
+    """The Review this folder belongs to, read from its doxo.toml.
+
+    Exits with one line naming the file or the field: no doxo.toml here or above it, a file that is
+    not TOML or not UTF-8, a field missing, unknown or not of the shape doxo reads, a format this doxo
+    does not read. A stage calls it before it opens a data file, so a wrong config leaves it writing
+    nothing.
+    """
+    here = pathlib.Path(os.getcwd() if start is None else start).resolve()
+    for folder in (here, *here.parents):
+        if (folder / CONFIG).is_file():
+            return read(folder / CONFIG)
+    sys.exit(f"no {CONFIG} in {here} or any folder above it: write one at the root of the Review")
+
+
+def shown(value):
+    """A field's value as an error message quotes it. A TOML date has no JSON spelling, so one is
+    rendered as the text the file held rather than crashing the message that names it."""
+    return json.dumps(value, default=str)
+
+
+def read(path):
+    """The Review one doxo.toml describes. Paths in it are relative to the file."""
+    try:
+        with open(path, "rb") as f:
+            fields = tomllib.load(f)
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        # A file doxo cannot read at all, for either reason: one line naming it, as for a bad field.
+        sys.exit(f"{path}: {error}")
+
+    unknown = [name for name in fields if name not in FIELDS]
+    if unknown:
+        sys.exit(f"{path} holds {', '.join(unknown)}: {HOLDS}")
+
+    reads = " or ".join(str(n) for n in FORMATS)
+    stated = fields.get("format")
+    if stated is None:
+        sys.exit(f"{path} has no format: doxo reads format {reads}; add format = {reads} "
+                 "to say how this Review's files are laid out")
+    found = shown(stated)
+    if isinstance(stated, bool) or not isinstance(stated, int):
+        sys.exit(f"{path} has format = {found}: doxo reads an integer")
+    if stated not in FORMATS:
+        sys.exit(f"{path} has format = {found}: doxo reads format {reads}; "
+                 f"pin a doxo version that reads format {found}")
+
+    text, lacking = {}, []
+    for name, kind in TEXT:
+        value = fields.get(name)
+        if value is None or value == "":
+            lacking.append(name)
+        elif not isinstance(value, str):
+            sys.exit(f"{path} has {name} = {shown(value)}: doxo reads {kind}")
+        else:
+            text[name] = value
+    if lacking:
+        sys.exit(f"{path} lacks {', '.join(lacking)}: {HOLDS}")
+
+    root = path.parent
+    return Review(root, path, root / text["searches"], root / text["bibliography"], text["collection"],
+                  stated)
