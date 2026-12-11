@@ -1,12 +1,12 @@
 """Find free copies of works that still lack full text, via other versions.
 
 `doxo versions <search>` writes `<search>/versions.tsv`, one row per work it hunted, and files every
-copy it can verify at `<search>/fulltext/<id>.pdf`. The sources, in order, per work: OpenAlex's every
-location's pdf_url, Semantic Scholar's openAccessPdf, then Google Scholar (SerpAPI) -- the PDF link of
-the result matching the title and every version in its cluster ("All N versions"). A candidate is
-saved only if it is a PDF with the work's full title as one phrase near the top of page 1 or 2, plus an
-author name or the DOI on those pages; anything weaker is left for a manual download, which `doxo inbox`
-files. Shadow libraries are skipped.
+copy it can verify at `<search>/fulltext/<id>.pdf`. The sources, in order, per work: every location's
+pdf_url at OpenAlex, then Semantic Scholar's openAccessPdf, then Google Scholar (SerpAPI) -- the PDF
+link of the result matching the title and every version in its cluster ("All N versions"). A candidate
+is saved only if it is a PDF with the work's full title as one phrase near the top of page 1 or 2, plus
+an author name or the DOI on those pages; anything weaker is left for a manual download, which
+`doxo inbox` files. Shadow libraries are skipped.
 
 Asks with the openalex_api_key, semantic_scholar_api_key and serpapi_key variables, and never prints a
 key. The failure behaviour is this stage's own, and is best-effort where most stages stop: a lookup or
@@ -14,7 +14,7 @@ download that does not answer records the work as "failed", prints what failed a
 the stage settles those works. Each download is tried once, with no retry. A download the host refuses
 (403 and the like) counts as no copy there. Rows from earlier runs are kept: a work is only rewritten
 when it is searched again, and a "found" or "rejected" row is never replaced by "none" or "failed".
-Where several rows are one work (merged_into), any of them may supply the title, authors and DOI below,
+Where several rows are one work (merged_into), any of them may supply the title, authors and DOI,
 and the PDF takes the first work's ID.
 """
 import argparse
