@@ -2,7 +2,7 @@
 
 10 December 2026
 
-This protocol defines a repeatable, auditable search of the academic literature for one research question. It extends the method in the [literature search](literature-search.md), which used public web search and no credentials. Each stage has fixed inputs, outputs, and an exit condition. All decisions go in a search log so a reviewer can rerun or audit the search.
+This protocol defines a repeatable, auditable search of the academic literature for one research question. It extends the method in the first manual literature search, which used public web search and no credentials. Each stage has fixed inputs, outputs, and an exit condition. All decisions go in a search log so a reviewer can rerun or audit the search. The search log lives in the research repository that holds the Review, not in this one.
 
 ## Bulk reading
 
@@ -82,7 +82,7 @@ Apply the Stage 0 criteria. Give each record one decision: *include*, *exclude* 
 
 ## Stage 6. Extract data
 
-For each included study, record: design, data, sample, model or method, outcome measure, main finding, and relevance to the project. Use the table format in the [literature search](literature-search.md).
+For each included study, record: design, data, sample, model or method, outcome measure, main finding, and relevance to the project. Use the table format in the research repository's literature search notes.
 
 ## Stage 7. Report
 

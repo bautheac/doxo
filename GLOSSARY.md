@@ -1,11 +1,15 @@
-# Digital Financial Analyst
+# doxo
 
-An academic literature search for one research project: what was found, what was judged, and what is in the included set.
+A repeatable, auditable literature search for one research question: what was found, what was judged, and what is in the included set.
 
 ## Language
 
+**Review**:
+One literature review: its **Searches**, their shared **Work** IDs, one bibliography and one library collection.
+_Avoid_: project
+
 **Search**:
-One dated run of the search protocol. All **Searches** share one set of **Work** IDs.
+One dated run of the search protocol. All **Searches** in a **Review** share one set of **Work** IDs.
 _Avoid_: run, round (a round is one snowball pass inside a **Search**)
 
 **Record**:
