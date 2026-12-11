@@ -1,2 +1,7 @@
 docs/research/*/fulltext/
 __pycache__/
+# What `uv run` and `uv build` leave in the checkout: the environment, the resolution of a
+# package with no dependencies yet, and the wheels. Install stays from git at a tag.
+.venv/
+uv.lock
+dist/
