@@ -8,13 +8,14 @@ Usage:
 Seed id file: one work id per line (e.g. W0018), taken from works.jsonl or an
 earlier round's snowball file. Writes snowball-<round>.jsonl with every new
 candidate, tagged by whether it passes the topic rule used before manual screening.
+A request that still fails after retries stops the run before that file is written.
 """
-import json, os, re, sys, time
-import requests
+import json, os, re, sys
+
+from shared.source_fetch import Failed, fetch, require
 
 D, ROUND, SEEDS = sys.argv[1], sys.argv[2], sys.argv[3]
 KEY = os.environ["openalex_api_key"]
-S = requests.Session()
 
 known = {}
 for path in [f"{D}/works.jsonl"] + [f"{D}/snowball-{r}.jsonl" for r in range(1, int(ROUND))]:
@@ -24,38 +25,28 @@ for path in [f"{D}/works.jsonl"] + [f"{D}/snowball-{r}.jsonl" for r in range(1, 
 seed_ids = [l.split()[0] for l in open(SEEDS) if l.strip() and not l.startswith("#")]
 
 
-def oa(path, **params):
-    """GET with retries on 429 and 5xx. A request that still fails stops the run
-    before anything is written, so a partial round never replaces a full one."""
-    for attempt in range(5):
-        r = S.get(f"https://api.openalex.org/{path}", params={**params, "api_key": KEY}, timeout=60)
-        if r.status_code != 429 and r.status_code < 500:
-            break
-        time.sleep(2 ** attempt)
-    if r.status_code == 429 or r.status_code >= 500:
-        sys.exit(f"OpenAlex {r.status_code} on {path} after retries; snowball-{ROUND}.jsonl not written")
-    return r
-
-
-def oa_json(path, **params):
-    """Like oa(), for requests that must succeed: any non-200 stops the run."""
-    r = oa(path, **params)
-    if r.status_code != 200:
-        sys.exit(f"OpenAlex {r.status_code} on {path}; snowball-{ROUND}.jsonl not written")
-    return r.json()
+def oa(path, request=fetch, **params):
+    """The JSON answer, or None if OpenAlex does not have it. A request that
+    still fails stops the run before anything is written, so a partial round
+    never replaces a full one."""
+    try:
+        r = request(f"https://api.openalex.org/{path}", params={**params, "api_key": KEY})
+        return r and r.json()
+    except Failed as e:
+        sys.exit(f"{e} on {path}; {D}/snowball-{ROUND}.jsonl not written")
 
 
 def resolve(w):
     if w.get("openalex"):
         return w["openalex"]
     if w.get("doi"):
-        r = oa(f"works/doi:{w['doi']}", select="id")
-        if r.status_code == 200:
-            return r.json()["id"].rsplit("/", 1)[-1]
+        j = oa(f"works/doi:{w['doi']}", select="id")
+        if j:
+            return j["id"].rsplit("/", 1)[-1]
     if w.get("arxiv"):
-        r = oa("works", filter=f"locations.landing_page_url:https://arxiv.org/abs/{w['arxiv']}", select="id")
-        if r.status_code == 200 and r.json()["results"]:
-            return r.json()["results"][0]["id"].rsplit("/", 1)[-1]
+        j = oa("works", require, filter=f"locations.landing_page_url:https://arxiv.org/abs/{w['arxiv']}", select="id")
+        if j["results"]:
+            return j["results"][0]["id"].rsplit("/", 1)[-1]
     return None
 
 
@@ -75,14 +66,14 @@ for sid in seed_ids:
     if not oid:
         unresolved.append(sid)
         continue
-    for ref in oa_json(f"works/{oid}", select="referenced_works").get("referenced_works") or []:
+    for ref in oa(f"works/{oid}", require, select="referenced_works").get("referenced_works") or []:
         cand.setdefault(ref.rsplit("/", 1)[-1], set()).add(f"back:{sid}")
     cursor = "*"
     while cursor:
-        j = oa_json("works", filter=f"cites:{oid}", select="id", **{"per-page": 200, "cursor": cursor})
-        for c in j.get("results", []):
+        j = oa("works", require, filter=f"cites:{oid}", select="id", **{"per-page": 200, "cursor": cursor})
+        for c in j["results"]:
             cand.setdefault(c["id"].rsplit("/", 1)[-1], set()).add(f"fwd:{sid}")
-        cursor = j.get("meta", {}).get("next_cursor") if j.get("results") else None
+        cursor = j.get("meta", {}).get("next_cursor") if j["results"] else None
 
 cand = {k: v for k, v in cand.items() if k not in known_oa}
 
@@ -93,9 +84,9 @@ ROLE = re.compile(r"information discovery|interpretation role|discovery role|inf
 ids = list(cand)
 out = []
 for i in range(0, len(ids), 50):
-    j = oa_json("works", filter="openalex_id:" + "|".join(ids[i:i + 50]), **{"per-page": 50},
-                select="id,title,publication_year,doi,abstract_inverted_index,primary_location,type,cited_by_count,is_retracted,authorships")
-    for w in j.get("results", []):
+    j = oa("works", require, filter="openalex_id:" + "|".join(ids[i:i + 50]), **{"per-page": 50},
+           select="id,title,publication_year,doi,abstract_inverted_index,primary_location,type,cited_by_count,is_retracted,authorships")
+    for w in j["results"]:
         inv = w.get("abstract_inverted_index") or {}
         pos = {p: t for t, ps in inv.items() for p in ps}
         abstract = " ".join(pos[p] for p in sorted(pos))

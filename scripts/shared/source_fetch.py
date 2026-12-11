@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 # host: (name, seconds to wait after each request to it)
 SOURCES = {
@@ -24,6 +25,7 @@ SOURCES = {
     "api.unpaywall.org": ("Unpaywall", 0.2),
     "api.core.ac.uk": ("CORE", 2),
     "export.arxiv.org": ("arXiv", 3),
+    "serpapi.com": ("SerpAPI", 0),
 }
 ATTEMPTS = 6  # for 429, 5xx and dropped connections; waits 5, 10, 20, 40, 80 s
 
@@ -50,8 +52,18 @@ class Answer:
         except ValueError:
             raise Failed(self.source, "unreadable answer") from None
 
+    def atom(self):
+        """The root of an Atom feed, which is what arXiv answers with."""
+        try:
+            root = ET.fromstring(self.content)
+        except ET.ParseError:
+            root = None
+        if root is None or root.tag != "{http://www.w3.org/2005/Atom}feed":
+            raise Failed(self.source, "unreadable answer")
+        return root
 
-class _Redirects(urllib.request.HTTPRedirectHandler):
+
+class Redirects(urllib.request.HTTPRedirectHandler):
     """urllib would send Authorization and x-api-key on to whatever host a redirect names."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -62,13 +74,32 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         return new
 
 
-_opener = urllib.request.build_opener(_Redirects)
+_opener = urllib.request.build_opener(Redirects)
 
 
-def fetch(url, *, params=None, headers=None, body=None):
-    """GET url, or POST body to it as JSON."""
+def named(url):
+    """(name of the source at url, seconds to wait after a request to it)"""
     host = urllib.parse.urlsplit(url).hostname
-    source, pause = SOURCES.get(host, (host, 0))
+    return SOURCES.get(host, (host, 0))
+
+
+def require(url, **request):
+    """fetch() for a request that has no honest "not found": there a 404 is a failure."""
+    answer = fetch(url, **request)
+    if answer is None:
+        raise Failed(named(url)[0], 404)
+    return answer
+
+
+def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True, limit=None):
+    """GET url, or POST body to it as JSON.
+
+    opener replaces the default, e.g. to refuse some redirects; build it on a
+    subclass of Redirects, so that headers are still dropped. What its handlers
+    raise, other than urllib's errors, reaches the caller. retry=False tries once,
+    for a link where there are others to try. limit caps the bytes read.
+    """
+    source, pause = named(url)
     url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%")  # DOIs can hold < > and spaces
     if params:
         url += "?" + urllib.parse.urlencode(params)
@@ -76,12 +107,12 @@ def fetch(url, *, params=None, headers=None, body=None):
     data = None
     if body is not None:
         data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
-    for attempt in range(ATTEMPTS):
+    for attempt in range(ATTEMPTS if retry else 1):
         if attempt:
             time.sleep(5 * 2 ** (attempt - 1))
         try:
-            with _opener.open(urllib.request.Request(url, data, headers), timeout=90) as r:
-                content = r.read()
+            with (opener or _opener).open(urllib.request.Request(url, data, headers), timeout=90) as r:
+                content = r.read(limit)
         except urllib.error.HTTPError as e:
             status = e.code
         except (OSError, http.client.HTTPException) as e:

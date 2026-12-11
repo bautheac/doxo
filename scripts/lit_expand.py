@@ -14,8 +14,9 @@ Usage:
 Any request that still fails after retries stops the run before anything is written.
 A rerun keeps every earlier row and its ID (E-####) and adds only what is new.
 """
-import glob, json, os, re, sys, time
-import requests
+import glob, json, os, re, sys
+
+from shared.source_fetch import Failed, fetch, require
 
 D = sys.argv[1]
 S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}
@@ -31,21 +32,16 @@ QUERIES = {
     "Q7": "LLM agents earnings forecasting filings earnings call transcripts benchmark",
     "Q8": "AI LLM analyst",
 }
-S = requests.Session()
 
 
-def get(url, method="get", **kw):
-    for attempt in range(9):
-        r = S.request(method, url, timeout=90, **kw)
-        if r.status_code != 429 and r.status_code < 500:
-            break
-        time.sleep(min(5 * 2 ** attempt, 120))
-    if r.status_code == 404:
-        return None  # Semantic Scholar does not know this paper
-    if r.status_code != 200:
-        sys.exit(f"{r.status_code} from {url.split('?')[0]}; expand.jsonl not written")
-    time.sleep(2.5 if "semanticscholar" in url else 0.2)
-    return r.json()
+def get(url, request=require, **kw):
+    """The JSON answer. request=fetch where Semantic Scholar may not know the
+    paper: that gives None."""
+    try:
+        r = request(url, **kw)
+        return r and r.json()
+    except Failed as e:
+        sys.exit(f"{e}; {D}/expand.jsonl not written")
 
 
 def ntitle(t):
@@ -93,16 +89,16 @@ ids = [(w["id"], ident(w)) for w in included if ident(w)]
 resolved = {}
 for k in range(0, len(ids), 400):
     batch = ids[k:k + 400]
-    res = get("https://api.semanticscholar.org/graph/v1/paper/batch", "post", headers=S2,
-              params={"fields": "paperId"}, json={"ids": [i for _, i in batch]})
+    res = get("https://api.semanticscholar.org/graph/v1/paper/batch", headers=S2,
+              params={"fields": "paperId"}, body={"ids": [i for _, i in batch]})
     resolved.update({wid: p["paperId"] for (wid, _), p in zip(batch, res) if p})
 print(f"included {len(included)}, known to Semantic Scholar {len(resolved)}")
 
-j = get("https://api.semanticscholar.org/recommendations/v1/papers/", "post", headers=S2,
-        params={"fields": FIELDS, "limit": 500}, json={"positivePaperIds": list(resolved.values())[:100]})
+j = get("https://api.semanticscholar.org/recommendations/v1/papers/", headers=S2,
+        params={"fields": FIELDS, "limit": 500}, body={"positivePaperIds": list(resolved.values())[:100]})
 found += [(from_s2(p), "s2rec:all") for p in j["recommendedPapers"]]
 for wid, pid in resolved.items():
-    j = get(f"https://api.semanticscholar.org/recommendations/v1/papers/forpaper/{pid}", headers=S2,
+    j = get(f"https://api.semanticscholar.org/recommendations/v1/papers/forpaper/{pid}", fetch, headers=S2,
             params={"fields": FIELDS, "limit": 20, "from": "all-cs"})
     found += [(from_s2(p), f"s2rec:{wid}") for p in (j or {}).get("recommendedPapers", [])]
 
@@ -110,7 +106,7 @@ for wid in MISSING_SEEDS:
     w = by_id[wid]
     pid = resolved.get(wid)
     if not pid:
-        j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", headers=S2,
+        j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", fetch, headers=S2,
                 params={"query": w["title"], "fields": "paperId"})
         pid = j["data"][0]["paperId"] if j else None
     if not pid:
@@ -119,7 +115,7 @@ for wid in MISSING_SEEDS:
     for route, key in (("references", "citedPaper"), ("citations", "citingPaper")):
         offset, n = 0, 0
         while offset is not None:
-            j = get(f"https://api.semanticscholar.org/graph/v1/paper/{pid}/{route}", headers=S2,
+            j = get(f"https://api.semanticscholar.org/graph/v1/paper/{pid}/{route}", fetch, headers=S2,
                     params={"fields": FIELDS, "limit": 500, "offset": offset})
             for row in (j or {}).get("data") or []:
                 if row[key].get("title"):
