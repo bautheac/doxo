@@ -8,18 +8,24 @@ Usage (keys come from SOPS, never printed):
 Drop it to write.
 
 Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
-has no PDF yet, so the PDF syncs to Zotero Desktop. An upload that stopped
-halfway is resumed. An attachment the user made is never uploaded to.
+has no PDF yet, so the PDF syncs to Zotero Desktop. A link to a web page is not a
+PDF. An upload of the script's own that stopped halfway is resumed: the script
+knows its attachments by the note "Uploaded by lit_altero.py" on them, never by
+filename. An item with any other PDF attachment (linked or stored, whether or not
+its file has arrived) gets nothing, and that attachment is never uploaded to.
 
 Targets: included works with no open-access copy, unresolved works, and every
 included work whose PDF is held in <dir>/fulltext/, so that those PDFs reach
 Altero. An excluded work is never added, and an item it already has is left
 untouched: no field changes and no PDF.
-Idempotent: reuses the collection by name, skips works already in it
+Idempotent: reuses the collection by name (and stops, writing nothing, if two
+have that name), skips works already in it
 (matched on the "lit-id:" line in each item's Extra field), and brings the
 fields it manages on existing items (type, title, authors, date, DOI, URL,
 abstract, venue, and the lit-* and arXiv lines of Extra) in line with
-included.jsonl, keeping any other field and Extra line the user added.
+included.jsonl, keeping any other field and Extra line the user added, and any
+creator who is not an author (editor, translator and so on). A dry run shows
+the old and new value of each field it would change, shortened.
 Where two works are marked as one (merged_into), only one is a target, and neither a
 second item for it nor a change to the later one's item is made.
 An item whose lit-id is not in included.jsonl (a record since merged or
@@ -155,8 +161,8 @@ def to_item(w, coll, reason):
 
 
 def change(item, w):
-    """(item data with the managed fields in line with the record, names of the fields that differ),
-    or None if nothing differs."""
+    """(item data with the managed fields in line with the work's shortlist row, names of the fields
+    that differ), or None if nothing differs."""
     data, want = item["data"], managed(w)
     user_extra = [l for l in (data.get("extra") or "").splitlines() if not l.startswith(MANAGED_EXTRA)]
     want["extra"] = "\n".join([want["extra"]] + user_extra)
@@ -191,11 +197,30 @@ def collection_items(coll):
     return have
 
 
+class Change(NamedTuple):
+    lid: str
+    item: dict  # as read
+    data: dict  # as it would be sent
+    fields: list  # names of those that differ
+
+
+class New(NamedTuple):
+    work: dict
+    reason: str  # why it is a target
+
+
+class Upload(NamedTuple):
+    lid: str
+    parent: str | None  # item key, None for an item still to be created
+    pdf: str
+    resume: str | None  # key of the script's own attachment whose upload stopped
+
+
 class Plan(NamedTuple):
     collection: str | None  # its key, None if it has to be created
-    changes: list  # (lit-id, item as read, new data, names of the fields that differ)
-    new: list  # (work, why it is a target)
-    attach: list  # (lit-id, item key or None for a new item, PDF, attachment to resume or None)
+    changes: list[Change]
+    new: list[New]
+    uploads: list[Upload]
     summary: str
 
 
@@ -229,7 +254,7 @@ def plan(d, name):
         elif lid in left_alone:
             print(f"{'excluded' if lid in excluded else 'merged'} work {lid}: item left as is")
         elif changed := change(i, by_id[lid]):
-            changes.append((lid, i, *changed))
+            changes.append(Change(lid, i, *changed))
 
     merged = merged_ids(d)
     in_library = {first_of(merged, lid): lid for lid in have}
@@ -237,11 +262,11 @@ def plan(d, name):
     for w, reason in targets:
         other = in_library.get(first_of(merged, w["id"]))
         if other is None:
-            new.append((w, reason))
+            new.append(New(w, reason))
         elif w["id"] not in have:
             print(f"{w['id']} not added: the library holds it as {other}")
 
-    attach = []
+    uploads = []
     for lid, i in have.items():
         pdf = held.get(lid)  # held lists no unknown lit-id
         if lid in left_alone or not pdf:
@@ -257,10 +282,10 @@ def plan(d, name):
         if any(MARKER not in (k.get("note") or "") or k.get("filename") != os.path.basename(pdf) for k in pdfs):
             print(f"{lid}: no PDF added, it has one this script did not make")
             continue
-        attach.append((lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
-    attach += [(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
+        uploads.append(Upload(lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
+    uploads += [Upload(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
 
-    return Plan(coll, changes, new, attach, f"targets={len(targets)} already={len(have)} new={len(new)}")
+    return Plan(coll, changes, new, uploads, f"targets={len(targets)} already={len(have)} new={len(new)}")
 
 
 def shown(field, value):
@@ -291,7 +316,7 @@ def preview(todo, name):
             print(f"  {f}: {old_and_new(shown(f, item['data'].get(f, '')), shown(f, data.get(f, '')))}")
     for w, reason in todo.new:
         print(f"would create {w['id']} ({reason}, {item_type(w)}): {w.get('title') or ''}")
-    for lid, _, pdf, resume in todo.attach:
+    for lid, _, pdf, resume in todo.uploads:
         print(f"would {'resume the upload of' if resume else 'attach'} {os.path.basename(pdf)} to {lid}")
     print(todo.summary)
     print("dry run: nothing written")
@@ -318,17 +343,16 @@ def send(todo, name):
         batch = todo.new[i : i + 50]
         res = call("POST", "/items", [to_item(w, coll, reason) for w, reason in batch])
         for n, why in res.get("failed", {}).items():
-            lid = batch[int(n)][0]["id"]
-            left_out = "".join(f"; {os.path.basename(pdf)} not attached"
-                               for a, _, pdf, _ in todo.attach if a == lid)
+            lid = batch[int(n)].work["id"]
+            left_out = "".join(f"; {os.path.basename(u.pdf)} not attached" for u in todo.uploads if u.lid == lid)
             print(f"not created {lid}: {why.get('code')} {why.get('message')}{left_out}")
         for n, item in res.get("successful", {}).items():
-            created[batch[int(n)][0]["id"]] = item["key"]
+            created[batch[int(n)].work["id"]] = item["key"]
         print("posted", len(res.get("successful", {})), "items")
     print(todo.summary)
 
     attached = 0
-    for lid, parent, pdf, resume in todo.attach:
+    for lid, parent, pdf, resume in todo.uploads:
         parent = parent or created.get(lid)
         if parent:
             attach_pdf(parent, pdf, resume)
