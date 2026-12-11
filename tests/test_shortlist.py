@@ -106,5 +106,34 @@ class Inbox(SearchDir):
         self.assertIn("b-folder\tunreadable (IsADirectoryError), left in inbox", printed)
 
 
+class FirstShortlist(SearchDir):
+    """A new search: merged works, one snowball round and their screens, no shortlist."""
+
+    def setUp(self):
+        super().setUp()
+        paper = {"title": "A paper", "year": 2025, "doi": None, "arxiv": "2501.00001", "authors": ["Ada Lovelace"]}
+        write(self.dir / "works.jsonl", [{"id": f"W000{n}", **paper} for n in (1, 2, 3)])
+        write(self.dir / "snowball-1.jsonl", [{"id": "S1-0001", **paper}])
+        (self.dir / "screening_decisions.txt").write_text("# id decision code\n0001 inc I3\n0002 exc E2\n0003 inc I1\n")
+        (self.dir / "screening-snowball-1.txt").write_text("S1-0001 inc I2\n")
+
+    def added(self):
+        run("lit_add.py", [str(self.dir)], offline)
+        return [json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()]
+
+    def test_adding_works_creates_it_from_the_screens(self):
+        rows = self.added()
+
+        self.assertEqual([(r["id"], r["status"], r["code"]) for r in rows],
+                         [("W0001", "inc", "I3"), ("W0003", "inc", "I1"), ("S1-0001", "inc", "I2")])
+        self.assertEqual(list(rows[0]), ["id", "status", "code", "title", "year", "doi", "arxiv", "openalex", "venue",
+                                         "authors", "abstract", "retracted", "access_route", "oa_url"])
+
+    def test_the_latest_decision_on_a_work_wins(self):
+        (self.dir / "screening-extra.txt").write_text("W0003 exc E7 on a closer look\n")
+
+        self.assertEqual([r["id"] for r in self.added()], ["W0001", "S1-0001"])
+
+
 if __name__ == "__main__":
     unittest.main()

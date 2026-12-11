@@ -2,8 +2,12 @@
 
 status is "inc" (included), "exc" (excluded) or "unres" (unresolved).
 """
+import html
 import json
 import os
+
+# What a new row takes from the work's record, in the order the fields are written.
+FROM_RECORD = ("title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted")
 
 
 def path(search):
@@ -13,6 +17,21 @@ def path(search):
 def read(search):
     with open(path(search)) as f:
         return [json.loads(l) for l in f]
+
+
+def new_row(wid, code, record, note=None):
+    """The row for a newly included work."""
+    def clean(v):  # Crossref titles and abstracts carry HTML entities
+        return " ".join(html.unescape(v).split()) if isinstance(v, str) else v
+
+    row = {"id": wid, "status": "inc", "code": code, **{k: clean(record.get(k)) for k in FROM_RECORD}}
+    return {**row, "note": note} if note else row
+
+
+def add(search, rows):
+    """Add rows after the ones already there, creating the shortlist if there is none."""
+    with open(path(search), "a") as f:
+        f.writelines(json.dumps(w) + "\n" for w in rows)
 
 
 def pdf_path(search, wid):
