@@ -356,7 +356,8 @@ class Screened(Searches):
         self.shortlist(self.second, screen, preprint(2), preprint(3))
 
     def export(self, folder=None):
-        run("lit_bibtex.py", [str(folder or self.second), str(self.bib)], offline)
+        """The bibliography of the whole Review, run standing in `folder`: the stage names no Search."""
+        run_doxo(["bibliography"], folder or self.second, offline)
         return self.bib.read_text()
 
     def pdf(self, folder, wid, n):
@@ -431,10 +432,14 @@ class Clashes(Screened):
 
     def test_neither_the_bibliography_nor_the_library_is_written(self):
         self.pdf(self.first, "W0001", 1)
-        for stage, args in (("lit_bibtex.py", [str(self.bib)]), ("lit_altero.py", ["Test"])):
-            with self.subTest(stage), self.assertRaises(SystemExit) as stopped:
-                run(stage, [str(self.second), *args], self.library)
-            self.assertIn("W0001 names different works", str(stopped.exception.code))
+        printed, code = run_doxo(["bibliography"], self.second, self.library)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("W0001 names different works", printed)
+
+        with self.subTest("library sync"), self.assertRaises(SystemExit) as stopped:
+            run("lit_altero.py", [str(self.second), "Test"], self.library)
+        self.assertIn("W0001 names different works", str(stopped.exception.code))
 
         self.assertFalse(self.bib.exists())
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
@@ -456,10 +461,14 @@ class SharedTitleUnderOneId(Screened):
         return Response({}, 404) if "crossref" in request.url else self.library(request)
 
     def assert_two_works(self):
-        for stage, args in (("lit_bibtex.py", [str(self.bib)]), ("lit_altero.py", ["Test"])):
-            with self.assertRaises(SystemExit) as stopped:
-                run(stage, [str(self.second), *args], self.serve)
-            self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        printed, code = run_doxo(["bibliography"], self.second, self.serve)
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
+
+        with self.assertRaises(SystemExit) as stopped:
+            run("lit_altero.py", [str(self.second), "Test"], self.serve)
+        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+
         self.assertFalse(self.bib.exists())
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
         self.bib.write_text("")
@@ -467,7 +476,7 @@ class SharedTitleUnderOneId(Screened):
                       check(self.review)[0])
 
     def assert_one_work(self):
-        run("lit_bibtex.py", [str(self.second), str(self.bib)], self.serve)
+        run_doxo(["bibliography"], self.second, self.serve)
         run("lit_altero.py", [str(self.second), "Test"], self.serve)
         self.assertEqual(list(self.items()), ["H-0001"])
         self.assertEqual(check(self.review), ([], 1))
@@ -538,10 +547,10 @@ class SharedTitleUnderOneId(Screened):
         write(self.first / "works.jsonl", [{"id": "H-0001", "title": "Introduction", "authors": ["Ada Lovelace"],
                                             "merged_into": "W0001"}])
 
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_bibtex.py", [str(self.second), str(self.bib)], self.serve)
+        printed, code = run_doxo(["bibliography"], self.second, self.serve)
 
-        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
 
 
 class Duplicates(Screened):

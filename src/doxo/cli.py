@@ -39,6 +39,7 @@ STAGES = (
     ("access", "access", "look up an open-access route for each included work of one Search, leaving every route already settled, including one set by hand, as it is"),
     ("versions", "versions", "hunt a free copy of each work of one Search that still lacks full text, filing each PDF that identifies the work under its ID and recording every hunt in versions.tsv"),
     ("inbox", "inbox", "file one Search's hand-downloaded PDFs under their work IDs, only where a PDF's first pages identify the work, removing exact byte duplicates and leaving every other file in the inbox"),
+    ("bibliography", "bibliography", "write the Review's one bibliography of the included works of every Search to the file the Review config names"),
     ("agreement", "agreement", "report how far one Search's second screener agrees with the first screen"),
     ("check", "check", "check that the committed search data of the Review agrees with itself"),
 )

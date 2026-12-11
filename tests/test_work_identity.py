@@ -229,9 +229,9 @@ class Identifiers(unittest.TestCase):
     def test_bibliography_does_not_ask_the_registry_for_an_arxiv_doi(self):
         write(self.dir / "included.jsonl", [work("W0001", doi="10.48550/arXiv.2501.00001")])
 
-        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+        run_doxo(["bibliography"], self.review.root, offline)
 
-        self.assertIn("eprint = {2501.00001}", (self.dir / "out.bib").read_text())
+        self.assertIn("eprint = {2501.00001}", self.review.bibliography.read_text())
 
 
 if __name__ == "__main__":
