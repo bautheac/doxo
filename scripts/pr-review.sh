@@ -36,7 +36,11 @@ running() {
 body=$(review)
 if [[ -z $body ]]; then
   sleep 30 # a run the bot started itself takes a few seconds to appear
-  if ! running; then
+  # Look for the run before the review: one that ends in between has then left its review.
+  active=false
+  if running; then active=true; fi
+  body=$(review)
+  if [[ -z $body && $active == false ]]; then
     gh pr edit "$pr" --remove-label pr-review >/dev/null
     gh pr edit "$pr" --add-label pr-review >/dev/null
   fi
