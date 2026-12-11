@@ -1,0 +1,84 @@
+"""Requests to sources, with one retry and throttle rule and three outcomes.
+
+    answered    fetch() returns an Answer
+    not found   fetch() returns None (HTTP 404)
+    failed      fetch() raises Failed
+
+A failure is never an empty answer. The calling stage chooses to stop, skip or
+log; one that does nothing stops before it writes. A Failed names the source and
+status only, never a URL, parameter or header, which can hold a key.
+"""
+import http.client
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+# host: (name, seconds to wait after each request to it)
+SOURCES = {
+    "api.crossref.org": ("Crossref", 0.2),
+    "api.openalex.org": ("OpenAlex", 0.2),
+    "api.semanticscholar.org": ("Semantic Scholar", 2.5),
+    "api.unpaywall.org": ("Unpaywall", 0.2),
+    "api.core.ac.uk": ("CORE", 2),
+    "export.arxiv.org": ("arXiv", 3),
+}
+ATTEMPTS = 6  # for 429, 5xx and dropped connections; waits 5, 10, 20, 40, 80 s
+
+
+class Failed(Exception):
+    """status is an HTTP status, or words for what else went wrong."""
+
+    def __init__(self, source, status):
+        self.source, self.status = source, status
+        super().__init__(f"{source} failed: {f'HTTP {status}' if isinstance(status, int) else status}")
+
+
+class Answer:
+    def __init__(self, source, content):
+        self.source, self.content = source, content
+
+    @property
+    def text(self):
+        return self.content.decode("utf-8", "replace")
+
+    def json(self):
+        try:
+            return json.loads(self.content)
+        except ValueError:
+            raise Failed(self.source, "unreadable answer") from None
+
+
+def fetch(url, *, params=None, headers=None, body=None):
+    """GET url, or POST body to it as JSON."""
+    host = urllib.parse.urlsplit(url).hostname
+    source, pause = SOURCES.get(host, (host, 0))
+    url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%")  # DOIs can hold < > and spaces
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    headers = {"User-Agent": "lit-search/1.0", **(headers or {})}
+    data = None
+    if body is not None:
+        data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+    for attempt in range(ATTEMPTS):
+        if attempt:
+            time.sleep(5 * 2 ** (attempt - 1))
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=90) as r:
+                content = r.read()
+        except urllib.error.HTTPError as e:
+            status = e.code
+        except (OSError, http.client.HTTPException) as e:
+            status = type(getattr(e, "reason", e)).__name__
+        except ValueError:  # urllib's message would quote the URL or header
+            raise Failed(source, "request could not be sent") from None
+        else:
+            time.sleep(pause)
+            return Answer(source, content)
+        time.sleep(pause)
+        if status == 404:
+            return None
+        if isinstance(status, int) and status != 429 and status < 500:
+            break
+    raise Failed(source, status)

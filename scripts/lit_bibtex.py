@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Stage 7: export included works (status inc) to BibTeX. DOIs via Crossref content negotiation; arXiv-only works as @misc.
 A work with neither takes its hand-made entry from <search dir>/manual.bib.
+A request that still fails after retries stops the run before <out.bib> is written.
 
 Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
     'python3 scripts/lit_bibtex.py <search dir> <out.bib>'
 """
-import html, json, os, re, sys, time
-import requests
+import html, json, os, re, sys
+
+from shared.source_fetch import Failed, fetch
 
 D, OUT = sys.argv[1], sys.argv[2]
 RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
@@ -52,12 +54,15 @@ for w in works:
         w["arxiv"], doi = w.get("arxiv") or doi.split("arxiv.", 1)[1], None
     bib = None
     if doi:
-        r = requests.get(f"https://api.crossref.org/works/{doi}/transform/application/x-bibtex",
-                         params={"mailto": os.environ["crossref_mailto"]}, timeout=60)
-        r.encoding = "utf-8"  # Crossref sends UTF-8 without a charset; requests would guess Latin-1
-        if r.status_code == 200 and r.text.lstrip().startswith("@"):
-            bib = r.text.strip()
-        time.sleep(0.2)
+        try:
+            r = fetch(f"https://api.crossref.org/works/{doi}/transform/application/x-bibtex",
+                      params={"mailto": os.environ["crossref_mailto"]})
+            if r:
+                bib = r.text.strip()
+                if not bib.startswith("@"):
+                    raise Failed(r.source, "answer is not a BibTeX entry")
+        except Failed as e:
+            sys.exit(f"{e} on {w['id']}; {OUT} not written")
     if not bib and (w.get("arxiv") or doi):
         authors = " and ".join(w.get("authors") or []) or "Unknown"
         url = f"https://arxiv.org/abs/{w['arxiv']}" if w.get("arxiv") else f"https://doi.org/{doi}"

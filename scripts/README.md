@@ -16,6 +16,8 @@ Each script's header holds its usage line. This file holds what the headers cann
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
+Modules that stages share are in `shared/`. `shared/source_fetch.py` makes requests and tells "not found" from "failed"; `lit_bibtex.py` uses it, the other stages still make their own requests.
+
 After changing `included.jsonl`, run steps 8 and 9, then update the counts in the search log.
 
 ## Data rules
