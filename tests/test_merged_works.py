@@ -22,7 +22,11 @@ def later(**extra):
 
 
 class Merged(unittest.TestCase):
-    """The merged pair, staged in `self.dir` for a test to copy into the Review it runs its stage on."""
+    """The Search the tests here share: `self.dir`, holding W0002 merged into W0001.
+
+    A stage names a Search rather than a folder, so a test that runs one copies this folder into a
+    Review of its own. The helpers below fill in its Shortlist, read it back, and add a held PDF.
+    """
 
     def setUp(self):
         # A Search folder is only ever named from inside a Review, so the staging copy sits in one.
