@@ -19,6 +19,7 @@ import glob, json, os, re, sys
 from shared import shortlist
 from shared.safe_write import write_jsonl
 from shared.source_fetch import fetch, require, stop_unwritten
+from shared.work_identity import norm_doi, title_key, unversioned
 
 D = sys.argv[1]
 S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}
@@ -44,15 +45,11 @@ def get(url, request=require, **kw):
         return r and r.json()
 
 
-def ntitle(t):
-    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()[:120]
-
-
 def from_s2(p):
     x = p.get("externalIds") or {}
     return dict(title=p.get("title"), year=p.get("year"), abstract=p.get("abstract") or "",
                 authors=[a["name"] for a in p.get("authors") or []], venue=p.get("venue") or None,
-                doi=(x.get("DOI") or "").lower() or None, arxiv=x.get("ArXiv"), s2=p.get("paperId"))
+                doi=norm_doi(x.get("DOI")), arxiv=x.get("ArXiv"), s2=p.get("paperId"))
 
 
 def ident(w):
@@ -79,7 +76,7 @@ for name, prefix in (("ssrn", "10.2139"), ("nber", "10.3386")):
             "mailto": os.environ["crossref_mailto"]})
         for i in j["message"]["items"]:
             found.append((dict(
-                title=" ".join(i.get("title") or []), doi=i["DOI"].lower(),
+                title=" ".join(i.get("title") or []), doi=norm_doi(i["DOI"]),
                 year=(i.get("issued", {}).get("date-parts") or [[None]])[0][0],
                 authors=[f"{a.get('given', '')} {a.get('family', '')}".strip() for a in i.get("author") or []],
                 abstract=re.sub(r"<[^>]+>", "", i.get("abstract") or ""), venue=name.upper(), arxiv=None), f"{name}:{q}"))
@@ -126,9 +123,9 @@ for wid in MISSING_SEEDS:
             offset = (j or {}).get("next")
         print(f"{wid} {route}: {n}")
 
-known_doi = {w.get("doi") for w in known} - {None}
-known_ax = {w.get("arxiv") for w in known} - {None}
-known_t = {ntitle(w.get("title")) for w in known}
+known_doi = {norm_doi(w.get("doi")) for w in known} - {None}
+known_ax = {unversioned(w.get("arxiv")) for w in known} - {None}
+known_t = {title_key(w.get("title")) for w in known}
 # Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
 # even when a source stops returning one or a later search finds the same work.
 rows = [json.loads(l) for l in open(f"{D}/expand.jsonl")] if os.path.exists(f"{D}/expand.jsonl") else []
@@ -137,7 +134,7 @@ seen = {}  # ("t" | "doi" | "arxiv", value) -> row
 
 
 def index(w):
-    for k in (("t", ntitle(w["title"])), ("doi", w["doi"]), ("arxiv", w["arxiv"])):
+    for k in (("t", title_key(w["title"])), ("doi", norm_doi(w["doi"])), ("arxiv", unversioned(w["arxiv"]))):
         if k[1]:
             seen.setdefault(k, w)
 
@@ -146,10 +143,11 @@ for w in rows:
     index(w)
 added = 0
 for r, route in found:
-    t = ntitle(r["title"])
-    cur = seen.get(("t", t)) or seen.get(("doi", r["doi"])) or seen.get(("arxiv", r["arxiv"]))
+    t = title_key(r["title"])
+    ax = unversioned(r["arxiv"])
+    cur = seen.get(("t", t)) or seen.get(("doi", r["doi"])) or seen.get(("arxiv", ax))
     if cur is None:
-        if not t or t in known_t or r["doi"] in known_doi or r["arxiv"] in known_ax:
+        if not t or t in known_t or r["doi"] in known_doi or ax in known_ax:
             continue
         n, added = n + 1, added + 1
         cur = {"id": f"E-{n:04d}", **r, "via": []}

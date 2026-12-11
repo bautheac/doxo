@@ -28,6 +28,7 @@ import urllib.parse
 import urllib.request
 
 from shared import shortlist
+from shared.work_identity import published
 
 BASE = os.environ["altero_api_url"].rstrip("/")
 KEY = os.environ["altero_api_key"]
@@ -83,15 +84,9 @@ def attach_pdf(parent, path, key=None):
     raw("POST", url, urllib.parse.urlencode({"upload": auth["uploadKey"]}).encode(), hdr)
 
 
-PREPRINT_DOI = ("10.48550/", "10.2139/ssrn", "10.5281/", "10.17605/")
 CONFERENCE_DOI = ("10.1145/", "10.48448/", "10.18653/", "10.1609/aaai")
 VENUE_FIELD = {"journalArticle": "publicationTitle", "conferencePaper": "proceedingsTitle", "preprint": "repository"}
 MANAGED_EXTRA = ("lit-id:", "lit-status:", "arXiv:")
-
-
-def published(w):
-    doi = (w.get("doi") or "").lower()
-    return bool(doi) and not doi.startswith(PREPRINT_DOI)
 
 
 def item_type(w):

@@ -4,15 +4,15 @@ Shared by lit_access.py and lit_add.py.
 """
 import os
 
-from lit_match import norm
 from shared.source_fetch import Failed, fetch, in_path
+from shared.work_identity import arxiv_in_doi, norm
 
 
 def look_up(w):
     """Set access_route and oa_url on work w. Raises Failed: "none found" is only ever a real answer."""
     route, url = "none found", None
-    if not w.get("arxiv") and (w.get("doi") or "").startswith("10.48550/arxiv."):
-        w["arxiv"] = w["doi"].split("arxiv.", 1)[1]
+    if not w.get("arxiv") and arxiv_in_doi(w.get("doi")):
+        w["arxiv"] = arxiv_in_doi(w["doi"])
     if w.get("arxiv"):
         route, url = "arXiv", f"https://arxiv.org/abs/{w['arxiv']}"
     elif w.get("doi"):

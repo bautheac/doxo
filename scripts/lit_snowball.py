@@ -14,6 +14,7 @@ import json, os, re, sys
 
 from shared.safe_write import write_jsonl
 from shared.source_fetch import fetch, in_path, require, stop_unwritten
+from shared.work_identity import norm_doi, title_key
 
 D, ROUND, SEEDS = sys.argv[1], sys.argv[2], sys.argv[3]
 KEY = os.environ["openalex_api_key"]
@@ -49,13 +50,9 @@ def resolve(w):
     return None
 
 
-def ntitle(t):
-    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()[:120]
-
-
 known_oa = {w.get("openalex") for w in known.values()} - {None}
-known_doi = {w.get("doi") for w in known.values()} - {None}
-known_t = {ntitle(w.get("title")) for w in known.values()}
+known_doi = {norm_doi(w.get("doi")) for w in known.values()} - {None}
+known_t = {title_key(w.get("title")) for w in known.values()}
 
 cand = {}  # openalex id -> set of (direction, seed)
 unresolved = []
@@ -89,9 +86,9 @@ for i in range(0, len(ids), 50):
         inv = w.get("abstract_inverted_index") or {}
         pos = {p: t for t, ps in inv.items() for p in ps}
         abstract = " ".join(pos[p] for p in sorted(pos))
-        doi = (w.get("doi") or "").replace("https://doi.org/", "").lower() or None
+        doi = norm_doi(w.get("doi"))
         title = w.get("title") or ""
-        if (doi and doi in known_doi) or ntitle(title) in known_t:
+        if (doi and doi in known_doi) or title_key(title) in known_t:
             continue
         text = f"{title} {abstract}"
         oid = w["id"].rsplit("/", 1)[-1]
@@ -112,7 +109,7 @@ if os.path.exists(f"{D}/snowball-{ROUND}.jsonl"):
         o = json.loads(l)
         old[("oa", o["openalex"])] = o["id"]
         if o.get("doi"):
-            old.setdefault(("doi", o["doi"]), o["id"])
+            old.setdefault(("doi", norm_doi(o["doi"])), o["id"])
 out.sort(key=lambda w: (not w["passes_rule"], -len(w["via"])))
 taken = {None}
 for w in out:

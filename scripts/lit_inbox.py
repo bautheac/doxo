@@ -1,6 +1,6 @@
 """Match hand-downloaded PDFs in <dir>/fulltext/inbox/ to work IDs and file them.
 
-A PDF is filed only if its first 3 pages identify the work (see lit_match.py):
+A PDF is filed only if its first 3 pages identify the work (see shared/pdf_identity.py):
 the full title as one phrase in a title block, plus an author name or the DOI.
 A title quoted in another paper's introduction or references is not enough.
 Every PDF is scored against every work first; pairs are then assigned longest
@@ -21,8 +21,8 @@ from pypdf import PdfReader
 
 # python3 -I leaves the script's own directory off the path.
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from lit_match import mismatch  # noqa: E402
 from shared import shortlist  # noqa: E402
+from shared.pdf_identity import mismatch  # noqa: E402
 
 D = sys.argv[1]
 INBOX = os.path.join(shortlist.fulltext_dir(D), "inbox")

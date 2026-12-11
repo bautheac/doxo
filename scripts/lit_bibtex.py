@@ -12,6 +12,7 @@ import html, os, re, sys
 from shared import shortlist
 from shared.safe_write import write_text
 from shared.source_fetch import Failed, fetch, in_path, stop_unwritten
+from shared.work_identity import arxiv_in_doi
 
 D, OUT = sys.argv[1], sys.argv[2]
 RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
@@ -52,8 +53,8 @@ works = [w for w in shortlist.read(D) if shortlist.included(w)]
 entries, failed = [], []
 for w in works:
     doi = w.get("doi")
-    if doi and doi.startswith("10.48550/arxiv."):
-        w["arxiv"], doi = w.get("arxiv") or doi.split("arxiv.", 1)[1], None
+    if arxiv_in_doi(doi):
+        w["arxiv"], doi = w.get("arxiv") or arxiv_in_doi(doi), None
     bib = None
     if doi:
         with stop_unwritten(OUT, on=w["id"]):

@@ -31,10 +31,11 @@ import urllib.request
 
 from pypdf import PdfReader
 
-from lit_match import mismatch
 from shared import shortlist
+from shared.pdf_identity import mismatch
 from shared.safe_write import write_bytes, write_text
 from shared.source_fetch import Failed, Redirects, fetch, in_path, require
+from shared.work_identity import norm
 
 D = sys.argv[1]
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
@@ -65,7 +66,7 @@ def lookup(url, **request):
 
 
 def words(s):
-    return {w for w in re.findall(r"[a-z0-9]+", (s or "").lower()) if w not in STOP and len(w) > 2}
+    return {w for w in norm(s).split() if w not in STOP and len(w) > 2}
 
 
 def fetch_pdf(url, work):

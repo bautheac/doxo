@@ -10,13 +10,13 @@ Each script's header holds its usage line. This file holds what the headers cann
 4. `lit_expand.py`: sources the earlier stages left out, then screen by hand
 5. `lit_add.py`: add the screens' includes and unresolved works to `included.jsonl`. A new search has no such file: this creates it, so run it once before step 4, which reads it
 6. `lit_access.py`: open-access routes
-7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both use `lit_match.py`, as does `shared/open_copy.py`)
+7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both file a PDF only on `shared/pdf_identity.py`'s say-so)
 8. `lit_bibtex.py <search dir> docs/research/references.bib`
 9. `lit_altero.py <search dir> "Digital Financial Analyst"`
 
 `lit_authors.py` was a one-off repair. `lit_agreement.py` recomputes screener agreement.
 
-Stages share modules: `lit_match.py`, and those in `shared/`. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `shared/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `lit_check.py` reads the file with its own code on purpose ([ADR 0001](../docs/adr/0001-checker-reads-the-bibliography-itself.md)). `shared/safe_write.py` replaces a file whole, so an interrupted write leaves the old one.
+Stages share the modules in `shared/`. `shared/work_identity.py` owns how titles, DOIs and arXiv IDs are normalised, and published or preprint; compare through it. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `shared/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `lit_check.py` reads the file with its own code on purpose ([ADR 0001](../docs/adr/0001-checker-reads-the-bibliography-itself.md)). `shared/safe_write.py` replaces a file whole, so an interrupted write leaves the old one.
 
 When a request still fails after retries (`lit_versions.py` tries each download only once):
 

@@ -10,24 +10,22 @@ import glob, json, re, sys
 
 from shared.safe_write import write_jsonl
 from shared.source_fetch import require, stop_unwritten
+from shared.work_identity import arxiv_in_doi, norm_doi, published, title_key, unversioned
 
 D = sys.argv[1]
 recs = [json.loads(l) for p in sorted(glob.glob(f"{D}/records*.jsonl")) for l in open(p)]
 
 
-def ntitle(t):
-    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()[:120] or None
-
-
 def keys(r):
     k = []
-    doi = r.get("doi")
-    if doi and doi.startswith("10.48550/arxiv."):
-        r["arxiv"] = r.get("arxiv") or doi.split("arxiv.", 1)[1]
+    doi = norm_doi(r.get("doi"))
+    if arxiv_in_doi(doi):
+        r["arxiv"] = r.get("arxiv") or arxiv_in_doi(doi)
         doi = None
     if doi: k.append("doi:" + doi)
-    if r.get("arxiv"): k.append("ax:" + re.sub(r"v\d+$", "", r["arxiv"]))
-    if ntitle(r.get("title")) and len(ntitle(r["title"])) > 25: k.append("t:" + ntitle(r["title"]))
+    if r.get("arxiv"): k.append("ax:" + unversioned(r["arxiv"]))
+    t = title_key(r.get("title"))
+    if len(t) > 25: k.append("t:" + t)
     return k
 
 
@@ -48,15 +46,6 @@ groups = {}
 for r in recs:
     groups.setdefault(find(r["_k"][0]), []).append(r)
 
-# DOI prefixes of preprint servers and data repositories, not published versions.
-PREPRINT_DOI = ("10.48550/", "10.2139/ssrn", "10.5281/", "10.17605/", "10.6084/", "10.21203/", "10.31219/", "10.31235/")
-
-
-def published(r):
-    doi = (r.get("doi") or "").lower()
-    return bool(doi) and not doi.startswith(PREPRINT_DOI)
-
-
 works = []
 for g in groups.values():
     # Records of the published version supply the metadata, then the others,
@@ -65,7 +54,7 @@ for g in groups.values():
     pick = lambda f: next((r[f] for r in g if r.get(f)), None)
     w = {f: pick(f) for f in ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract", "cited_by", "retracted")}
     # An arXiv DOI only repeats the arXiv ID; keep the first other DOI instead.
-    w["doi"] = next((r["doi"] for r in g if r.get("doi") and not r["doi"].lower().startswith("10.48550/")), None)
+    w["doi"] = next((r["doi"] for r in g if r.get("doi") and not arxiv_in_doi(r["doi"])), None)
     w["abstract"] = max((r.get("abstract") or "" for r in g), key=len)
     w["found_by"] = sorted({f"{r['source']}:{r['query']}" for r in g})
     w["n_records"] = len(g)
@@ -85,7 +74,7 @@ for i in range(0, len(missing), 50):
     for e in feed.findall("a:entry", ns):
         aid = re.search(r"(\d{4}\.\d{4,5})", e.findtext("a:id", namespaces=ns)).group(1)
         for w in batch:
-            if re.sub(r"v\d+$", "", w["arxiv"]) == aid:
+            if unversioned(w["arxiv"]) == aid:
                 got = {
                     "title": " ".join(e.findtext("a:title", namespaces=ns).split()),
                     "abstract": " ".join(e.findtext("a:summary", namespaces=ns).split()),
@@ -104,7 +93,7 @@ for w in works:
 # Altero items all refer to them. Only works not seen before get new numbers.
 def id_keys(w):
     # Short-titled works without DOI have no merge key; match them on title and year.
-    return keys(w) or [f"ts:{ntitle(w.get('title'))}|{w.get('year')}"]
+    return keys(w) or [f"ts:{title_key(w.get('title'))}|{w.get('year')}"]
 
 
 old = {}
