@@ -10,8 +10,8 @@ first screen's exclusions and some from its passes.
 """
 import json, random, sys
 
-from shared import search_definition
-from shared.kept_rows import work_id
+from doxo import search_definition
+from doxo.kept_rows import work_id
 
 D = sys.argv[1]
 SAMPLE = search_definition.read(D, "agreement")["agreement"]

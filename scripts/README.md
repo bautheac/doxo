@@ -10,7 +10,7 @@ Each script's header holds its usage line. This file holds what the headers cann
 4. `lit_expand.py`: sources the earlier stages left out, then screen by hand
 5. `lit_add.py`: add the screens' includes and unresolved works to `included.jsonl`. A new search has no such file: this creates it, so run it once before step 4, which reads it
 6. `lit_access.py`: open-access routes
-7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both file a PDF only on `shared/pdf_identity.py`'s say-so)
+7. `lit_versions.py`, then `lit_inbox.py` for hand-downloaded PDFs (both file a PDF only on `src/doxo/pdf_identity.py`'s say-so)
 8. `lit_bibtex.py <search dir> docs/research/references.bib`: one bibliography from every search
 9. `lit_altero.py <search dir> "Digital Financial Analyst"`: one collection for every search. Run it with `--dry-run` first, which lists what it would write, old and new value for each changed field, and writes nothing
 
@@ -51,7 +51,7 @@ The searches are the `search-*` folders that sit side by side, and they share on
 - A PDF in one search's `fulltext/` serves them all.
 - Steps 8 and 9 stop, writing nothing, if one ID names two different works, and `lit_check.py` reports it. `lit_access.py` and `lit_add.py` stop too rather than take such a work's access route. Rows under one ID are one work if they share a DOI, arXiv ID or source ID. A shared title also needs a family name in common (where one side names no author, years at most one apart), and a title of 25 characters or fewer needs no two different years, DOIs or arXiv IDs.
 
-Stages share the modules in `shared/`. `shared/work_identity.py` owns how titles, DOIs and arXiv IDs are normalised, and published or preprint; compare through it. `shared/kept_rows.py` owns what a rerun of steps 2 to 4 does with the rows already there, and who gets which ID. `shared/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `shared/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `lit_check.py` reads the file with its own code on purpose ([ADR 0001](../docs/adr/0001-checker-reads-the-bibliography-itself.md)). `shared/safe_write.py` replaces a file whole, so an interrupted write leaves the old one. `shared/search_definition.py` reads `search.toml`.
+Stages share the modules in `src/doxo/`. `src/doxo/work_identity.py` owns how titles, DOIs and arXiv IDs are normalised, and published or preprint; compare through it. `src/doxo/kept_rows.py` owns what a rerun of steps 2 to 4 does with the rows already there, and who gets which ID. `src/doxo/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed". Every stage that asks a source uses it; `lit_altero.py` talks to the library with its own requests. `src/doxo/shortlist.py` owns `included.jsonl`, including which works need a copy; an excluded work never does. `lit_check.py` reads the file with its own code on purpose ([ADR 0001](../docs/adr/0001-checker-reads-the-bibliography-itself.md)). `src/doxo/safe_write.py` replaces a file whole, so an interrupted write leaves the old one. `src/doxo/search_definition.py` reads `search.toml`.
 
 When a request still fails after retries (`lit_versions.py` tries each download only once):
 

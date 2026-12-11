@@ -4,8 +4,8 @@ Shared by lit_access.py and lit_add.py.
 """
 import os
 
-from shared.source_fetch import Failed, fetch, in_path
-from shared.work_identity import arxiv_in_doi, norm, norm_doi
+from doxo.source_fetch import Failed, fetch, in_path
+from doxo.work_identity import arxiv_in_doi, norm, norm_doi
 
 
 def look_up(w):

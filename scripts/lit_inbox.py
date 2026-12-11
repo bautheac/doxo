@@ -1,6 +1,6 @@
 """Match hand-downloaded PDFs in <dir>/fulltext/inbox/ to work IDs and file them.
 
-A PDF is filed only if its first 3 pages identify the work (see shared/pdf_identity.py):
+A PDF is filed only if its first 3 pages identify the work (see src/doxo/pdf_identity.py):
 the full title as one phrase in a title block, plus an author name or the DOI.
 Where several rows are one work (merged_into), any of them may supply those, and the
 PDF is filed under the first work's ID.
@@ -23,8 +23,8 @@ from pypdf import PdfReader
 
 # python3 -I leaves the script's own directory off the path.
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from shared import shortlist  # noqa: E402
-from shared.pdf_identity import mismatch  # noqa: E402
+from doxo import shortlist  # noqa: E402
+from doxo.pdf_identity import mismatch  # noqa: E402
 
 D = sys.argv[1]
 INBOX = os.path.join(shortlist.fulltext_dir(D), "inbox")

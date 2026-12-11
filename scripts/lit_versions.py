@@ -34,11 +34,11 @@ import urllib.request
 
 from pypdf import PdfReader
 
-from shared import shortlist
-from shared.pdf_identity import mismatch
-from shared.safe_write import write_bytes, write_text
-from shared.source_fetch import Failed, Redirects, fetch, in_path, require
-from shared.work_identity import norm
+from doxo import shortlist
+from doxo.pdf_identity import mismatch
+from doxo.safe_write import write_bytes, write_text
+from doxo.source_fetch import Failed, Redirects, fetch, in_path, require
+from doxo.work_identity import norm
 
 D = sys.argv[1]
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"

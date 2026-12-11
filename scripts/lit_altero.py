@@ -49,9 +49,9 @@ import urllib.parse
 import urllib.request
 from typing import NamedTuple
 
-from shared import search_definition, shortlist
-from shared.kept_rows import first_of, merged_ids
-from shared.work_identity import norm_doi, published
+from doxo import search_definition, shortlist
+from doxo.kept_rows import first_of, merged_ids
+from doxo.work_identity import norm_doi, published
 
 BASE = os.environ["altero_api_url"].rstrip("/")
 KEY = os.environ["altero_api_key"]

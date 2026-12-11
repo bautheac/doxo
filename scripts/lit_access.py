@@ -12,10 +12,10 @@ A lookup that still fails after retries stops the run before included.jsonl is w
 import sys
 from collections import Counter
 
-from shared import shortlist
-from shared.kept_rows import first_of, merged_ids
-from shared.open_copy import look_up
-from shared.source_fetch import stop_unwritten
+from doxo import shortlist
+from doxo.kept_rows import first_of, merged_ids
+from doxo.open_copy import look_up
+from doxo.source_fetch import stop_unwritten
 
 D = sys.argv[1]
 works = shortlist.read(D)

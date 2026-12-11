@@ -13,11 +13,11 @@ Usage:
 """
 import html, os, re, sys
 
-from shared import search_definition, shortlist
-from shared.kept_rows import first_of, merged_ids
-from shared.safe_write import write_text
-from shared.source_fetch import Failed, fetch, in_path, stop_unwritten
-from shared.work_identity import arxiv_in_doi
+from doxo import search_definition, shortlist
+from doxo.kept_rows import first_of, merged_ids
+from doxo.safe_write import write_text
+from doxo.source_fetch import Failed, fetch, in_path, stop_unwritten
+from doxo.work_identity import arxiv_in_doi
 
 D, OUT = sys.argv[1], sys.argv[2]
 search_definition.read(D, "log")  # stop now if this search has no definition
