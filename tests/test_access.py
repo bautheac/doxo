@@ -1,0 +1,160 @@
+"""The open-copy lookup, run whole through its two stages, with the network faked."""
+import json, unittest
+
+from fake_network import ENV, Response, SearchDir, run, write
+
+TITLE = "Large Language Models as Financial Analysts"
+
+
+def row(wid, **extra):
+    return {"id": wid, "status": "inc", "code": "I1", "title": TITLE, "year": 2025,
+            "authors": ["Ada Lovelace"], "doi": f"10.1/{wid.lower()}", "arxiv": None, **extra}
+
+
+def unpaywall(url=None):
+    return Response({"best_oa_location": {"host_type": "repository", "url": url} if url else None})
+
+
+def core(*hits):
+    return Response({"results": list(hits)})
+
+
+class Lookup(SearchDir):
+    def setUp(self):
+        super().setUp()
+        self.shortlist = self.dir / "included.jsonl"
+
+    def look_up(self, serve):
+        return run("lit_access.py", [str(self.dir)], serve)
+
+    def rows(self):
+        return {r["id"]: r for r in map(json.loads, self.shortlist.read_text().splitlines())}
+
+    def assert_stops(self, stage, serve):
+        before = self.shortlist.read_text()
+        with self.assertRaises(SystemExit) as stopped:
+            stage(serve)
+        self.assertEqual(self.shortlist.read_text(), before)
+        message = str(stopped.exception.code)
+        for secret in ENV.values():
+            self.assertNotIn(secret, message)
+        return message
+
+
+class Access(Lookup):
+    def test_failed_lookup_leaves_the_shortlist_unchanged_and_names_source_and_status(self):
+        write(self.shortlist, [row("W0001"), row("W0002")])
+        for source, host in (("Unpaywall", "api.unpaywall.org"), ("CORE", "api.core.ac.uk")):
+            with self.subTest(source):
+                def serve(request):
+                    if host in request.url and (source == "CORE" or request.url.endswith("w0002")):
+                        return Response(status=429)
+                    if "unpaywall" in request.url:
+                        return unpaywall("https://repo.example/1.pdf" if request.url.endswith("w0001") else None)
+                    return core()
+
+                message = self.assert_stops(self.look_up, serve)
+
+                for expected in (source, "429", "W0002", "not written"):
+                    self.assertIn(expected, message)
+
+    def redirected_search(self, target):
+        """Headers CORE's search sends, and those sent on after it redirects to target."""
+        write(self.shortlist, [row("W0001", doi=None)])
+        sent = []
+
+        def serve(request):
+            sent.append(request.headers)
+            return core() if len(sent) > 1 else Response(status=302, headers={"Location": target})
+
+        self.look_up(serve)
+        return sent
+
+    def test_key_is_not_forwarded_when_a_source_redirects_to_another_host(self):
+        for target in ("https://elsewhere.example/search", "http://api.core.ac.uk/v3/search/works"):
+            with self.subTest(target):
+                first, second = self.redirected_search(target)
+
+                self.assertIn(ENV["core_api_key"], str(first))
+                self.assertNotIn(ENV["core_api_key"], str(second))
+
+    def test_key_is_kept_when_a_source_redirects_within_its_host(self):
+        first, second = self.redirected_search("https://api.core.ac.uk/v3/search/works")
+
+        self.assertIn(ENV["core_api_key"], str(second))
+
+    def test_title_search_hit_with_a_different_title_is_rejected(self):
+        write(self.shortlist, [row("W0001", doi=None)])
+
+        self.look_up(lambda request: core({"title": f"A Survey of {TITLE}", "downloadUrl": "https://core.example/a.pdf"}))
+
+        self.assertEqual((self.rows()["W0001"]["access_route"], self.rows()["W0001"]["oa_url"]), ("none found", None))
+
+    def test_title_search_hit_matches_despite_case_and_punctuation(self):
+        write(self.shortlist, [row("W0001", doi=None)])
+
+        self.look_up(lambda request: core({"title": "LARGE LANGUAGE MODELS AS FINANCIAL ANALYSTS.",
+                                           "downloadUrl": "https://core.example/a.pdf"}))
+
+        self.assertEqual((self.rows()["W0001"]["access_route"], self.rows()["W0001"]["oa_url"]),
+                         ("CORE", "https://core.example/a.pdf"))
+
+    def test_only_works_with_no_route_or_none_found_are_looked_up_again(self):
+        by_hand = row("W0001", access_route="ACL Anthology", oa_url="https://aclanthology.org/x/")
+        settled = row("W0002", access_route="CORE", oa_url="https://core.example/b.pdf", arxiv="2501.00001")
+        write(self.shortlist, [by_hand, settled, row("W0003", access_route="none found", oa_url=None), row("W0004")])
+        asked = []
+
+        def serve(request):
+            asked.append(request.url.rsplit("/", 1)[1])
+            return unpaywall("https://repo.example/new.pdf")
+
+        self.look_up(serve)
+
+        self.assertEqual(asked, ["w0003", "w0004"])
+        rows = self.rows()
+        self.assertEqual([rows["W0001"], rows["W0002"]], [by_hand, settled])
+        for wid in ("W0003", "W0004"):
+            self.assertEqual(rows[wid]["oa_url"], "https://repo.example/new.pdf")
+
+class Add(Lookup):
+    def setUp(self):
+        super().setUp()
+        # An old row with no route: adding new works must not look it up.
+        write(self.shortlist, [row("W0001")])
+        write(self.dir / "works.jsonl", [row("W0002"), row("W0003")])
+        write(self.dir / "hand.jsonl", [])
+        write(self.dir / "expand.jsonl", [])
+        (self.dir / "screening-rescreen.txt").write_text("2 inc I1\n3 inc I2\n")
+        (self.dir / "screening-extra.txt").write_text("")
+
+    def add(self, serve):
+        return run("lit_add.py", [str(self.dir)], serve)
+
+    def test_failed_lookup_adds_nothing(self):
+        def serve(request):
+            if request.url.endswith("w0002"):
+                return unpaywall("https://repo.example/2.pdf")
+            return Response(status=503)
+
+        message = self.assert_stops(self.add, serve)
+
+        for expected in ("Unpaywall", "503", "W0003", "not written"):
+            self.assertIn(expected, message)
+
+    def test_new_works_are_appended_with_their_routes_and_old_rows_are_left_alone(self):
+        before = self.shortlist.read_text()
+
+        self.add(lambda request: core() if "core.ac.uk" in request.url
+                 else unpaywall("https://repo.example/2.pdf" if request.url.endswith("w0002") else None))
+
+        self.assertTrue(self.shortlist.read_text().startswith(before))
+        rows = self.rows()
+        self.assertEqual(list(rows), ["W0001", "W0002", "W0003"])
+        self.assertEqual((rows["W0002"]["access_route"], rows["W0002"]["oa_url"]),
+                         ("Unpaywall (repository)", "https://repo.example/2.pdf"))
+        self.assertEqual((rows["W0003"]["access_route"], rows["W0003"]["code"]), ("none found", "I2"))
+
+
+if __name__ == "__main__":
+    unittest.main()

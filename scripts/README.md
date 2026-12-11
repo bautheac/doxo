@@ -25,7 +25,7 @@ After changing `included.jsonl`, run steps 8 and 9, then update the counts in th
 - Work IDs (`W####`, `S<round>-####`, `E-####`, `H-####`) are permanent. Screening files, seed lists, PDF names and Altero items refer to them.
 - `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl` and `manual.bib` are written by hand. `works.jsonl` and `included.jsonl` also carry hand repairs.
 - `lit_search.py <dir>` truncates `records.jsonl` and `hits.tsv`. To rerun part of a search, give the third argument, `source:query`, which appends.
-- `lit_access.py <dir>` rewrites the route of every row in `included.jsonl`, including routes set by hand. For new rows only, use `lit_add.py`, or run it on a scratch copy that holds just those rows.
+- `lit_access.py <dir>` looks up only the rows in `included.jsonl` with no route or `none found`, so a route set by hand stays. `lit_add.py` looks up only the rows it appends. A lookup that fails after retries stops either one with nothing written.
 - Before running a stage that rewrites a committed file, run it on a scratch copy and read the diff.
 
 ## Credentials and services

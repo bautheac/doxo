@@ -3,14 +3,17 @@
 
 Reads decisions from screening-rescreen.txt and screening-extra.txt, and metadata from
 works.jsonl (W ids), snowball-*.jsonl (S ids), hand.jsonl (H ids) and expand.jsonl (E ids). Existing rows are
-never changed. Access routes are looked up with lit_access.py on the new rows alone, so
-that it cannot overwrite routes already recorded.
+never changed. Access routes are looked up for the new rows alone, as lit_access.py does it.
+A lookup that still fails after retries stops the run and adds nothing.
 
 Usage:
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
     'python3 scripts/lit_add.py <search dir>'
 """
-import glob, html, json, os, subprocess, sys, tempfile
+import glob, html, json, sys
+
+from shared.open_copy import look_up
+from shared.source_fetch import Failed
 
 D = sys.argv[1]
 KEEP = ["title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted"]
@@ -43,13 +46,12 @@ new = [{"id": wid, "status": "inc", "code": code, **{k: clean(meta[wid].get(k)) 
 if not new:
     sys.exit("nothing to add")
 
-with tempfile.TemporaryDirectory() as tmp:
-    with open(f"{tmp}/included.jsonl", "w") as f:
-        f.writelines(json.dumps(w) + "\n" for w in new)
-    subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "lit_access.py"), tmp], check=True)
-    new = rows(f"{tmp}/included.jsonl")
-
-for w in new:  # a hand record may already name its open copy
+for w in new:
+    try:
+        look_up(w)
+    except Failed as e:
+        sys.exit(f"{e} on {w['id']}; {D}/included.jsonl not written")
+    # a hand record may already name its open copy
     if w["access_route"] == "none found" and meta[w["id"]].get("oa_url"):
         w["access_route"], w["oa_url"] = meta[w["id"]]["access_route"], meta[w["id"]]["oa_url"]
 with open(f"{D}/included.jsonl", "a") as f:
