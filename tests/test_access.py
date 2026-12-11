@@ -1,7 +1,7 @@
 """The open-copy lookup, run whole through its two stages, with the network faked."""
 import json, unittest
 
-from fake_network import ENV, Response, SearchDir, run, work, write
+from fake_network import ENV, Response, SearchDir, run, run_doxo, throwaway_review, work, write
 
 TITLE = "Large Language Models as Financial Analysts"
 
@@ -104,8 +104,15 @@ class Access(Lookup):
             self.assertEqual(rows[wid]["oa_url"], "https://repo.example/new.pdf")
 
 class Add(Lookup):
+    """`doxo add` on a Review: it looks up a route only for the rows it appends, and stops on a failure."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+        self.shortlist = self.dir / "included.jsonl"
         # An old row with no route: adding new works must not look it up.
         write(self.shortlist, [row("W0001")])
         write(self.dir / "works.jsonl", [row("W0002"), row("W0003")])
@@ -115,7 +122,21 @@ class Add(Lookup):
         (self.dir / "screening-extra.txt").write_text("")
 
     def add(self, serve):
-        return run("lit_add.py", [str(self.dir)], serve)
+        return run_doxo(["add", self.SEARCH], self.review.root, serve)
+
+    def addition_stops(self, serve, *named):
+        """The stage exits, leaves included.jsonl as it was and names what failed, without keys."""
+        path = self.shortlist
+        before = path.read_text()
+
+        printed, code = self.add(serve)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(path.read_text(), before)
+        for expected in (*named, path.name, "not written"):
+            self.assertIn(expected, printed)
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed)
 
     def test_failed_lookup_adds_nothing(self):
         def serve(request):
@@ -123,7 +144,7 @@ class Add(Lookup):
                 return unpaywall("https://repo.example/2.pdf")
             return Response(status=503)
 
-        self.assert_stops("lit_add.py", [str(self.dir)], serve, self.shortlist, "Unpaywall", "503", "W0003")
+        self.addition_stops(serve, "Unpaywall", "503", "W0003")
 
     def test_new_works_are_appended_with_their_routes_and_old_rows_are_left_alone(self):
         before = self.shortlist.read_text()

@@ -51,11 +51,13 @@ class FullDisk(SearchDir):
         self.assert_kept("included.jsonl", "lit_access.py", [str(self.dir)], offline)
 
     def test_add_keeps_the_shortlist(self):
-        write(self.dir / "included.jsonl", [work("W0001")])
-        write(self.dir / "works.jsonl", [work("W0002", arxiv="2501.00001")])
-        (self.dir / "screening-extra.txt").write_text("W0002 inc I1\n")
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001")])
+        write(search / "works.jsonl", [work("W0002", arxiv="2501.00001")])
+        (search / "screening-extra.txt").write_text("W0002 inc I1\n")
 
-        self.assert_kept("included.jsonl", "lit_add.py", [str(self.dir)], offline)
+        self.assert_kept_doxo(search, "included.jsonl", ["add", "search-2026-12-10"], review.root, offline)
 
     def test_merge_keeps_the_works(self):
         review = throwaway_review(self, "search-2026-12-10")
@@ -106,14 +108,23 @@ class Downloading(SearchDir):
         self.assertEqual(list((self.dir / "fulltext").iterdir()), [])
 
 
-class Adding(SearchDir):
+class Adding(unittest.TestCase):
+    """`doxo add` on a Review: the rows already in the Shortlist keep the bytes they had."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_shortlist_saved_without_a_final_newline_keeps_its_last_row(self):
         old = json.dumps(work("W0001"))
         (self.dir / "included.jsonl").write_text(old)  # as some editors save it
         write(self.dir / "works.jsonl", [work("W0002", arxiv="2501.00001")])
         (self.dir / "screening-extra.txt").write_text("W0002 inc I1\n")
 
-        run("lit_add.py", [str(self.dir)], offline)
+        run_doxo(["add", self.SEARCH], self.review.root, offline)
 
         first, second = pathlib.Path(self.dir / "included.jsonl").read_text().splitlines()
         self.assertEqual((first, json.loads(second)["id"]), (old, "W0002"))

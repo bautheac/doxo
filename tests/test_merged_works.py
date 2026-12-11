@@ -41,13 +41,26 @@ class Merged(SearchDir):
 
 
 class Adding(Merged):
+    """`doxo add` on a Review: a decision on either ID of the merged work gives it one row."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in, holding Merged's ids."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+        write(self.dir / "works.jsonl", [
+            {"id": "W0001", "title": TITLE, "doi": "10.1/w0001", "arxiv": None, "authors": ["Ada Lovelace"]},
+            {"id": "W0002", "title": OTHER, "doi": "10.1/w0002", "arxiv": None, "authors": ["Ada Lovelace"],
+             "merged_into": "W0001"}])
+
     def add(self):
         def serve(request):
             if "unpaywall" in request.url:
                 return Response({"best_oa_location": {"host_type": "repository", "url": "https://repo.example/1"}})
             raise AssertionError(f"unexpected request to {request.url}")
 
-        return run("lit_add.py", [str(self.dir)], serve)
+        return run_doxo(["add", self.SEARCH], self.review.root, serve)
 
     def test_a_decision_on_the_later_id_adds_the_first(self):
         (self.dir / "screening_decisions.txt").write_text("2 inc I1\n")
@@ -60,13 +73,15 @@ class Adding(Merged):
         self.shortlist(later(access_route="arXiv"))
         (self.dir / "screening_decisions.txt").write_text("1 inc I1\n2 inc I1\n")
 
-        with self.assertRaisesRegex(SystemExit, "nothing to add"):
-            self.add()
+        printed, code = self.add()
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("nothing to add", printed)
 
     def test_decisions_that_disagree_across_the_two_ids_are_printed(self):
         (self.dir / "screening_decisions.txt").write_text("1 exc E1\n2 inc I1\n")
 
-        printed = self.add()
+        printed = self.add().printed
 
         self.assertIn("W0001 and W0002 are one work, screened exc and inc", printed)
         self.assertEqual([w["id"] for w in self.shortlisted()], ["W0001"])

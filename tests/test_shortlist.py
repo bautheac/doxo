@@ -1,7 +1,7 @@
 """Stages that read or write the shortlist, each run whole on a throwaway search folder."""
 import json, unittest
 
-from fake_network import Library, Response, SearchDir, offline, run, work, write
+from fake_network import ENV, Library, Response, SearchDir, offline, run, run_doxo, throwaway_review, work, write
 
 TITLES = {
     "W0001": "Analyst reports written by language models",
@@ -106,20 +106,41 @@ class Inbox(SearchDir):
         self.assertIn("b-folder\tunreadable (IsADirectoryError), left in inbox", printed)
 
 
-class FirstShortlist(SearchDir):
-    """A new search: merged works, one snowball round and their screens, no shortlist."""
+class FirstShortlist(unittest.TestCase):
+    """`doxo add` on a Review: a new Search with merged works, one snowball round and their screens."""
+
+    SEARCH = "search-2026-12-10"
 
     def setUp(self):
-        super().setUp()
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         paper = {"title": "A paper", "year": 2025, "doi": None, "arxiv": "2501.00001", "authors": ["Ada Lovelace"]}
         write(self.dir / "works.jsonl", [{"id": f"W000{n}", **paper} for n in (1, 2, 3)])
         write(self.dir / "snowball-1.jsonl", [{"id": "S1-0001", **paper}])
         (self.dir / "screening_decisions.txt").write_text("# id decision code\n0001 inc I3\n0002 exc E2\n0003 inc I1\n")
         (self.dir / "screening-snowball-1.txt").write_text("S1-0001 inc I2\n")
 
+    def add(self):
+        return run_doxo(["add", self.SEARCH], self.review.root, offline)
+
     def added(self):
-        run("lit_add.py", [str(self.dir)], offline)
+        self.add()
         return [json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()]
+
+    def addition_stops(self, *named):
+        """The stage exits, leaves included.jsonl as it was and names what failed, without keys."""
+        path = self.dir / "included.jsonl"
+        before = path.read_text() if path.exists() else None
+
+        printed, code = self.add()
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(path.read_text() if path.exists() else None, before)
+        for expected in (*named, path.name, "not written"):
+            self.assertIn(expected, printed)
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed)
 
     def test_adding_works_creates_it_from_the_screens(self):
         rows = self.added()
@@ -142,15 +163,16 @@ class FirstShortlist(SearchDir):
     def test_an_include_without_a_code_stops_the_run(self):
         (self.dir / "screening-extra.txt").write_text("W0003 inc\n")
 
-        self.assert_stops("lit_add.py", [str(self.dir)], offline, self.dir / "included.jsonl", "W0003", "code")
+        self.addition_stops("W0003", "code")
 
     def test_recording_exc_alone_leaves_an_existing_row_as_it_was(self):
         before = self.added()
         (self.dir / "screening-extra.txt").write_text("W0003 exc E7\n")
 
-        with self.assertRaises(SystemExit):  # nothing to add
-            run("lit_add.py", [str(self.dir)], offline)
+        printed, code = self.add()  # nothing to add
 
+        self.assertEqual(code, 1, printed)
+        self.assertIn("nothing to add", printed)
         self.assertEqual([json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()], before)
 
     def test_an_unresolved_work_gets_a_row_to_be_chased(self):
