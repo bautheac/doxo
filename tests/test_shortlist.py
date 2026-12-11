@@ -163,6 +163,13 @@ class FirstShortlist(SearchDir):
                                                "venue", "authors", "abstract", "retracted", "note", "access_route",
                                                "oa_url"])
 
+    def test_a_work_marked_unc_is_unresolved_and_its_note_is_not_a_code(self):
+        (self.dir / "screening-rescreen.txt").write_text("0002 unc no abstract found\n")
+
+        rows = {r["id"]: r for r in self.added()}
+
+        self.assertEqual((rows["W0002"]["status"], rows["W0002"]["code"]), ("unres", "-"))
+
 
 if __name__ == "__main__":
     unittest.main()

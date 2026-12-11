@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Adds to included.jsonl the works that the screens marked "inc" or "unres" and it lacks,
-creating the file for a new search. A work marked "exc" gets no row.
+creating the file for a new search. A work marked "exc" gets no row. A screen may spell
+"unres" as "unc". An unresolved work's code is "-", whatever follows the decision.
 
 Reads decisions from screening_decisions.txt, screening-snowball-*.txt, screening-rescreen.txt
 and screening-extra.txt, in that order: a later line on a work replaces an earlier one.
@@ -42,7 +43,10 @@ for name in ("screening_decisions.txt", *snowball, *LATER):
         p = line.split()
         if len(p) >= 2 and not line.startswith("#"):
             wid = f"W{int(p[0]):04d}" if p[0].isdigit() else p[0]
-            decisions[wid] = (p[1], p[2] if len(p) > 2 else None, name)
+            decision, code = p[1], p[2] if len(p) > 2 else None
+            if decision in ("unc", "unres"):  # a note may follow where the code would be
+                decision, code = "unres", "-"
+            decisions[wid] = (decision, code, name)
 
 have = shortlist.ids(D)
 new = [shortlist.new_row(wid, decision, code, meta[wid], f"Added after the first run ({name})." if name in LATER else None)
