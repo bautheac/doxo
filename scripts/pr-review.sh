@@ -14,16 +14,28 @@ if [[ $(git branch --show-current) == "$branch" && $(git rev-parse HEAD) != "$he
   exit 1
 fi
 
+# The newest review of this head, or nothing.
 review() {
-  gh api --paginate "repos/{owner}/{repo}/pulls/$pr/reviews" \
-    --jq ".[] | select(.user.login == \"$bot\" and (.body | contains(\"pr-review-head: $head\"))) | .body"
+  gh api --paginate "repos/{owner}/{repo}/pulls/$pr/reviews" |
+    jq -rs --arg bot "$bot" --arg mark "pr-review-head: $head" \
+      'add | map(select(.user.login == $bot and (.body | contains($mark)))) | last | .body // empty'
+}
+
+# The bot starts by itself on a new pull request; asking again would review the head twice.
+running() {
+  gh pr view "$pr" --json statusCheckRollup --jq \
+    '.statusCheckRollup[] | select((.context // .name) == "PR Review") | .state // .status' |
+    grep -qE 'PENDING|QUEUED|IN_PROGRESS'
 }
 
 body=$(review)
 if [[ -z $body ]]; then
-  gh pr edit "$pr" --remove-label pr-review >/dev/null
-  gh pr edit "$pr" --add-label pr-review >/dev/null
-  echo "Asked for a review of ${head:0:7}. Waiting up to $minutes minutes." >&2
+  sleep 30 # a run the bot started itself takes a few seconds to appear
+  if ! running; then
+    gh pr edit "$pr" --remove-label pr-review >/dev/null
+    gh pr edit "$pr" --add-label pr-review >/dev/null
+  fi
+  echo "Waiting up to $minutes minutes for a review of ${head:0:7}." >&2
   while [[ -z $body ]]; do
     if ((SECONDS > minutes * 60)); then
       echo "No review of ${head:0:7} after $minutes minutes." >&2
