@@ -2,7 +2,10 @@
 
 Usage (keys come from SOPS, never printed):
   sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
-    'python3 scripts/lit_altero.py docs/research/search-2026-12-10 "Digital Financial Analyst"'
+    'python3 scripts/lit_altero.py docs/research/search-2026-12-10 "Digital Financial Analyst" --dry-run'
+
+--dry-run lists what would be created, changed and attached, and writes nothing.
+Drop it to write.
 
 Also uploads <dir>/fulltext/<lit-id>.pdf as an attachment to each item that
 has no PDF yet, so the PDF syncs to Zotero Desktop.
@@ -21,13 +24,14 @@ second item for it nor a change to the later one's item is made.
 An item whose lit-id is not in included.jsonl (a record since merged or
 removed) is reported and left untouched.
 """
+import argparse
 import hashlib
 import json
 import os
-import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import NamedTuple
 
 from shared import shortlist
 from shared.kept_rows import first_of, merged_ids
@@ -137,18 +141,20 @@ def to_item(w, coll, reason):
             "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": reason}]}
 
 
-def sync(item, w):
-    """Bring the managed fields of an existing item in line with the record. True if changed."""
+def change(item, w):
+    """(item data with the managed fields in line with the record, names of the fields that differ),
+    or None if nothing differs."""
     data, want = item["data"], managed(w)
     user_extra = [l for l in (data.get("extra") or "").splitlines() if not l.startswith(MANAGED_EXTRA)]
     want["extra"] = "\n".join([want["extra"]] + user_extra)
-    if all(data.get(k, [] if k == "creators" else "") == v for k, v in want.items()):
-        return False
+    differ = [k for k, v in want.items() if data.get(k, [] if k == "creators" else "") != v]
+    if not differ:
+        return None
     # A type change must not carry the old type's venue field.
     new = {k: v for k, v in data.items() if k not in VENUE_FIELD.values()}
     new.update(want)
-    call("PUT", f"/items/{item['key']}", new, {"If-Unmodified-Since-Version": str(item["version"])})
-    return True
+    differ += [k for k in VENUE_FIELD.values() if data.get(k) and k not in new]
+    return new, sorted(differ)
 
 
 def every(path):
@@ -171,7 +177,16 @@ def collection_items(coll):
     return have
 
 
-def main(d, name):
+class Plan(NamedTuple):
+    collection: str | None  # its key, None if it has to be created
+    changes: list  # (lit-id, item as read, new data, names of the fields that differ)
+    new: list  # (work, why it is a target)
+    attach: list  # (lit-id, item key or None for a new item, PDF, attachment to resume or None)
+    summary: str
+
+
+def plan(d, name):
+    """Read the shortlist and the library and decide what to write. Writes nothing."""
     works, ones, held = shortlist.read(d), shortlist.one_per_work(d), shortlist.copies(d)
     targets = []
     for w in ones:
@@ -181,16 +196,11 @@ def main(d, name):
             targets.append((w, "has-fulltext"))
 
     coll = next((c["key"] for c in every("/collections") if c["data"]["name"] == name), None)
-    if coll is None:
-        res = call("POST", "/collections", [{"name": name}])
-        coll = res["successful"]["0"]["key"]
-        print("created collection", coll)
-    else:
+    if coll:
         print("reusing collection", coll)
+    have = collection_items(coll) if coll else {}
 
-    have = collection_items(coll)
-
-    fixed = 0
+    changes = []
     by_id = {w["id"]: w for w in works}
     excluded = {w["id"] for w in works if shortlist.excluded(w)}
     later = by_id.keys() - {w["id"] for w in ones}
@@ -198,15 +208,10 @@ def main(d, name):
     for lid, i in have.items():
         if lid not in by_id:
             print(f"unknown lit-id {lid}: item left as is")
-            continue
-        if lid in left_alone:
+        elif lid in left_alone:
             print(f"{'excluded' if lid in excluded else 'merged'} work {lid}: item left as is")
-            continue
-        try:
-            fixed += sync(i, by_id[lid])
-        except urllib.error.HTTPError as e:
-            print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
-    print("items synced", fixed)
+        elif changed := change(i, by_id[lid]):
+            changes.append((lid, i, *changed))
 
     merged = merged_ids(d)
     in_library = {first_of(merged, lid): lid for lid in have}
@@ -214,19 +219,11 @@ def main(d, name):
     for w, reason in targets:
         other = in_library.get(first_of(merged, w["id"]))
         if other is None:
-            new.append(to_item(w, coll, reason))
+            new.append((w, reason))
         elif w["id"] not in have:
             print(f"{w['id']} not added: the library holds it as {other}")
-    for i in range(0, len(new), 50):
-        res = call("POST", "/items", new[i : i + 50])
-        if res.get("failed"):
-            print("failed:", json.dumps(res["failed"]))
-        print("posted", len(res.get("successful", {})), "items")
-    print(f"targets={len(targets)} already={len(have)} new={len(new)}")
 
-    if new:
-        have = collection_items(coll)
-    attached = 0
+    attach = []
     for lid, i in have.items():
         pdf = held.get(lid) or shortlist.pdf_path(d, lid)
         if lid in left_alone or not os.path.exists(pdf):
@@ -237,10 +234,70 @@ def main(d, name):
         # without it is an upload that stopped halfway.
         if any(k["data"].get("md5") for k in kids):
             continue
-        attach_pdf(i["key"], pdf, kids[0]["key"] if kids else None)
-        attached += 1
+        attach.append((lid, i["key"], pdf, kids[0]["key"] if kids else None))
+    attach += [(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
+
+    return Plan(coll, changes, new, attach, f"targets={len(targets)} already={len(have)} new={len(new)}")
+
+
+def preview(todo, name):
+    if todo.collection is None:
+        print(f'would create collection "{name}"')
+    for lid, _, _, fields in todo.changes:
+        print(f"would change {lid}: {', '.join(fields)}")
+    for w, reason in todo.new:
+        print(f"would create {w['id']} ({reason}, {item_type(w)}): {w.get('title') or ''}")
+    for lid, _, pdf, resume in todo.attach:
+        print(f"would {'resume the upload of' if resume else 'attach'} {os.path.basename(pdf)} to {lid}")
+    print(todo.summary)
+    print("dry run: nothing written")
+
+
+def send(todo, name):
+    coll = todo.collection
+    if coll is None:
+        res = call("POST", "/collections", [{"name": name}])
+        coll = res["successful"]["0"]["key"]
+        print("created collection", coll)
+
+    fixed = 0
+    for lid, item, data, _ in todo.changes:
+        try:
+            call("PUT", f"/items/{item['key']}", data, {"If-Unmodified-Since-Version": str(item["version"])})
+            fixed += 1
+        except urllib.error.HTTPError as e:
+            print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
+    print("items synced", fixed)
+
+    created = {}  # lit-id -> key of its new item
+    for i in range(0, len(todo.new), 50):
+        batch = todo.new[i : i + 50]
+        res = call("POST", "/items", [to_item(w, coll, reason) for w, reason in batch])
+        if res.get("failed"):
+            print("failed:", json.dumps(res["failed"]))
+        for n, item in res.get("successful", {}).items():
+            created[batch[int(n)][0]["id"]] = item["key"]
+        print("posted", len(res.get("successful", {})), "items")
+    print(todo.summary)
+
+    attached = 0
+    for lid, parent, pdf, resume in todo.attach:
+        parent = parent or created.get(lid)
+        if parent:
+            attach_pdf(parent, pdf, resume)
+            attached += 1
     print("pdfs attached", attached)
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Sync a search's shortlist into an Altero collection.")
+    parser.add_argument("search", help="search folder")
+    parser.add_argument("collection", help="collection name, created if there is none")
+    parser.add_argument("--dry-run", action="store_true", help="list what would be written, and write nothing")
+    args = parser.parse_args()
+    todo = plan(args.search, args.collection)
+    (preview if args.dry_run else send)(todo, args.collection)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main()

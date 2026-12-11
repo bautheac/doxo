@@ -1,5 +1,5 @@
 """lit_altero.py run whole against the in-memory library."""
-import unittest
+import contextlib, copy, io, unittest
 
 from fake_network import Library, SearchDir, run, work, write
 
@@ -71,6 +71,63 @@ class Paging(Sync):
         printed = self.sync()
 
         self.assertIn("pdfs attached 0", printed)
+
+
+class DryRun(Sync):
+    def setUp(self):
+        super().setUp()
+        self.shortlist(work("W0001", access_route="none found"), work("W0002"), work("W0003"), work("W0004"))
+        for wid in ("W0001", "W0003", "W0004"):
+            self.pdf(wid)
+        self.item("W0002")
+        self.item("W0003")
+        self.attachment(self.item("W0004"), filename="W0004.pdf")  # an upload that stopped halfway
+
+    def test_nothing_is_written(self):
+        before = copy.deepcopy((self.library.collections, self.library.items))
+        methods = []
+
+        def serve(request):
+            methods.append(request.method)
+            return self.library(request)
+
+        self.sync("--dry-run", serve=serve)
+
+        self.assertEqual((self.library.collections, self.library.items), before)
+        self.assertEqual(set(methods), {"GET"})
+
+    def test_it_lists_what_a_run_would_create_change_and_attach(self):
+        printed = self.sync("--dry-run")
+
+        self.assertEqual(printed.splitlines(), [
+            "reusing collection C1",
+            "would change W0002: DOI, creators, date, extra, url",
+            "would change W0003: DOI, creators, date, extra, url",
+            "would change W0004: DOI, creators, date, extra, url",
+            "would create W0001 (needs-fulltext, journalArticle): Title of W0001",
+            "would attach W0003.pdf to W0003",
+            "would resume the upload of W0004.pdf to W0004",
+            "would attach W0001.pdf to W0001",
+            "targets=3 already=3 new=1",
+            "dry run: nothing written",
+        ])
+
+    def test_it_does_not_create_the_collection(self):
+        self.library = Library()
+
+        printed = self.sync("--dry-run")
+
+        self.assertEqual((self.library.collections, self.library.items), ({}, {}))
+        self.assertIn('would create collection "Test"', printed)
+        self.assertIn("would create W0001", printed)
+
+    def test_a_mistyped_option_stops_the_run_before_anything_is_written(self):
+        before = copy.deepcopy(self.library.items)
+
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.sync("--dryrun")
+
+        self.assertEqual(self.library.items, before)
 
 
 if __name__ == "__main__":
