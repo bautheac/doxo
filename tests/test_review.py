@@ -113,10 +113,9 @@ class ConfigErrors(unittest.TestCase):
         self.assert_stops(review, f'{review.config} has collection = ["Digital Financial Analyst"]: '
                                   "doxo reads a name")
 
-    def test_a_config_that_is_not_toml_names_the_file(self):
-        review = throwaway_review(self, "search-a")
-        unreadable_data(review)
-        review.config.write_text("format = = 1\n")
+    def assert_unreadable_file(self, review, contents):
+        """A doxo.toml doxo cannot read at all: one line naming the file, exit 1, nothing written."""
+        review.config.write_bytes(contents)
         before = tree(review.root)
 
         printed, code = run_doxo(["check"], review.root, serve=offline)
@@ -125,6 +124,21 @@ class ConfigErrors(unittest.TestCase):
         self.assertEqual(len(printed.splitlines()), 1, printed)
         self.assertTrue(printed.startswith(f"{review.config}: "), printed)
         self.assertEqual(tree(review.root), before)
+
+    def test_a_config_that_is_not_toml_names_the_file(self):
+        review = throwaway_review(self, "search-a")
+        unreadable_data(review)
+
+        self.assert_unreadable_file(review, b"format = = 1\n")
+
+    def test_a_config_that_is_not_utf8_names_the_file(self):
+        """A file saved in another encoding is a config error, not a traceback out of the reader."""
+        review = throwaway_review(self, "search-a")
+        unreadable_data(review)
+
+        self.assert_unreadable_file(review, b'collection = "caf\xe9"\nformat = 1\n'
+                                           b'searches = "docs/research"\n'
+                                           b'bibliography = "docs/research/references.bib"\n')
 
     def test_a_toml_date_where_an_integer_belongs_is_named(self):
         """TOML reads a bare date as a value JSON has no spelling for; the error must not crash on it."""

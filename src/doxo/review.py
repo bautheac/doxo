@@ -51,8 +51,9 @@ def find(start=None):
     """The Review this folder belongs to, read from its doxo.toml.
 
     Exits with one line naming the file or the field: no doxo.toml here or above it, a file that is
-    not TOML, a field missing, unknown or not of the shape doxo reads, a format this doxo does not
-    read. A stage calls it before it opens a data file, so a wrong config leaves it writing nothing.
+    not TOML or not UTF-8, a field missing, unknown or not of the shape doxo reads, a format this doxo
+    does not read. A stage calls it before it opens a data file, so a wrong config leaves it writing
+    nothing.
     """
     here = pathlib.Path(os.getcwd() if start is None else start).resolve()
     for folder in (here, *here.parents):
@@ -72,7 +73,8 @@ def read(path):
     try:
         with open(path, "rb") as f:
             fields = tomllib.load(f)
-    except tomllib.TOMLDecodeError as error:
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        # A file doxo cannot read at all, for either reason: one line naming it, as for a bad field.
         sys.exit(f"{path}: {error}")
 
     unknown = [name for name in fields if name not in FIELDS]
