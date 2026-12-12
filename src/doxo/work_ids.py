@@ -48,3 +48,18 @@ class WorkIds:
                 chosen[first] = row["id"]
         kept = set(chosen.values())
         return [row for row in rows if row["id"] in kept]
+
+    def ids_of(self, wid):
+        """Every ID that names wid's Work, in the order to try them: wid, its First ID, then the other
+        IDs of that Work in the order their marks were read, none of them twice. The order decides
+        which copy of a Work a caller finds, so it is the reading order of the marks, never a sort."""
+        first = self.first(wid)
+        every = (wid, first, *(i for i, end in self.marks.items() if end == first))
+        return list(dict.fromkeys(every))
+
+    def alias_among(self, candidates, wid):
+        """Among `candidates`, the ID that names wid's Work: wid, else its First ID, else the lowest of
+        them. None when none of them names it."""
+        first = self.first(wid)
+        return min((i for i in candidates if self.first(i) == first),
+                   key=lambda i: (i != wid, i != first, i), default=None)
