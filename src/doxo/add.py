@@ -23,10 +23,11 @@ one of them is missing. A lookup that still fails after retries stops the run an
 import argparse, glob, json, os, sys
 
 from doxo import credentials, search_name, shortlist
-from doxo.kept_rows import RANK, first_of, merged_ids, work_id
+from doxo.kept_rows import RANK, work_id
 from doxo.open_copy import look_up
 from doxo.review import find
 from doxo.source_fetch import stop_unwritten
+from doxo.work_ids import WorkIds
 
 LATER = ("screening-rescreen.txt", "screening-extra.txt")  # rows from these say so in a note
 ASKS_WITH = ("unpaywall_email", "core_api_key")  # both are read by open_copy.look_up, below
@@ -80,10 +81,10 @@ def main(argv):
 
     # IDs marked as one work give it one decision. Between them "inc" wins over "unres" and
     # that over "exc", which on a second ID often only says "duplicate".
-    merged = merged_ids(D)
+    work_ids = WorkIds.of(D)
     judged = {}  # the work's first id -> (the id screened, its decision)
     for wid, said in decisions.items():
-        first = first_of(merged, wid)
+        first = work_ids.first(wid)
         other = judged.get(first)
         wins = not other or RANK.get(said[0], 0) >= RANK.get(other[1][0], 0)
         if other and other[1][0] != said[0]:
@@ -92,7 +93,7 @@ def main(argv):
         if wins:
             judged[first] = (wid, said)
 
-    have = {first_of(merged, wid) for wid in shortlist.ids(D)}
+    have = {work_ids.first(wid) for wid in shortlist.ids(D)}
     elsewhere = shortlist.judged_elsewhere(D)
     for wid, (screened, (decision, _, _)) in judged.items():
         if wid in have:
@@ -114,7 +115,7 @@ def main(argv):
 
     routes = shortlist.routes_elsewhere(D)
     for w in new:
-        other = routes.get(first_of(merged, w["id"]))
+        other = routes.get(work_ids.first(w["id"]))
         if other:
             shortlist.stop_on_clash(D, {w["id"], other["id"]})
             shortlist.take_route(w, other)
