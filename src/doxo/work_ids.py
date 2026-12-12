@@ -48,3 +48,8 @@ class WorkIds:
                 chosen[first] = row["id"]
         kept = set(chosen.values())
         return [row for row in rows if row["id"] in kept]
+
+    def marked(self):
+        """Every ID that carries a mark and every ID a mark leads to: the IDs one of which had better
+        not name two works. A copy, so the caller may add to it."""
+        return set(self.marks) | set(self.marks.values())

@@ -134,5 +134,24 @@ class RowsGivenDirectly(unittest.TestCase):
         self.assertEqual([r["id"] for r in kept], ["W0003", "W0001"])
 
 
+class IdsToLookAClashUpUnder(unittest.TestCase):
+    """WorkIds.marked() answers which IDs name a marked Work, without reading a file again."""
+
+    def test_a_chain_names_every_id_on_it_and_an_id_nothing_marks_stays_out(self):
+        """W0001 was merged into W0002, which was merged into W0003, which carries no mark: the three
+        IDs name one Work, so a clash is looked for under each, and the end of the chain is asked
+        about although nothing marked it. W0004 carries no mark and no mark leads to it, so it is not
+        asked about; the set is the IDs of the marks, never every ID the Review holds. It is handed
+        over as a copy, so a caller adding to it leaves the WorkIds it came from saying the same."""
+        ids = WorkIds({"W0001": "W0002", "W0002": "W0003"})
+        marked = ids.marked()
+
+        self.assertEqual(marked, {"W0001", "W0002", "W0003"})
+        self.assertNotIn("W0004", marked)
+
+        marked.add("W0004")
+        self.assertEqual(ids.marked(), {"W0001", "W0002", "W0003"})
+
+
 if __name__ == "__main__":
     unittest.main()

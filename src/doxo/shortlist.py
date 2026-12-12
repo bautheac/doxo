@@ -72,18 +72,18 @@ def _others(search):
 
 def routes_elsewhere(search):
     """{the work's first ID: the earliest row of another search that records a route for it}."""
-    merged, found = merged_ids(search), {}
+    work_ids, found = WorkIds.of(search), {}
     for _, w in _others(search):
         if has_route(w):
-            found.setdefault(first_of(merged, w["id"]), w)
+            found.setdefault(work_ids.first(w["id"]), w)
     return found
 
 
 def judged_elsewhere(search):
     """{the work's first ID: [(folder name, status) for each other search that lists it]}."""
-    merged, found = merged_ids(search), {}
+    work_ids, found = WorkIds.of(search), {}
     for name, w in _others(search):
-        found.setdefault(first_of(merged, w["id"]), []).append((name, w["status"]))
+        found.setdefault(work_ids.first(w["id"]), []).append((name, w["status"]))
     return found
 
 
@@ -105,7 +105,7 @@ def across_searches(search):
     status the earliest search's speaks. Where its row records no access route, it is given
     the earliest that another search records. Exits if one ID names two works."""
     folders = [s for s in searches(search) if os.path.exists(path(s))] or [search]
-    merged, by_id, chosen, on, held, routed = merged_ids(search), {}, {}, {}, {}, {}
+    work_ids, by_id, chosen, on, held, routed = WorkIds.of(search), {}, {}, {}, {}, {}
 
     def keep(rows, key, w):
         if key not in rows or RANK[w["status"]] > RANK[rows[key]["status"]]:
@@ -115,14 +115,14 @@ def across_searches(search):
         for w in read(s):
             keep(by_id, w["id"], w)
         for w in one_per_work(s):
-            first = first_of(merged, w["id"])
+            first = work_ids.first(w["id"])
             keep(chosen, first, w)
             on.setdefault(first, []).append(s)
             if has_route(w):
                 routed.setdefault(first, w)
             if not excluded(w):
                 held.setdefault(first, []).append(s)
-    stop_on_clash(search, by_id.keys() | merged.keys() | set(merged.values()))
+    stop_on_clash(search, by_id.keys() | work_ids.marked())
     for first, other in routed.items():
         if not has_route(chosen[first]):
             chosen[first] = dict(chosen[first])
