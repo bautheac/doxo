@@ -13,7 +13,7 @@ A lookup that still fails after retries stops the run before included.jsonl is w
 import argparse
 from collections import Counter
 
-from doxo import credentials, shortlist
+from doxo import credentials, search_name, shortlist
 from doxo.kept_rows import first_of, merged_ids
 from doxo.open_copy import look_up
 from doxo.review import find
@@ -36,9 +36,7 @@ def main(argv):
                     "core_api_key variables, never prints a key, and stops before any request when one "
                     "of them is missing.",
     )
-    parser.add_argument("search", metavar="<search>",
-                        help="name of the Search folder inside the Review's searches folder, "
-                             "such as search-2026-12-10; not a path")
+    search_name.add_argument(parser)
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
     credentials.stop_if_missing(*ASKS_WITH)

@@ -11,6 +11,7 @@ sample is every sampled title: some drawn from the first screen's exclusions and
 """
 import argparse, json, random
 
+from doxo import search_name
 from doxo.kept_rows import work_id
 from doxo.review import find
 from doxo.search_definition import read
@@ -81,8 +82,6 @@ def main(argv):
                     "every disagreement. Draws the sample again from the [agreement] table of the "
                     "Search's own search.toml. Writes nothing.",
     )
-    parser.add_argument("search", metavar="<search>",
-                        help="name of the Search folder inside the Review's searches folder, "
-                             "such as search-2026-12-10; not a path")
+    search_name.add_argument(parser)
     args = parser.parse_args(argv)
     report(find().search(args.search))

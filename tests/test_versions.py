@@ -13,6 +13,7 @@ from unittest import mock
 from fake_network import ENV, Response, faked, offline, run_doxo, throwaway_review, work, write
 
 COPY = "https://repo.example/copy.pdf"
+REFUSED = "https://othersite.example/preprint.pdf"  # a host that answers, and refuses the download
 PDF = "%PDF\nTitle of W0001 Ada Lovelace"  # the fake reader gives this back as the page's text
 HEADER = "id\tresult\thost\tcandidates_tried\tscholar\turl"
 
@@ -131,6 +132,61 @@ class ImportSaysNothing(unittest.TestCase):
             module = importlib.reload(importlib.import_module("doxo.versions"))
 
         self.assertTrue(callable(module.main))
+
+
+class WrittenBytes(unittest.TestCase):
+    """What the stage leaves behind, byte for byte, for one Search and these answers.
+
+    The three row shapes this stage owns, in one run: a copy found and filed, a host that refused its
+    download, and a work no source had anything for. The hunt was proved end to end when it moved, but every
+    assertion here since has read `versions.tsv` back through `FailedRows.results()`, which keeps the id and
+    the result and drops the host, the candidates tried, the scholar note and the url -- so no test pinned a
+    written byte of the file, nor the PDF, nor the whole transcript.
+    """
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+        write(self.dir / "included.jsonl", [work(wid, access_route="none found")
+                                            for wid in ("W0001", "W0002", "W0003")])
+
+    def serve(self, request):
+        """OpenAlex lists one candidate for each of the first two works, and Scholar has nothing to add."""
+        url = request.url
+        if "api.openalex.org" in url:
+            if url.endswith("doi:10.1/w0001"):
+                return Response({"locations": [{"pdf_url": COPY}]})
+            if url.endswith("doi:10.1/w0002"):
+                return Response({"locations": [{"pdf_url": REFUSED}]})
+            return Response({"locations": []})
+        if "semanticscholar" in url:
+            return Response({})
+        if url == COPY:
+            return Response(PDF)  # the page text is W0001's title and author, and no other work's
+        if url == REFUSED:
+            return Response("", 503)
+        if "serpapi" in url:
+            return Response({"organic_results": []})
+        raise AssertionError(f"unexpected request to {url}")
+
+    def test_the_rows_the_transcript_and_the_filed_pdf_are_the_old_script_s(self):
+        printed, code = run_doxo(["versions", self.SEARCH], self.review.root, self.serve)
+
+        self.assertEqual((code, printed), (0, "W0001\tfound\trepo.example\t1\t\n"
+                                             "W0002\tfailed\t-\t1\tno scholar match\n"
+                                             "W0002: othersite.example failed: HTTP 503\n"
+                                             "W0003\tnone\t-\t0\tno scholar match\n"
+                                             "found 1 of 3; failed 1\n"))
+        self.assertEqual((self.dir / "versions.tsv").read_text(),
+                         f"{HEADER}\n"
+                         f"W0001\tfound\trepo.example\t1\t\t{COPY}\n"
+                         "W0002\tfailed\t-\t1\tno scholar match\t\n"
+                         "W0003\tnone\t-\t0\tno scholar match\t\n")
+        self.assertEqual([p.name for p in (self.dir / "fulltext").iterdir()], ["W0001.pdf"])
+        self.assertEqual((self.dir / "fulltext" / "W0001.pdf").read_bytes(), PDF.encode())
 
 
 class FailedRows(unittest.TestCase):

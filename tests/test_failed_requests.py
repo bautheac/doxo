@@ -4,7 +4,7 @@ Each test runs a whole stage on a small search directory, with the network faked
 """
 import unittest
 
-from fake_network import ENV, Response, run_doxo, throwaway_review, write
+from fake_network import ENV, Response, assert_stopped, run_doxo, throwaway_review, write
 
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -25,17 +25,7 @@ class Dedupe(unittest.TestCase):
         (self.dir / "works.jsonl").write_text('{"id": "W0001", "title": "A paper", "arxiv": "2501.00001"}\n')
 
     def merge_stops(self, serve, *named):
-        path = self.dir / "works.jsonl"
-        before = path.read_text()
-
-        printed, code = run_doxo(["dedupe", self.SEARCH], self.review.root, serve=serve)
-
-        self.assertEqual(code, 1)
-        self.assertEqual(path.read_text(), before)
-        for expected in (*named, path.name, "not written"):
-            self.assertIn(expected, printed)
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed)
+        assert_stopped(self, ["dedupe", self.SEARCH], self.review.root, self.dir / "works.jsonl", serve, *named)
 
     def test_failed_metadata_request_writes_nothing(self):
         self.merge_stops(lambda request: Response(EMPTY_FEED, 503), "503")
@@ -57,18 +47,9 @@ class Snowball(unittest.TestCase):
         (self.dir / "snowball-1.jsonl").write_text('{"id": "S1-0001", "openalex": "W10"}\n')
 
     def round_stops(self, serve, *named):
-        path = self.dir / "snowball-1.jsonl"
-        before = path.read_text()
-
-        printed, code = run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root,
-                                 serve=serve)
-
-        self.assertEqual(code, 1)
-        self.assertEqual(path.read_text(), before)
-        for expected in ("OpenAlex", *named, path.name, "not written"):
-            self.assertIn(expected, printed)
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed)
+        seeds = self.dir / "seeds-1.txt"
+        assert_stopped(self, ["snowball", self.SEARCH, "1", str(seeds)], self.review.root,
+                       self.dir / "snowball-1.jsonl", serve, "OpenAlex", *named)
 
     def test_refused_seed_lookup_is_not_an_unresolved_seed(self):
         self.round_stops(lambda request: Response({}, 403), "403")
@@ -91,17 +72,7 @@ class Expand(unittest.TestCase):
         (self.dir / "expand.jsonl").write_text('{"id": "E-0001", "title": "Old", "doi": null, "arxiv": null}\n')
 
     def expansion_stops(self, serve, *named):
-        path = self.dir / "expand.jsonl"
-        before = path.read_text()
-
-        printed, code = run_doxo(["expand", self.SEARCH], self.review.root, serve=serve)
-
-        self.assertEqual(code, 1)
-        self.assertEqual(path.read_text(), before)
-        for expected in (*named, path.name, "not written"):
-            self.assertIn(expected, printed)
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed)
+        assert_stopped(self, ["expand", self.SEARCH], self.review.root, self.dir / "expand.jsonl", serve, *named)
 
     def test_dropped_connection_writes_nothing(self):
         self.expansion_stops(dropped, "Crossref", "ConnectionResetError")

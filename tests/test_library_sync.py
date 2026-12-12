@@ -385,6 +385,40 @@ class Writes(Sync):
         self.assertEqual(self.library.items, before)
 
 
+class ConfiguredPlaces(unittest.TestCase):
+    """The paths doxo.toml names, as the sync meets them: one line, exit 1, the library untouched.
+
+    The sync reads the Searches and writes the library. It never opens the bibliography, so it is not the
+    stage that refuses over a bibliography path: `doxo check` says that one, and a sync of a Review whose
+    data is sound is not held up by a file it would not touch.
+    """
+
+    def test_a_searches_folder_that_is_not_there_stops_before_any_request(self):
+        review = throwaway_review(self, collection=COLLECTION)
+        review.searches.rmdir()
+        library = Library()
+        library.add_collection(COLLECTION)
+
+        printed, code = run_doxo(["sync", "--dry-run"], review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(printed.splitlines(), [f"{review.config} points searches at {review.searches}, "
+                                                "which is not a folder: make it, or fix the field"])
+        self.assertEqual((library.collections, library.items), ({"C1": COLLECTION}, {}))
+
+    def test_a_bibliography_that_could_never_be_written_is_left_to_the_stage_that_writes_it(self):
+        review = throwaway_review(self, SEARCH, collection=COLLECTION, bibliography="nope/library.bib")
+        write(review.search(SEARCH) / "included.jsonl", [work("W0001", access_route="none found")])
+        review.bibliography.parent.rmdir()
+        library = Library()
+
+        printed, code = run_doxo(["sync", "--dry-run"], review.root, library)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn(f'would create collection "{COLLECTION}"', printed)
+        self.assertIn("would create W0001", printed)
+
+
 class Command(unittest.TestCase):
     """What `doxo sync` offers a researcher, and which collection it syncs."""
 

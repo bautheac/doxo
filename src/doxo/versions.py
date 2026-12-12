@@ -27,7 +27,7 @@ import urllib.request
 
 from pypdf import PdfReader
 
-from doxo import credentials, shortlist
+from doxo import credentials, search_name, shortlist
 from doxo.pdf_identity import mismatch
 from doxo.review import find
 from doxo.safe_write import write_bytes, write_text
@@ -239,9 +239,7 @@ def main(argv):
                     "Asks with the openalex_api_key, semantic_scholar_api_key and serpapi_key variables, "
                     "never prints a key, and stops before any request when one of them is missing.",
     )
-    parser.add_argument("search", metavar="<search>",
-                        help="name of the Search folder inside the Review's searches folder, "
-                             "such as search-2026-12-10; not a path")
+    search_name.add_argument(parser)
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
     credentials.stop_if_missing(*ASKS_WITH)

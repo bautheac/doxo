@@ -158,6 +158,8 @@ def main(argv):
     )
     parser.parse_args(argv)  # the Searches and the output path come from doxo.toml, never the command line
     review = find()
+    # Before any request: a bibliography doxo cannot write is a config mistake, not a run to lose.
+    review.stop_if_unusable("searches", "bibliography")
     credentials.stop_if_missing(*ASKS_WITH)
     searches = review.all_searches()
     if not searches:

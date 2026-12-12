@@ -14,7 +14,7 @@ when it is missing.
 """
 import argparse, json, os
 
-from doxo import credentials, search_definition
+from doxo import credentials, search_definition, search_name
 from doxo.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, in_path, require, stop_unwritten
@@ -37,9 +37,7 @@ def main(argv):
                     "is written. Asks with the openalex_api_key variable, never prints a key, and stops "
                     "before any request when it is missing.",
     )
-    parser.add_argument("search", metavar="<search>",
-                        help="name of the Search folder inside the Review's searches folder, "
-                             "such as search-2026-12-10; not a path")
+    search_name.add_argument(parser)
     parser.add_argument("round", metavar="<round>",
                         help="the round number, such as 2; names snowball-<round>.jsonl and the S<round>- "
                              "ids in it, so rounds stay comparable")

@@ -10,10 +10,10 @@ different works.
 
 The stage asks Crossref for every DOI, so a run answers a `serve`; `offline` answers none of them.
 """
-import importlib, os, sys, unittest
+import importlib, os, shutil, sys, unittest
 from unittest import mock
 
-from fake_network import ENV, Response, faked, offline, run_doxo, throwaway_review, work, write
+from fake_network import Response, assert_stopped, faked, offline, run_doxo, throwaway_review, work, write
 
 GOOD = "% a good bibliography from an earlier run\n"
 NAME = "search-2026-12-10"
@@ -84,6 +84,97 @@ class Command(unittest.TestCase):
         self.assertIn(str(review.searches), printed)
         self.assertEqual(review.bibliography.read_text(), GOOD)
 
+    def test_a_bibliography_that_could_never_be_written_stops_before_any_request(self):
+        """The old run asked Crossref for every work, then died in the write with a traceback to show for it.
+
+        `offline` answers no request, so had the stage still gone exporting, the run would have failed on the
+        request instead of on this line. The config is what is wrong, and the field is named.
+        """
+        review = throwaway_review(self, NAME, bibliography="cited/library.bib")
+        write(review.search(NAME) / "included.jsonl", [work("W0001")])
+        review.bibliography.parent.rmdir()
+
+        printed, code = run_doxo(["bibliography"], review.root, serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(printed.splitlines(), [
+            f"{review.config} points bibliography at {review.bibliography}, which doxo cannot write: "
+            f"{review.bibliography.parent} is not a folder"])
+        self.assertFalse((review.root / "cited").exists())
+
+    def test_a_searches_folder_that_is_not_there_stops_before_any_request(self):
+        """A folder the config names that was never made is said as such, not as a Review holding no Search."""
+        review = throwaway_review(self, NAME)
+        shutil.rmtree(review.searches)
+
+        printed, code = run_doxo(["bibliography"], review.root, serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(printed.splitlines(), [f"{review.config} points searches at {review.searches}, "
+                                                "which is not a folder: make it, or fix the field"])
+
+
+class WrittenBytes(unittest.TestCase):
+    """What the stage leaves behind, byte for byte, for one Review and these answers.
+
+    Story 36, for the stage that writes the Review's committed bibliography. #23 proved the export by running
+    the old script and the new command side by side and diffing the two files it wrote, in a harness that was
+    throwaway and is gone, so nothing in the repo pinned a written byte: only fragments (`assertIn`) and one
+    printed line. What stands in for the harness here is that the stage module's `clean`, `clean_fields` and
+    `by_hand` are that script's, character for character, which makes these bytes the ones the old run wrote.
+
+    Three works, because the file has three kinds of entry: a DOI answered by Crossref, which is rewritten,
+    unescaped and deduplicated; an arXiv-only work, which needs no request; and a work with neither, whose
+    entry was made by hand in manual.bib and is copied through untouched.
+    """
+
+    CROSSREF = ("@article{Key_2025, title = {Analyst reports & <i>earnings</i>  calls 100% of them}, "
+                "author = {Lovelace, Ada and Lovelace, Ada}, year = {2025}, publisher = {Crossref} }")
+
+    def setUp(self):
+        """One Search, three included works, and a library that answers only the DOI it is given."""
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        write(self.dir / "included.jsonl", [
+            work("W0001", title="Analyst reports and earnings calls"),
+            work("W0002", title="A preprint on the bench", doi=None, arxiv="2501.00002"),
+            work("W0003", title="Made by hand", doi=None, arxiv=None)])
+        (self.dir / "manual.bib").write_text("% W0003\n@book{W0003,\n  author = {Ada Lovelace},\n"
+                                             "  title = {Made by hand}\n}\n")
+
+    def serve(self, request):
+        assert request.url.endswith("w0001/transform/application/x-bibtex"), request.url
+        return Response(self.CROSSREF)
+
+    def test_the_file_and_the_printed_line_are_the_old_script_s(self):
+        printed, code = run_doxo(["bibliography"], self.review.root, self.serve)
+
+        self.assertEqual((code, printed), (0, "3 entries; failed: []\n"))
+        self.assertEqual(self.review.bibliography.read_text(), """\
+% Included set of the literature search logged in docs/research/search-log-2026-12-10.md
+% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl
+
+% W0001 I1
+@article{W0001, title = {Analyst reports \\& earnings calls 100\\% of them}, author = {Lovelace, Ada}, \
+year = {2025}, publisher = {Crossref} }
+
+% W0002 I1
+@misc{W0002,
+  title = {A preprint on the bench},
+  author = {Ada Lovelace},
+  year = {2025},
+  eprint = {2501.00002},
+  archivePrefix = {arXiv},
+  url = {https://arxiv.org/abs/2501.00002}
+}
+
+% W0003 I1
+@book{W0003,
+  author = {Ada Lovelace},
+  title = {Made by hand}
+}
+""")
+
 
 class ImportSaysNothing(unittest.TestCase):
     """The stage takes its words in main(argv): importing the module neither reads nor writes."""
@@ -114,16 +205,7 @@ class Bibtex(unittest.TestCase):
 
     def export_stops(self, serve, *named):
         """The stage exits, leaves the bibliography as it was and names what failed, without keys."""
-        before = self.bib.read_text() if self.bib.exists() else None
-
-        printed, code = self.export(serve)
-
-        self.assertEqual(code, 1, printed)
-        self.assertEqual(self.bib.read_text() if self.bib.exists() else None, before)
-        for expected in (*named, self.bib.name, "not written"):
-            self.assertIn(expected, printed)
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed)
+        assert_stopped(self, ["bibliography"], self.review.root, self.bib, serve, *named)
 
     def test_failure_that_survives_retries_writes_nothing_and_names_source_and_status(self):
         def serve(request):

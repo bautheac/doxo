@@ -8,6 +8,7 @@ where the records differ from them. A request that still fails after retries sto
 """
 import argparse, glob, json, re
 
+from doxo import search_name
 from doxo.kept_rows import Kept, doi_keys, sure_keys, title_keys
 from doxo.review import find
 from doxo.source_fetch import require, stop_unwritten
@@ -79,9 +80,7 @@ def main(argv):
                     "the records differ from them. A request that still fails after retries stops "
                     "the run before works.jsonl is written.",
     )
-    parser.add_argument("search", metavar="<search>",
-                        help="name of the Search folder inside the Review's searches folder, "
-                             "such as search-2026-12-10; not a path")
+    search_name.add_argument(parser)
     args = parser.parse_args(argv)
     D = find().search(args.search)
     recs = [json.loads(l) for p in sorted(glob.glob(f"{D}/records*.jsonl")) for l in open(p)]

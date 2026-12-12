@@ -4,6 +4,12 @@
 come from the Review config (see `doxo.review`). Writes nothing. Prints one line per problem and
 exits 1 if there is any, 0 if there is none, so that CI can run it.
 
+A config that points a path at a place which is not there -- a searches folder that does not exist, a
+bibliography that could never be written -- ends the run with one line naming the field, before any data
+is read: a checker that found no Search would report the Review as consistent, and a green gate that read
+nothing is worse than a red one. A bibliography file that is simply absent is a different case, and is
+judged by whether the Review has anything to put in it.
+
 For every `search-*` folder of the Review and the bibliography the config names:
   - IDs are unique in each included.jsonl. Rows that merged_into, in any search, makes one
     work count once: the first work's row if there is one. No other row of it is included
@@ -204,6 +210,14 @@ def check(review):
         problems.append(f"included.jsonl: {', '.join(ids)} share a title")
     included = {w["id"]: w for w in included.values()}
 
+    if not review.bibliography.is_file():
+        # A Review with included works and no bibliography is a run short, not a file to open: one line
+        # says what to run. A Review with nothing included has no bibliography to need yet, so the absent
+        # file is no problem, and the checks above are all there is to say.
+        if included:
+            problems.append(f"{review.bibliography.name}: not written yet: run doxo bibliography")
+        return problems, len(included)
+
     above, blocks = bib_entries(review.bibliography)
     if re.search(r"^@\w+\{", above, re.M):
         problems.append("references.bib: an entry sits above the first marker line")
@@ -233,6 +247,8 @@ def main(argv):
                     "is none, so that CI can run it.",
     )
     parser.parse_args(argv)  # the searches and the bibliography come from doxo.toml, not the command
-    problems, n = check(find())
+    review = find()
+    review.stop_if_unusable("searches", "bibliography")
+    problems, n = check(review)
     print("\n".join(problems) if problems else f"search data consistent: {n} included works")
     sys.exit(1 if problems else 0)

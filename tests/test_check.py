@@ -60,6 +60,29 @@ class Bibliography(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(printed, "search data consistent: 0 included works\n")
 
+    def test_a_bibliography_that_was_never_written_names_the_run_that_would_write_it(self):
+        """A Review with included works and no bibliography is a run short, not a file to open.
+
+        The old code opened the path and let the OSError reach the researcher as a traceback, which is what
+        a fresh Review got from its first `doxo check`. The folder is there -- tests/test_review.py refuses
+        the config when it is not -- so the one thing worth saying is the command to run.
+        """
+        review = throwaway_review(self, "search-x")
+        write(review.search("search-x") / "included.jsonl", [SHORTLIST])
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(printed.splitlines(), ["references.bib: not written yet: run doxo bibliography"])
+
+    def test_a_review_that_has_exported_nothing_yet_needs_no_bibliography(self):
+        """With nothing included there is nothing the file should hold, so its absence is not a problem."""
+        review = throwaway_review(self, "search-x")
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual((code, printed), (0, "search data consistent: 0 included works\n"))
+
     def test_it_checks_the_searches_and_bibliography_the_config_names(self):
         """Nothing in the checker knows about docs/research: both paths come from doxo.toml."""
         review = throwaway_review(self, "search-a", searches="papers", bibliography="papers/library.bib")

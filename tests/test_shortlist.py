@@ -1,7 +1,7 @@
 """Stages that read or write the shortlist, each run whole as `doxo` on a throwaway Review."""
 import json, unittest
 
-from fake_network import ENV, Library, Response, offline, run_doxo, throwaway_review, work, write
+from fake_network import Library, Response, assert_stopped, offline, run_doxo, throwaway_review, work, write
 
 TITLES = {
     "W0001": "Analyst reports written by language models",
@@ -143,18 +143,12 @@ class FirstShortlist(unittest.TestCase):
         return [json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()]
 
     def addition_stops(self, *named):
-        """The stage exits, leaves included.jsonl as it was and names what failed, without keys."""
-        path = self.dir / "included.jsonl"
-        before = path.read_text() if path.exists() else None
+        """The stage exits, leaves included.jsonl as it was and names what failed, without keys.
 
-        printed, code = self.add()
-
-        self.assertEqual(code, 1, printed)
-        self.assertEqual(path.read_text() if path.exists() else None, before)
-        for expected in (*named, path.name, "not written"):
-            self.assertIn(expected, printed)
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed)
+        The file may not exist yet: this is the run that creates a new Search's first Shortlist.
+        """
+        assert_stopped(self, ["add", self.SEARCH], self.review.root, self.dir / "included.jsonl",
+                       offline, *named)
 
     def test_adding_works_creates_it_from_the_screens(self):
         rows = self.added()
