@@ -84,7 +84,8 @@ class Bibliography(unittest.TestCase):
         self.assertEqual((code, printed), (0, "search data consistent: 0 included works\n"))
 
     def test_it_checks_the_searches_and_bibliography_the_config_names(self):
-        """Nothing in the checker knows about docs/research: both paths come from doxo.toml."""
+        """Nothing in the checker knows about docs/research: both paths come from doxo.toml, and a problem
+        names the file the config does, not the default one."""
         review = throwaway_review(self, "search-a", searches="papers", bibliography="papers/library.bib")
         write(review.search("search-a") / "included.jsonl", [SHORTLIST])
         review.bibliography.write_text("")
@@ -92,7 +93,7 @@ class Bibliography(unittest.TestCase):
         printed, code = run_doxo(["check"], review.root, serve=offline)
 
         self.assertEqual(code, 1)
-        self.assertEqual(printed.splitlines(), ["references.bib: no entry for included work W0001"])
+        self.assertEqual(printed.splitlines(), ["library.bib: no entry for included work W0001"])
 
     def test_a_search_folder_path_with_glob_characters_is_read_as_a_path(self):
         """A configured folder name is a path, not a pattern: a `[` in it must not hide the Records."""

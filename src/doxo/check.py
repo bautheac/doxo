@@ -218,23 +218,24 @@ def check(review):
             problems.append(f"{review.bibliography.name}: not written yet: run doxo bibliography")
         return problems, len(included)
 
+    bib_name = review.bibliography.name
     above, blocks = bib_entries(review.bibliography)
     if re.search(r"^@\w+\{", above, re.M):
-        problems.append("references.bib: an entry sits above the first marker line")
+        problems.append(f"{bib_name}: an entry sits above the first marker line")
     for wid, ids in repeated((wid, wid) for wid, _, _ in blocks):
-        problems.append(f"references.bib: {wid} has {len(ids)} marker lines")
+        problems.append(f"{bib_name}: {wid} has {len(ids)} marker lines")
     bib = {wid: (code, text) for wid, code, text in blocks}
     for wid in sorted(included.keys() - bib.keys()):
-        problems.append(f"references.bib: no entry for included work {wid}")
+        problems.append(f"{bib_name}: no entry for included work {wid}")
     for wid in sorted(bib.keys() - included.keys()):
-        problems.append(f"references.bib: {wid} is not an included work")
+        problems.append(f"{bib_name}: {wid} is not an included work")
     for wid in sorted(included.keys() & bib.keys()):
         code, entry = bib[wid]
         if code != included[wid].get("code"):
-            problems.append(f"references.bib: {wid} is coded {code}, included.jsonl says {included[wid].get('code')}")
+            problems.append(f"{bib_name}: {wid} is coded {code}, included.jsonl says {included[wid].get('code')}")
         problem = entry_problem(wid, included[wid].get("authors"), entry)
         if problem:
-            problems.append(f"references.bib: {problem}")
+            problems.append(f"{bib_name}: {problem}")
     return problems, len(included)
 
 
