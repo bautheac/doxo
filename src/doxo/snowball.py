@@ -14,7 +14,7 @@ when it is missing.
 """
 import argparse, json, os
 
-from doxo import credentials, search_definition, search_name
+from doxo import credentials, other_key, search_definition, search_name
 from doxo.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, in_path, require, stop_unwritten
@@ -35,7 +35,11 @@ def main(argv):
                     "every earlier row, its ID and its stored values, and prints where OpenAlex differs "
                     "from them. A request that still fails after retries stops the run before that file "
                     "is written. Asks with the openalex_api_key variable, never prints a key, and stops "
-                    "before any request when it is missing.",
+                    "before any request when it is missing. A new candidate that shares a DOI, arXiv ID "
+                    "or source ID with a row of the Search's other files is marked merged_into the "
+                    "earliest such row; one with a DOI and no arXiv ID, or the reverse, is looked up in "
+                    "Semantic Scholar for the one it lacks, and the semantic_scholar_api_key variable is "
+                    "sent too where it is set.",
     )
     search_name.add_argument(parser)
     parser.add_argument("round", metavar="<round>",
@@ -156,6 +160,7 @@ def main(argv):
         round_rows.new(c)
     for c in new:  # two new candidates can be one work
         round_rows.join(sure_keys(c))
+    round_rows.link_to_other_files(lambda key: other_key.of(key, f"{D}/snowball-{ROUND}.jsonl"))
     round_rows.write()
     works = round_rows.works()
     print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); "

@@ -10,7 +10,7 @@ the fake values are distinct strings, and none of them may appear anywhere a res
 log. And every subcommand's --help says which variables that stage asks with, and nothing about where
 they came from: no store, no path, no tool.
 
-The stages that ask with a key are the eight that reach a source. dedupe asks only arXiv, and inbox,
+The stages that ask with a key are the eight that reach a source. dedupe asks arXiv, and Semantic Scholar with a key only where set, and inbox,
 agreement and check ask nothing, so they declare none and their help must name none. Each stage names
 its variables in ASKS_WITH, read here out of the file rather than by importing it, and what it declares
 is checked against what its code actually reads: a preflight cannot quietly fall behind a new lookup.
@@ -325,7 +325,8 @@ class HelpNamesTheVariables(unittest.TestCase):
                 continue
             with self.subTest(stage=stage):
                 words = self.words_of_the_help(stage)
-                for name in ENV:
+                _, optional = read_names(reachable(module))
+                for name in set(ENV) - optional:  # a key it sends only where set is no need
                     self.assertNotIn(name, words, f"doxo {stage} needs no key but names {name}")
 
 
