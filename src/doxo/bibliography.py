@@ -19,11 +19,11 @@ before any request when that variable is missing.
 import argparse, html, os, re, sys
 
 from doxo import credentials, search_definition, shortlist
-from doxo.kept_rows import first_of, merged_ids
 from doxo.review import find
 from doxo.safe_write import write_text
 from doxo.source_fetch import Failed, fetch, in_path, stop_unwritten
 from doxo.work_identity import arxiv_in_doi
+from doxo.work_ids import WorkIds
 
 RAW = {"url", "doi", "eprint"}  # identifiers: no LaTeX escaping
 ASKS_WITH = ("crossref_mailto",)
@@ -66,24 +66,23 @@ def hand_made(searches):
     return manual
 
 
-def by_hand(manual, merged, wid):
+def by_hand(manual, work_ids, wid):
     """The entry made by hand for wid's work, keyed to wid (the work's first ID), or None."""
     if wid in manual:
         return manual[wid]
-    first = first_of(merged, wid)
-    other = min((i for i in manual if first_of(merged, i) == first), key=lambda i: (i != first, i), default=None)
+    other = work_ids.alias_among(manual, wid)
     key = wid.replace("-", "_")
     return other and re.sub(r"^(@\w+\{)[^,]*,", lambda m: f"{m[1]}{key},", manual[other], count=1)
 
 
-def entry_for(w, manual, merged, out):
+def entry_for(w, manual, work_ids, out):
     """The marker line and entry of one included work, or None: no identifier and nothing made by hand.
 
     Takes the work's row as the stage always has, and settles an arXiv DOI on it while it is here. A
     request that still fails after retries stops the run inside, before `out` is written. The entry is
     keyed by the work's first ID, not the ID of the row that speaks.
     """
-    key = first_of(merged, w["id"])
+    key = work_ids.first(w["id"])
     doi = w.get("doi")
     if arxiv_in_doi(doi):
         w["arxiv"], doi = w.get("arxiv") or arxiv_in_doi(doi), None
@@ -102,7 +101,7 @@ def entry_for(w, manual, merged, out):
         bib = (f"@misc{{{key},\n  title = {{{w['title']}}},\n  author = {{{authors}}},\n  year = {{{w.get('year') or ''}}},\n"
                + (f"  eprint = {{{w['arxiv']}}},\n  archivePrefix = {{arXiv}},\n" if w.get("arxiv") else f"  doi = {{{doi}}},\n")
                + f"  url = {{{url}}}\n}}")
-    if not bib and (entry := by_hand(manual, merged, key)):
+    if not bib and (entry := by_hand(manual, work_ids, key)):
         return f"% {key} {w.get('code')}\n{entry}"  # already LaTeX-clean
     if not bib:
         return None
@@ -132,10 +131,10 @@ def export(search, out):
         shortlists.append(os.path.join(os.path.dirname(log), os.path.basename(os.path.abspath(folder)), "included.jsonl"))
 
     manual = hand_made(combined.searches)
-    merged = merged_ids(search)
+    work_ids = WorkIds.of(search)
     entries, failed = [], []
     for w in works:
-        entry = entry_for(w, manual, merged, out)
+        entry = entry_for(w, manual, work_ids, out)
         if entry is None:
             failed.append(w["id"])
         else:

@@ -15,10 +15,11 @@ when it is missing.
 import argparse, json, os
 
 from doxo import credentials, other_key, search_definition, search_name
-from doxo.kept_rows import Kept, first_work, merged_ids, sure_keys, title_keys
+from doxo.kept_rows import Kept, sure_keys, title_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, in_path, require, stop_unwritten
 from doxo.work_identity import norm_doi, title_key
+from doxo.work_ids import WorkIds
 
 ASKS_WITH = ("openalex_api_key",)
 
@@ -93,9 +94,9 @@ def main(argv):
 
     cand = {}  # openalex id -> set of (direction, seed)
     unresolved = []
-    merged = merged_ids(D)
+    work_ids = WorkIds.of(D)
     for sid in seed_ids:
-        w = first_work(known, merged, sid)
+        w = known.get(work_ids.first(sid)) or known[sid]
         oid = resolve(w)
         if not oid:
             unresolved.append(sid)

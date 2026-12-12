@@ -3,7 +3,8 @@
 A work's ID is permanent, so a row is never removed and its number never given again.
 What is stored wins, since it may be a repair made by hand: a run fills the blanks, adds
 to the provenance and prints where what it found differs. When two rows turn out to be one
-work, both stay and the later is marked "merged_into" the first.
+work, both stay and the later is marked "merged_into" the first. `doxo work_ids` resolves
+those marks.
 
 The searches in the folders beside this one share its IDs (docs/adr/0002). A work that
 only another search holds comes into this file under the ID it has there, with what is
@@ -18,7 +19,6 @@ marks two rows as one. For a work that only another search holds it is weaker st
 same_title_elsewhere asks more of it.
 `doxo check` does not use this (docs/adr/0001).
 """
-import glob
 import itertools
 import json
 import os
@@ -26,7 +26,9 @@ import re
 from typing import NamedTuple
 
 from doxo.safe_write import write_jsonl
+from doxo.search_files import STAGE_FILES, file_order, rows_with_ids, searches
 from doxo.work_identity import arxiv_in_doi, norm_doi, surnames, title_key, unversioned
+from doxo.work_ids import WorkIds
 
 # What a work brings with it from another search. Counts and provenance are this run's own.
 FROM_ELSEWHERE = ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract",
@@ -134,53 +136,6 @@ def work_id(token):
     return f"W{int(token):04d}" if token.isdigit() else token
 
 
-def first_of(merged, wid):
-    """The ID that wid was merged into, through any chain, or wid itself."""
-    seen = set()
-    while wid in merged and wid not in seen:
-        seen.add(wid)
-        wid = merged[wid]
-    return wid
-
-
-def first_work(by_id, merged, wid):
-    """The row of the work that wid was merged into, or wid's own if by_id lacks that one."""
-    return by_id.get(first_of(merged, wid)) or by_id[wid]
-
-
-def searches(search):
-    """This search folder and the search-* folders beside it, in order of their names."""
-    here = os.path.abspath(search)
-    beside = glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "search-*", ""))
-    others = [p.rstrip(os.sep) for p in beside if p.rstrip(os.sep) != here]
-    return sorted([search, *others], key=lambda p: os.path.basename(os.path.abspath(p)))
-
-
-# The files of works in one search, in the order of the stages that write them.
-STAGE_FILES = ("works", "snowball-", "hand", "expand")
-
-
-def file_order(path):
-    """Sort key of a search's files, in the order of the stages that write them."""
-    name = os.path.basename(path)
-    return next((i for i, s in enumerate(STAGE_FILES) if name.startswith(s)), len(STAGE_FILES)), name
-
-
-def rows_with_ids(search):
-    """(file, row) for every row of the search's files that has an ID."""
-    for path in sorted(glob.glob(f"{glob.escape(search)}/*.jsonl"), key=file_order):
-        with open(path) as f:
-            for r in map(json.loads, f):
-                if r.get("id"):
-                    yield path, r
-
-
-def merged_ids(search):
-    """{ID: the ID it was merged into} over every file of every search."""
-    merged = {r["id"]: r["merged_into"] for s in searches(search) for _, r in rows_with_ids(s) if r.get("merged_into")}
-    return {wid: first_of(merged, wid) for wid in merged}
-
-
 def clash(search, ids):
     """Why one of ids names two works, or None, as one_work_under_an_id judges. A search
     whose rows of the ID have neither an identifier nor a title says nothing."""
@@ -209,7 +164,7 @@ class Elsewhere:
     """What the other searches hold, by work."""
 
     def __init__(self, search):
-        merged = merged_ids(search)
+        work_ids = WorkIds.of(search)
         self.rows = {}    # the work's first ID -> its rows
         self.place = {}   # the work's first ID -> its Place
         self.ids = set()  # every ID in use there
@@ -220,10 +175,10 @@ class Elsewhere:
             shortlisted = {}  # the work's first ID -> minus the best rank among its rows
             for _, r in held:
                 if r.get("status"):
-                    wid = first_of(merged, r["id"])
+                    wid = work_ids.first(r["id"])
                     shortlisted[wid] = min(-RANK[r["status"]], shortlisted.get(wid, 0))
             for path, r in held:
-                wid = first_of(merged, r["id"])
+                wid = work_ids.first(r["id"])
                 self.ids.add(r["id"])
                 self.rows.setdefault(wid, []).append(r)
                 place = Place(name, shortlisted.get(wid, 1), file_order(path), number(wid))
@@ -330,19 +285,21 @@ class Kept:
         self._index(row, self.keys_of(row))
 
     def _merged(self):
+        """The marks of this file's rows that name another row it holds. Narrower than
+        WorkIds.of(search): a row marked into a work of another file stays its own work here."""
         return {r["id"]: r["merged_into"] for r in self.rows if r.get("merged_into") in self.by_id}
 
     def matching(self, keys):
         """The works holding any of keys, earliest first. A row merged into another of
         this file answers for that one."""
-        merged = self._merged()
-        ids = {first_of(merged, r["id"]) for k in keys for r in self.by_key.get(k, [])}
+        work_ids = WorkIds(self._merged())
+        ids = {work_ids.first(r["id"]) for k in keys for r in self.by_key.get(k, [])}
         return [self.by_id[i] for i in sorted(ids, key=self._place)]
 
     def differs(self, work, records):
         """Whether work and records both carry some kind of identifier and share no value of it."""
-        merged = self._merged()
-        ids = {work["id"], *(i for i in merged if first_of(merged, i) == work["id"])}
+        work_ids = WorkIds(self._merged())
+        ids = set(work_ids.ids_of(work["id"]))
         held = [r for wid in ids for r in (self.by_id[wid], *self.noted.get(wid, []))]
         return identifiers_differ(held, records)
 
@@ -414,10 +371,10 @@ class Kept:
         A row with a DOI and no arXiv ID, or the reverse, that no key finds is looked up when
         another file holds a key of the kind it lacks: lookup(its key) gives the sure keys of the
         same work that a source knows, and those are matched too. They are not written onto the row."""
-        merged = self._merged()
+        work_ids = WorkIds(self._merged())
         group = {}  # a row's ID -> the sure keys of it and of every row joined into it this run
         for row in self.created:
-            keys = group.setdefault(first_of(merged, row["id"]), set())
+            keys = group.setdefault(work_ids.first(row["id"]), set())
             keys.update(k for r in (row, *self.noted.get(row["id"], [])) for k in sure_keys(r))
         for row in self.created:
             if row["id"] not in group:  # joined into another row, whose group holds its keys

@@ -14,10 +14,10 @@ import argparse
 from collections import Counter
 
 from doxo import credentials, search_name, shortlist
-from doxo.kept_rows import first_of, merged_ids
 from doxo.open_copy import look_up
 from doxo.review import find
 from doxo.source_fetch import stop_unwritten
+from doxo.work_ids import WorkIds
 
 ASKS_WITH = ("unpaywall_email", "core_api_key")  # both are read by open_copy.look_up, below
 
@@ -42,11 +42,11 @@ def main(argv):
     credentials.stop_if_missing(*ASKS_WITH)
     works = shortlist.read(D)
     looked_at = {w["id"] for w in shortlist.one_per_work(D)}
-    merged, elsewhere = merged_ids(D), shortlist.routes_elsewhere(D)
+    work_ids, elsewhere = WorkIds.of(D), shortlist.routes_elsewhere(D)
     for w in works:
         if w["id"] not in looked_at or shortlist.excluded(w) or shortlist.has_route(w):  # settled, perhaps by hand
             continue
-        other = elsewhere.get(first_of(merged, w["id"]))
+        other = elsewhere.get(work_ids.first(w["id"]))
         if other:
             shortlist.stop_on_clash(D, {w["id"], other["id"]})
             shortlist.take_route(w, other)

@@ -58,10 +58,10 @@ import urllib.request
 from typing import NamedTuple
 
 from doxo import credentials, search_definition, shortlist
-from doxo.kept_rows import first_of, merged_ids
 from doxo.review import find
 from doxo.source_fetch import Redirects
 from doxo.work_identity import norm_doi, published
+from doxo.work_ids import WorkIds
 
 ASKS_WITH = ("altero_api_url", "altero_api_key", "altero_user_id")
 
@@ -289,7 +289,7 @@ def collection_items(altero, coll):
     return have
 
 
-def items_followed(have, combined, merged):
+def items_followed(have, combined, work_ids):
     """{lit-id of each item to bring in line: the shortlist row it follows}. The rest are left
     as they are: unknown, excluded, or a second item of a work."""
     followed = {}
@@ -298,11 +298,11 @@ def items_followed(have, combined, merged):
             continue
         if w["id"] in combined.shared:
             # One item: under the speaking row's ID, else the first ID, else another of the work's.
-            first = first_of(merged, w["id"])
-            mine = [i for i in have if first_of(merged, i) == first and (i in combined.by_id or i == first)]
-            lid = min(mine, key=lambda i: (i != w["id"], i != first, i), default=None)
+            first = work_ids.first(w["id"])
+            mine = [i for i in have if work_ids.first(i) == first and (i in combined.by_id or i == first)]
+            lid = work_ids.alias_among(mine, w["id"])
         else:
-            first = first_of(merged, w["id"])
+            first = work_ids.first(w["id"])
             # A first ID that no Shortlist holds is still the lit-id of the item made for the work.
             lid = w["id"] if w["id"] in have else first if first not in combined.by_id and first in have else None
         if lid:
@@ -366,11 +366,11 @@ def plan(altero, d, name, overwrite=False):
         print("reusing collection", coll)
     have = collection_items(altero, coll) if coll else {}
 
-    merged = merged_ids(d)
-    followed = items_followed(have, combined, merged)
+    work_ids = WorkIds.of(d)
+    followed = items_followed(have, combined, work_ids)
     changes, kept = [], []
     for lid, i in have.items():
-        rows = [by_id[lid]] if lid in by_id else [w for r, w in by_id.items() if first_of(merged, r) == lid]
+        rows = [by_id[lid]] if lid in by_id else [w for r, w in by_id.items() if work_ids.first(r) == lid]
         if not rows:
             print(f"unknown lit-id {lid}: item left as is")
         elif lid not in followed:
@@ -385,12 +385,12 @@ def plan(altero, d, name, overwrite=False):
                 if fields:
                     changes.append(Change(lid, i, data, fields))
 
-    in_library = {first_of(merged, lid): lid for lid in have}
+    in_library = {work_ids.first(lid): lid for lid in have}
     new = []
     for w, reason in targets:
-        other = in_library.get(first_of(merged, w["id"]))
+        other = in_library.get(work_ids.first(w["id"]))
         if other is None:
-            new.append(New(w, reason, first_of(merged, w["id"])))
+            new.append(New(w, reason, work_ids.first(w["id"])))
         elif w["id"] not in have:
             print(f"{w['id']} not added: the library holds it as {other}")
 

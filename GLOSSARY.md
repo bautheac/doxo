@@ -20,6 +20,10 @@ _Avoid_: hit, result
 One paper, with a permanent ID, however it was found.
 _Avoid_: paper entry, item
 
+**First ID**:
+The lowest-numbered ID among those that name one **Work**: the ID the others are marked `merged_into`. Bibliography keys, PDF names and library items use it.
+_Avoid_: canonical ID, main ID
+
 **Shortlist**:
 The **Works** with a recorded eligibility result: included, excluded or unresolved.
 _Avoid_: included set (for the whole shortlist)
