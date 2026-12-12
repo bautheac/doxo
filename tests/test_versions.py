@@ -239,3 +239,38 @@ class FailedRows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TooLargeDownloads(unittest.TestCase):
+    """A body over 60 MB is never saved, and the run says which work it skipped and where the link is."""
+
+    SEARCH = "search-2026-12-10"
+    OVER = b"%PDF\nTitle of W0001 Ada Lovelace" + b" " * 60_000_000
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+        write(self.dir / "included.jsonl", [work("W0001", access_route="none found")])
+
+    def run_with(self, headers):
+        def serve(request):
+            if request.url == COPY:
+                return Response(self.OVER, headers=headers)
+            return copy_at_the_repo(request)
+        return run_doxo(["versions", self.SEARCH], self.review.root, serve)
+
+    def check(self, printed, code, size):
+        self.assertEqual(code, 0, printed)
+        self.assertFalse((self.dir / "fulltext" / "W0001.pdf").exists())
+        row = (self.dir / "versions.tsv").read_text().splitlines()[1].split("\t")
+        self.assertEqual(row[:2], ["W0001", "toolarge"])
+        self.assertIn(f"W0001\t{COPY}\t{size}", printed)
+        self.assertIn("fulltext/inbox", printed)
+
+    def test_a_body_whose_length_the_server_states_is_listed_with_its_size(self):
+        printed, code = self.run_with({"Content-Length": str(len(self.OVER))})
+        self.check(printed, code, f"{len(self.OVER)} bytes")
+
+    def test_a_body_whose_length_the_server_does_not_state_is_listed_without_one(self):
+        printed, code = self.run_with({})
+        self.check(printed, code, "size not stated")

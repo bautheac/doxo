@@ -14,7 +14,9 @@ is best-effort where most stages stop: a lookup or download that does not answer
 "failed", prints what failed and goes on, so rerunning the stage settles those works. Each download is
 tried once, with no retry. A download the host refuses
 (403 and the like) counts as no copy there. Rows from earlier runs are kept: a work is only rewritten
-when it is searched again, and a "found" or "rejected" row is never replaced by "none" or "failed".
+when it is searched again, and a "found" or "rejected" row is never replaced by "none", "failed" or "toolarge".
+A download over 60 MB is never saved: the work is "toolarge" unless a copy is found elsewhere, and the
+run ends by listing each such work with its link and the size the server stated.
 Where several rows are one work (merged_into), any of them may supply the title, authors and DOI,
 and the PDF takes the first work's ID.
 """
@@ -31,13 +33,14 @@ from doxo import credentials, search_name, shortlist
 from doxo.pdf_identity import mismatch
 from doxo.review import find
 from doxo.safe_write import write_bytes, write_text
-from doxo.source_fetch import Failed, Redirects, fetch, in_path, require
+from doxo.source_fetch import Failed, Redirects, TooLarge, fetch, in_path, require
 from doxo.work_identity import norm
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
 BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|annas-archive|albayanres", re.I)
 STOP = {"a", "an", "the", "of", "and", "or", "in", "on", "for", "to", "from", "by", "with", "do", "is", "at"}
 HEADER = "id\tresult\thost\tcandidates_tried\tscholar\turl"
+MAX_PDF = 60_000_000
 ASKS_WITH = ("openalex_api_key", "semantic_scholar_api_key", "serpapi_key")
 
 
@@ -69,12 +72,12 @@ def words(s):
 
 def fetch_pdf(url, rows):
     """Return PDF bytes if url serves a PDF of the work that rows describe, else a reason string.
-    Raise Failed if the download did not get an answer."""
+    Raise Failed if the download did not get an answer, TooLarge if it is over MAX_PDF bytes."""
     if BLOCK.search(url):
         return "blocked domain"
     try:
         r = fetch(url, headers={"User-Agent": UA, "Accept": "application/pdf,*/*"},
-                  opener=OPENER, retry=False, limit=60_000_000)
+                  opener=OPENER, retry=False, limit=MAX_PDF)
     except Blocked:
         return "blocked domain"
     except ValueError:
@@ -163,7 +166,7 @@ def record(D, row):
         with open(path) as f:
             rows = {l.split("\t")[0]: l.rstrip("\n") for l in f.read().splitlines()[1:]}
     old = rows.get(row[0])
-    unsettled = ("none", "failed")
+    unsettled = ("none", "failed", "toolarge")
     if old and row[1] in unsettled and old.split("\t")[1] not in unsettled:
         return
     rows[row[0]] = "\t".join(map(str, row))
@@ -173,9 +176,9 @@ def record(D, row):
 def hunt(D):
     todo, described = shortlist.needing_copy(D), shortlist.descriptions(D)
     os.makedirs(shortlist.fulltext_dir(D), exist_ok=True)
-    rows = []
+    rows, too_large = [], []
     for w in todo:
-        tried, note, got, failed = [], "", None, []
+        tried, note, got, failed, large = [], "", None, [], []
         cands = []
         for urls_of in (openalex_urls, s2_urls):
             try:
@@ -193,6 +196,9 @@ def hunt(D):
                 except Failed as e:
                     failed.append(str(e))
                     continue
+                except TooLarge as e:
+                    large.append((w["id"], u, e.size))
+                    continue
                 if isinstance(res, bytes):
                     got = u
                     write_bytes(shortlist.new_copy_path(D, w["id"]), res)
@@ -206,7 +212,8 @@ def hunt(D):
                 cands, note = [], "scholar failed"
             scholar_done = True
         host = urllib.parse.urlparse(got).netloc if got else "-"
-        result = "found" if got else "failed" if failed else "none"
+        result = "found" if got else "toolarge" if large else "failed" if failed else "none"
+        too_large += large
         rows.append((w["id"], result, host, len(tried), note, got or ""))
         record(D, rows[-1])  # now, so a later failure cannot lose a saved PDF's source
         print(*rows[-1][:5], sep="\t", flush=True)
@@ -214,6 +221,10 @@ def hunt(D):
             print(f"{w['id']}: " + "; ".join(dict.fromkeys(failed)), flush=True)
     count = [r[1] for r in rows].count
     print(f"found {count('found')} of {len(rows)}; failed {count('failed')}")
+    if too_large:
+        print(f"over {MAX_PDF} bytes, not saved; download by hand into {shortlist.fulltext_dir(D)}/inbox:")
+        for wid, u, size in too_large:
+            print(f"{wid}\t{u}\t{f'{size} bytes' if size else 'size not stated'}")
 
 
 def main(argv):
