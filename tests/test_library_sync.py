@@ -385,6 +385,46 @@ class Writes(Sync):
         self.assertEqual(self.library.items, before)
 
 
+class Redirected(Sync):
+    """A redirect the library answers is followed by urllib, headers and all.
+
+    `doxo.source_fetch.Redirects` keeps `Zotero-API-Key` off a hop that changes host or scheme, but the sync
+    stage talks to the library with its own requests, so it has to ask for that handler itself. urllib drops
+    `Authorization` on its own and never a project's own header name.
+    """
+
+    def redirected_sync(self, target):
+        """Headers on the request the library redirected, and headers on the hop that followed it."""
+        self.shortlist(work("W0001", access_route="none found"))
+        sent = []
+
+        def serve(request):
+            sent.append((request.url, request.headers))
+            if len(sent) == 1:
+                return Response(status=302, headers={"Location": target})
+            if request.url == target:
+                return Response([{"key": self.coll, "data": {"name": COLLECTION}}])  # as the library would
+            return self.library(request)
+
+        self.sync("--dry-run", serve=serve)
+        hop = [headers for url, headers in sent if url == target]
+        self.assertEqual(len(hop), 1, f"the redirect was not followed to {target}: {sent}")
+        return sent[0][1], hop[0]
+
+    def test_key_is_not_forwarded_when_the_library_redirects_off_it(self):
+        for target in ("https://storage.example/collections", "http://library.example/collections"):
+            with self.subTest(target):
+                first, second = self.redirected_sync(target)
+
+                self.assertIn(ENV["altero_api_key"], str(first))
+                self.assertNotIn(ENV["altero_api_key"], str(second))
+
+    def test_key_is_kept_when_the_library_redirects_within_itself(self):
+        first, second = self.redirected_sync("https://library.example/collections/moved")
+
+        self.assertIn(ENV["altero_api_key"], str(second))
+
+
 class ConfiguredPlaces(unittest.TestCase):
     """The paths doxo.toml names, as the sync meets them: one line, exit 1, the library untouched.
 

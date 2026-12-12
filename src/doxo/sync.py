@@ -41,7 +41,9 @@ reported and left untouched.
 
 Asks the library with the altero_api_url, altero_api_key and altero_user_id variables, never prints a
 key, and stops before any request when one of them is missing. It talks to the library with its own
-requests, not the shared source fetcher.
+requests, not the shared source fetcher, but it borrows that module's redirect handler: urllib sends a
+request's headers on to whatever host a redirect names, and `Zotero-API-Key` is not one of the handful it
+drops by itself.
 """
 import argparse
 import hashlib
@@ -56,9 +58,13 @@ from typing import NamedTuple
 from doxo import credentials, search_definition, shortlist
 from doxo.kept_rows import first_of, merged_ids
 from doxo.review import find
+from doxo.source_fetch import Redirects
 from doxo.work_identity import norm_doi, published
 
 ASKS_WITH = ("altero_api_url", "altero_api_key", "altero_user_id")
+
+# The stage's own requests bypass source_fetch, so it asks for that module's redirect policy itself.
+OPENER = urllib.request.build_opener(Redirects)
 
 
 class Altero(NamedTuple):
@@ -76,13 +82,13 @@ class Altero(NamedTuple):
                      **(extra or {})},
             method=method,
         )
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with OPENER.open(req, timeout=60) as r:
             return json.loads(r.read() or b"null")
 
 
 def raw(method, url, body, headers):
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with OPENER.open(req, timeout=120) as r:
         return r.read()
 
 
