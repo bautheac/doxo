@@ -12,7 +12,7 @@ class PreCommitSecretScan(unittest.TestCase):
         for name in (".githooks/pre-commit", SCAN):
             (tmp / name).parent.mkdir(exist_ok=True)
             shutil.copy(ROOT / name, tmp / name)
-        (tmp / "scripts" / "check.sh").write_text("echo CHECKS-RAN\n")
+        (tmp / "scripts" / "check.sh").write_text("echo CHECKS-RAN\nenv | sed -n 's/^\\(GIT_[A-Za-z_]*\\)=.*/SAW \\1/p'\n")
         # A commit runs this suite through the hook with GIT_INDEX_FILE set; left in, it points the scratch
         # repo's git calls at the real index.
         base = {k: v for k, v in os.environ.items() if k != "DOXO_SECRETS_FILE" and not k.startswith("GIT_")}
@@ -33,6 +33,12 @@ class PreCommitSecretScan(unittest.TestCase):
         self.assertEqual(done.returncode, 2)
         self.assertIn("/nonexistent/store.yaml", done.stderr)
         self.assertNotIn("CHECKS-RAN", done.stdout)
+
+    def test_checks_see_no_git_variable_of_the_commit_running_the_hook(self):
+        done = self.hook(GIT_PROBE_FROM_COMMIT="1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("CHECKS-RAN", done.stdout)
+        self.assertNotIn("SAW GIT_", done.stdout)
 
 
 if __name__ == "__main__":

@@ -18,4 +18,8 @@ fi
 tree=$(mktemp -d)
 trap 'rm -rf "$tree"' EXIT
 git checkout-index --all --prefix="$tree/"
-bash "$tree/scripts/check.sh"
+# git hands a hook its own environment (GIT_DIR, GIT_INDEX_FILE...). Left in, a test that runs git in a
+# scratch repo reaches this one instead, so the checks get none of it.
+unset_git=()
+while IFS= read -r name; do unset_git+=(-u "$name"); done < <(compgen -e | grep '^GIT_' || true)
+env ${unset_git[@]+"${unset_git[@]}"} bash "$tree/scripts/check.sh"
