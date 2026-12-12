@@ -1,5 +1,6 @@
 """The `doxo` command, run in-process the way a researcher runs it, with the network faked."""
 import importlib, os, sys, tomllib, unittest, urllib.request
+from unittest import mock
 
 from fake_network import DEFINITION, REVIEW_CONFIG, ROOT, faked, offline, run_doxo, throwaway_review
 
@@ -52,7 +53,8 @@ class Network(unittest.TestCase):
     """The offline world a run works in: faked(serve) is what run_doxo installs around the command.
 
     The stages that ask a source come in later tickets, so this proves the world itself: an
-    unanswered request fails, `requests` cannot be imported, nothing stays faked after a run.
+    unanswered request fails, `requests` cannot be imported, nothing stays faked after a run, and
+    the help comes back at the width the assertions were written against.
     """
 
     def test_a_request_with_no_answer_fails_a_run(self):
@@ -72,6 +74,33 @@ class Network(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("pypdf", sys.modules)
         self.assertNotIn("requests", sys.modules)
+
+    def test_the_help_a_run_prints_does_not_depend_on_the_terminal(self):
+        """The width a run prints at is the one CI gets, not the one the suite was launched from.
+
+        A GitHub runner has no terminal, so argparse takes shutil's 80x24 fallback; a person's shell and an
+        agent's are attached to a pty of whatever width it happens to be, and an exported COLUMNS is read
+        ahead of that. The same untouched tree therefore failed eleven help assertions at 42 columns and
+        passed at 80, which is why the help the stage tests quote is read back at one width: without the
+        pin, a local run and CI prove different things.
+        """
+        with mock.patch.dict(os.environ, {"COLUMNS": "42", "LINES": "24"}):
+            narrow, code = run_doxo(["snowball", "--help"], serve=offline)
+        with mock.patch.dict(os.environ, {"COLUMNS": "120", "LINES": "24"}):
+            wide, _ = run_doxo(["snowball", "--help"], serve=offline)
+
+        self.assertEqual(code, 0, narrow)
+        self.assertEqual(narrow, wide, "the help a run prints changed with the width of the terminal")
+        self.assertIn("usage: doxo snowball [-h] <search> <round> <seed file>", narrow,
+                      "a run does not print at the width CI sees, where the usage line fits on one row")
+
+    def test_the_width_a_run_prints_at_does_not_outlast_the_run(self):
+        found = {name: os.environ.get(name) for name in ("COLUMNS", "LINES")}
+
+        run_doxo(["--help"], serve=offline)
+
+        self.assertEqual({name: os.environ.get(name) for name in found}, found,
+                         "the width a run pins for its help is left set afterwards")
 
 
 class ThrowawayReview(unittest.TestCase):
