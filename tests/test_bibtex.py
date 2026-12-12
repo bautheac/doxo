@@ -114,6 +114,68 @@ class Command(unittest.TestCase):
                                                 "which is not a folder: make it, or fix the field"])
 
 
+class WrittenBytes(unittest.TestCase):
+    """What the stage leaves behind, byte for byte, for one Review and these answers.
+
+    Story 36, for the stage that writes the Review's committed bibliography. #23 proved the export by running
+    the old script and the new command side by side and diffing the two files it wrote, in a harness that was
+    throwaway and is gone, so nothing in the repo pinned a written byte: only fragments (`assertIn`) and one
+    printed line. What stands in for the harness here is that the stage module's `clean`, `clean_fields` and
+    `by_hand` are that script's, character for character, which makes these bytes the ones the old run wrote.
+
+    Three works, because the file has three kinds of entry: a DOI answered by Crossref, which is rewritten,
+    unescaped and deduplicated; an arXiv-only work, which needs no request; and a work with neither, whose
+    entry was made by hand in manual.bib and is copied through untouched.
+    """
+
+    CROSSREF = ("@article{Key_2025, title = {Analyst reports & <i>earnings</i>  calls 100% of them}, "
+                "author = {Lovelace, Ada and Lovelace, Ada}, year = {2025}, publisher = {Crossref} }")
+
+    def setUp(self):
+        """One Search, three included works, and a library that answers only the DOI it is given."""
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        write(self.dir / "included.jsonl", [
+            work("W0001", title="Analyst reports and earnings calls"),
+            work("W0002", title="A preprint on the bench", doi=None, arxiv="2501.00002"),
+            work("W0003", title="Made by hand", doi=None, arxiv=None)])
+        (self.dir / "manual.bib").write_text("% W0003\n@book{W0003,\n  author = {Ada Lovelace},\n"
+                                             "  title = {Made by hand}\n}\n")
+
+    def serve(self, request):
+        assert request.url.endswith("w0001/transform/application/x-bibtex"), request.url
+        return Response(self.CROSSREF)
+
+    def test_the_file_and_the_printed_line_are_the_old_script_s(self):
+        printed, code = run_doxo(["bibliography"], self.review.root, self.serve)
+
+        self.assertEqual((code, printed), (0, "3 entries; failed: []\n"))
+        self.assertEqual(self.review.bibliography.read_text(), """\
+% Included set of the literature search logged in docs/research/search-log-2026-12-10.md
+% Keys are the work ids in docs/research/search-2026-12-10/included.jsonl
+
+% W0001 I1
+@article{W0001, title = {Analyst reports \\& earnings calls 100\\% of them}, author = {Lovelace, Ada}, \
+year = {2025}, publisher = {Crossref} }
+
+% W0002 I1
+@misc{W0002,
+  title = {A preprint on the bench},
+  author = {Ada Lovelace},
+  year = {2025},
+  eprint = {2501.00002},
+  archivePrefix = {arXiv},
+  url = {https://arxiv.org/abs/2501.00002}
+}
+
+% W0003 I1
+@book{W0003,
+  author = {Ada Lovelace},
+  title = {Made by hand}
+}
+""")
+
+
 class ImportSaysNothing(unittest.TestCase):
     """The stage takes its words in main(argv): importing the module neither reads nor writes."""
 
