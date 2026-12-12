@@ -16,6 +16,7 @@ from doxo.kept_rows import RANK, clash, first_of, merged_ids
 from doxo.safe_write import jsonl, write_jsonl, write_text
 from doxo.search_files import rows_with_ids, searches
 from doxo.work_identity import arxiv_in_doi, norm_doi
+from doxo.work_ids import WorkIds
 
 # What a new row takes from the work's record, in the order the fields are written.
 FROM_RECORD = ("title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted")
@@ -43,16 +44,9 @@ def ids(search):
 
 
 def one_per_work(search):
-    """One row for each work: where several rows are one work, the first work's own row
-    if it is here, else the first of them. read() gives them all, to be written back."""
-    works, merged = read(search), merged_ids(search)
-    chosen = {}  # the work's first ID -> the ID of its row here
-    for w in works:
-        first = first_of(merged, w["id"])
-        if first not in chosen or w["id"] == first:
-            chosen[first] = w["id"]
-    kept = set(chosen.values())
-    return [w for w in works if w["id"] in kept]
+    """One row for each work on this search's shortlist; WorkIds chooses which row of a work speaks.
+    read() gives them all, to be written back."""
+    return WorkIds.of(search).one_per_work(read(search))
 
 
 class Combined(NamedTuple):

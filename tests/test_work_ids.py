@@ -104,5 +104,35 @@ class MarksReadFromTheReview(unittest.TestCase):
         self.assertEqual(list(WorkIds.of(folder).marks), ["W0003", "W0002", "W0009"])
 
 
+class RowsGivenDirectly(unittest.TestCase):
+    """WorkIds.one_per_work(rows) keeps one row for each Work, and only reads the rows' IDs."""
+
+    def test_the_row_of_the_first_id_is_kept_even_when_it_comes_second(self):
+        """W0001 was merged into W0002, and both rows are here: W0002 speaks for the Work."""
+        ids = WorkIds({"W0001": "W0002"})
+
+        kept = ids.one_per_work([{"id": "W0001", "title": "the row of the merged ID"},
+                                 {"id": "W0002", "title": "the row of the First ID"}])
+
+        self.assertEqual(kept, [{"id": "W0002", "title": "the row of the First ID"}])
+
+    def test_the_earliest_row_is_kept_when_no_row_of_the_work_is_the_first_id(self):
+        """W0001 and W0002 were both merged into W0004, whose row is not here: the earlier stays."""
+        ids = WorkIds({"W0001": "W0004", "W0002": "W0004"})
+
+        kept = ids.one_per_work([{"id": "W0002"}, {"id": "W0001"}])
+
+        self.assertEqual([r["id"] for r in kept], ["W0002"])
+
+    def test_the_rows_of_different_works_come_back_in_the_order_they_were_given(self):
+        """Not the order their Works first appear: W0003 stands alone ahead of the pair behind it,
+        whose row of the First ID is the last one given."""
+        ids = WorkIds({"W0002": "W0001"})
+
+        kept = ids.one_per_work([{"id": "W0002"}, {"id": "W0003"}, {"id": "W0001"}])
+
+        self.assertEqual([r["id"] for r in kept], ["W0003", "W0001"])
+
+
 if __name__ == "__main__":
     unittest.main()
