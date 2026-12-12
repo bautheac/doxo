@@ -17,7 +17,8 @@ PAPER = {"title": "A paper", "year": 2025, "doi": None, "arxiv": "2501.00001", "
 SNOWBALL = {"id": "S1-0001", "title": "Another paper entirely", "year": 2024, "doi": None,
             "arxiv": "2501.00099", "authors": ["Ada Lovelace"]}
 
-# What the add stage wrote for a new Search at the base commit: the two
+# What the add stage wrote for a new Search at the base commit, as
+# `git show 403136d:scripts/lit_add.py` ran it: the two
 # included works and the snowball candidate, the excluded one absent, in the order the screens named
 # them, with the row's fields in shortlist.FROM_RECORD's order and an arXiv route asked for by nobody.
 FIRST_SHORTLIST = (
