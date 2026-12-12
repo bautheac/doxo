@@ -502,6 +502,19 @@ class HandEdits(Sync):
         self.assertEqual(item["extra"].splitlines()[1], "lit-status: unres")
         self.assertIn("kept W0001 itemType", printed)
 
+    def test_a_kept_item_type_sync_never_writes_gets_none_of_the_row_s_fields(self):
+        """A patent has no `date` field: writing the row's year there would lose the whole update."""
+        self.shortlist(work("W0001", title="Theirs", year=2024, doi="10.1/x", status="unres", code=""))
+        key = self.item("W0001", itemType="patent", title="", issueDate="2023")
+
+        printed = self.sync()
+
+        item = self.library.items[key]
+        self.assertEqual({k: item.get(k) for k in ("itemType", "title", "date", "DOI", "url", "issueDate")},
+                         {"itemType": "patent", "title": "", "date": None, "DOI": None, "url": None, "issueDate": "2023"})
+        self.assertEqual(item["extra"].splitlines()[1], "lit-status: unres")
+        self.assertIn("kept W0001 itemType", printed)
+
     def test_a_dry_run_lists_what_it_would_keep_and_writes_nothing(self):
         key = self.synced_once()
         self.edit(key, title="Tidied title")

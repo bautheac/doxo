@@ -235,8 +235,8 @@ def change(item, w, tags, overwrite=False):
     held, wanted, base = prose(data), prose(want), recorded(data.get("extra"))
     take, kept, digests, kind = {}, [], {}, held["itemType"]
     for f in PROSE:
-        if f in ("creators", "venue") and kind not in VENUE_FIELD:
-            continue  # a type sync never writes may take no authors and has no venue field of its own
+        if f != "itemType" and kind not in VENUE_FIELD:
+            continue  # a type sync never writes has fields of its own (a patent has no date): all of them are the person's
         if held[f] == wanted[f]:
             digests[f] = fingerprint(wanted[f])
         elif overwrite or (f in base and fingerprint(held[f]) == base[f]) or (f not in base and held[f] in ("", [])):
