@@ -6,6 +6,8 @@
 # Exits 1 when the tag cannot be pinned as published, 2 when the check could not decide.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
 
 repo=${2:-https://github.com/bautheac/doxo.git}
 tag=${1:-${GITHUB_REF_NAME:-}}
@@ -14,11 +16,20 @@ if [[ -z $tag ]]; then
   exit 2
 fi
 
-# The empty credential.helper is the whole check: without it this machine's own helper signs the request, and
-# a repository a consumer cannot read answers as though it could. GIT_TERMINAL_PROMPT=0 turns a credential
-# demand into the failure below instead of a prompt, which is what a consumer's runner reports.
-if ! listing=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote --tags "$repo" \
-  "refs/tags/$tag" "refs/tags/$tag^{}" 2>&1); then
+# Three sources of authority have to be excluded for this to be the read a consumer makes, and clearing the
+# obvious one is not enough on its own. `credential.helper` signs the request with this machine's login.
+# `http.<url>.extraheader` is a header rather than a credential, and it is what `actions/checkout` writes into
+# `.git/config` when it persists the job token, so clearing the helper leaves that header attached -- and
+# GIT_CONFIG_NOSYSTEM or GIT_CONFIG_GLOBAL cannot reach it, because that file is local to the clone.
+# `ls-remote` on a URL needs no repository, so asking from a folder outside the clone drops that file from the
+# read as well. A private repository then answers the way it answers to nobody, instead of opening for a token
+# a consumer's runner does not have.
+probe_repo() {
+  ( cd "$scratch" && GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+      git -c credential.helper= ls-remote --tags "$@" )
+}
+
+if ! listing=$(probe_repo "$repo" "refs/tags/$tag" "refs/tags/$tag^{}" 2>&1); then
   if [[ $listing == *"could not read Username"* || $listing == *"could not read Password"* ||
     $listing == *"Authentication failed"* || $listing == *"terminal prompts disabled"* ]]; then
     printf '%s cannot be read without credentials, so a project that pins %s cannot install it.\n' \
@@ -64,8 +75,13 @@ if ! git merge-base --is-ancestor "$commit" "$main_ref"; then
   exit 1
 fi
 
+# The probe above never reads these, so naming them here is what makes an inherited token visible in the log
+# rather than silently deciding whether the check meant anything.
+inherited=$(git config --get-regexp '^http\..*\.extraheader' 2>/dev/null | head -1 || true)
+
 echo "release check ${tag}: what it proved"
-echo "  anonymous read: ls-remote with no credential helper lists ${repo}"
+echo "  anonymous read: ls-remote with no credential helper, no extraheader, no config files lists ${repo}"
+[[ -z $inherited ]] || echo "                (this clone carries ${inherited%% *} on its own, which the probe excluded)"
 echo "  tag pushed:     refs/tags/${tag} -> ${tag_sha}"
 echo "  resolves to:    ${commit}"
 echo "  on main:        ${commit} is contained in ${main_ref} ($(git rev-parse --short "$main_ref"))"
