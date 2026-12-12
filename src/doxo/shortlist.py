@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from doxo.kept_rows import RANK, clash, first_of, merged_ids, rows_with_ids, searches
 from doxo.safe_write import jsonl, write_jsonl, write_text
-from doxo.work_identity import arxiv_in_doi
+from doxo.work_identity import arxiv_in_doi, norm_doi
 
 # What a new row takes from the work's record, in the order the fields are written.
 FROM_RECORD = ("title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted")
@@ -136,6 +136,42 @@ def across_searches(search):
     return Combined(list(chosen.values()), by_id, folders,
                     {w["id"]: held.get(first, []) for first, w in chosen.items()},
                     {w["id"] for first, w in chosen.items() if len(on[first]) > 1})
+
+
+def _same_text(v):
+    return " ".join(v.split()) if isinstance(v, str) else v
+
+
+# The fields an export is made from, and how each is read before two rows are compared.
+# A field missing on one row and present on the other counts as a difference.
+COMPARED = {
+    "title": _same_text,
+    "authors": lambda v: tuple(_same_text(a) for a in v or []) or None,
+    "year": lambda v: str(v) if v not in (None, "") else None,
+    "doi": norm_doi,
+    "venue": _same_text,
+}
+
+
+def differences(search):
+    """One line for each work whose rows differ, across searches, in title, authors, year, DOI or
+    venue. across_searches() exports only the row that speaks, so a repair made in another is
+    lost; the line names the files, the fields and the file that speaks. Empty for one search."""
+    merged, rows = merged_ids(search), {}
+    for s in searches(search):
+        if os.path.exists(path(s)):
+            for w in one_per_work(s):
+                rows.setdefault(first_of(merged, w["id"]), []).append((s, w))
+    lines = []
+    for held in rows.values():
+        speaker = max(held, key=lambda sw: RANK[sw[1]["status"]])  # the earliest of the highest status
+        differing = [f for f, read in COMPARED.items() if len({read(w.get(f)) or None for _, w in held}) > 1]
+        if differing:
+            files = ", ".join(f"{os.path.basename(s)}/included.jsonl ({w['id']})" for s, w in held)
+            lines.append(f"{speaker[1]['id']}: rows differ in {', '.join(differing)} ({files}); "
+                         f"{os.path.basename(speaker[0])}/included.jsonl speaks, so a repair goes there, "
+                         "or the others agree with it")
+    return lines
 
 
 def descriptions(search):
