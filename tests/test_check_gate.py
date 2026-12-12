@@ -10,7 +10,6 @@ import pathlib, shlex, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = ROOT / "/".join(["scripts", "check.sh"])  # the folder name is kept out of tests by test_docs
-WHOLE_TREE = {".", "./", "..", "*", "**", "/"}
 
 
 def commands(text):
@@ -18,15 +17,21 @@ def commands(text):
     return [shlex.split(line, comments=True) for line in text.splitlines() if line.split("#")[0].strip()]
 
 
-def below_root(operand):
-    """Whether an operand is a folder inside the repository, once `..` and links are resolved."""
+def below_root(operand, folder=True):
+    """Whether an operand lies strictly inside the repository, once `..` and links are resolved.
+
+    The root itself in any spelling (`.`, `./.`, `src/..`) is not below it, and with `folder` the operand
+    must also exist as a folder.
+    """
     path = (ROOT / operand).resolve()
-    return path.is_dir() and ROOT.resolve() in path.parents
+    return ROOT.resolve() in path.parents and (path.is_dir() or not folder)
 
 
 def whole_tree_words(words):
     """The words of one command that reach past a named folder, or that leave the folder to the tool."""
-    found = [w for w in words if w in WHOLE_TREE or "**" in w]
+    if words[0] == "cd":  # the gate's own first step, into the root it then names folders under
+        return []
+    found = [w for w in words if "**" in w or w == "*" or not w.startswith("-") and not below_root(w, folder=False)]
     if "find" in words:
         found.append("find")
     if words[:1] == ["uvx"] and words[1].split("@")[0] == "ruff" and "check" in words:
@@ -53,7 +58,10 @@ class TheGateIsPathScoped(unittest.TestCase):
                        "uvx ruff@0.17.8 check --no-cache --isolated --select E9,F",
                        "shellcheck $(find . -name '*.sh')",
                        "shellcheck **/*.sh",
-                       "yamllint ."):
+                       "yamllint .",
+                       "yamllint ./.",
+                       "yamllint ././",
+                       "yamllint src/.."):
             with self.subTest(broken=broken):
                 self.assertNotEqual(whole_tree_words(shlex.split(broken)), [])
 
