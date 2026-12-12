@@ -88,6 +88,8 @@ A stage missing a variable it needs stops before it opens a data file or asks a 
 
 Shadow libraries are never a source. A paywalled PDF comes from your own library login, downloaded by hand into `<search>/fulltext/inbox/` for `doxo inbox`.
 
+A PDF fetched from a source you did not choose is untrusted input. Read it with `python3 -I`, never plain `python3`: plain `python3` puts the current directory and the environment's packages on the path of the code that parses the file.
+
 ## Data traps
 
 `doxo <stage> --help` holds each stage's arguments and what it writes. These are the things it cannot say: what destroys data.
@@ -137,7 +139,7 @@ A **Search** is any folder in the `searches` folder whose name starts with `sear
 The **Searches** of a **Review** are the `search-*` folders that sit side by side in the `searches` folder, and they share one set of **Work** IDs ([ADR 0002](docs/adr/0002-one-id-space-across-searches.md)). So a folder of that name beside them is taken for a **Search**: put a scratch copy elsewhere, and copy all the **Search** folders into it. A scratch copy of one folder alone numbers **Works** as if the others did not exist.
 
 - `doxo dedupe`, `doxo snowball` and `doxo expand` give a **Work** another **Search** holds, in any of its files, the ID and the stored values it has there, and put the row into this **Search**'s file for screening. A new **Work** takes the next number no **Search** has used. The other **Searches**' files are only read.
-- A title alone finds another **Search**'s **Work** only where it is long, or short with the same year and no DOI or arXiv ID on either side, and only where no family name or, with no authors to compare, no year within one tells the two apart. A **Work** this misses gets a second ID: set `merged_into` on its row.
+- A title alone finds another **Search**'s **Work** only where it is long, or short with the same year and no DOI or arXiv ID on either side (short is 25 characters or fewer, counted on the title's words, lower case, joined by single spaces, so punctuation and accents do not count), and only where no family name or, with no authors to compare, no year within one tells the two apart. A **Work** this misses gets a second ID: set `merged_into` on its row.
 - A title screen or a seed list names such a **Work** by its whole ID, such as `E-0042`, which a bare number does not.
 - `hand.jsonl` is numbered by hand. Give a **Work** another **Search** holds that ID, and a new one an `H-####` that no **Search**'s files use.
 - Each **Search** has its own screens and its own `included.jsonl`. `doxo bibliography` and `doxo sync` read them all: a **Work** is included if any **Search** includes it, and its row comes from the earliest **Search** that does. To drop a **Work**, set `exc` in every **Shortlist** that has it. `doxo add` says when its screens and another **Search**'s **Shortlist** disagree on excluding a **Work**.

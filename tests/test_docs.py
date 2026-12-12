@@ -411,3 +411,21 @@ class LinksResolve(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadmeStatesTheShortTitleThreshold(unittest.TestCase):
+    """The number that tells a long title from a short one is in the README, and both sites keep to it.
+
+    `doxo.kept_rows` and `doxo.check` each hold the number, since the checker shares no code with the
+    stages (ADR 0001). The README names it, so a reader of doxo alone knows what `doxo check` accepts.
+    """
+
+    def test_the_readme_gives_the_threshold_the_code_uses(self):
+        from doxo import check, kept_rows
+        stated = int(re.search(r"(\d+) characters or fewer", README.read_text()).group(1))
+        for length, long_enough in ((stated, False), (stated + 1, True)):
+            title = "a" * length
+            with self.subTest(length=length):
+                self.assertEqual(bool(kept_rows.title_keys({"title": title})), long_enough)
+                years = [{"title": title, "year": y} for y in (2020, 2021)]
+                self.assertEqual(check.one_paper(years[:1], years[1:]), long_enough)
