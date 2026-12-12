@@ -414,10 +414,15 @@ class Kept:
         A row with a DOI and no arXiv ID, or the reverse, that no key finds is looked up when
         another file holds a key of the kind it lacks: lookup(its key) gives the sure keys of the
         same work that a source knows, and those are matched too. They are not written onto the row."""
+        merged = self._merged()
+        group = {}  # a row's ID -> the sure keys of it and of every row joined into it this run
         for row in self.created:
-            if row.get("merged_into"):  # joined to an earlier row of this file
+            keys = group.setdefault(first_of(merged, row["id"]), set())
+            keys.update(k for r in (row, *self.noted.get(row["id"], [])) for k in sure_keys(r))
+        for row in self.created:
+            if row["id"] not in group:  # joined into another row, whose group holds its keys
                 continue
-            keys = {k for r in (row, *self.noted.get(row["id"], [])) for k in sure_keys(r)}
+            keys = group[row["id"]]
             first = self._earliest_of_others(keys)
             lacking = {"doi", "arxiv"} - {k.split(":")[0] for k in keys}
             if first is None and len(lacking) == 1:

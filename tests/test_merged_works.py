@@ -557,6 +557,20 @@ class OneIdPerSearch(unittest.TestCase):
         self.assertEqual([(r["id"], r.get("merged_into")) for r in self.rows("works.jsonl")], [("W0001", "H-0001")])
         self.assertIn("W0001 is the same work as H-0001", printed)
 
+    def test_dedupe_matches_the_keys_of_every_row_the_run_joined_into_one_work(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "doi": "10.1/paper"}])
+        found = {"source": "openalex", "query": "Q1", "year": 2024, "authors": ["Qianqian Xie"], "abstract": "x",
+                 "openalex": "WSAME", "arxiv": None}
+        write(self.dir / "records.jsonl", [
+            {**found, "title": "Alpha: the first of two long titles for one work", "doi": None},
+            {**found, "title": "Beta: the second of two long titles for one work", "doi": "10.1/paper"}])
+
+        printed, code = run_doxo(["dedupe", self.SEARCH], self.review.root)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual([(r["id"], r.get("merged_into")) for r in self.rows("works.jsonl")],
+                         [("W0001", "H-0001"), ("W0002", "W0001")])
+
     def test_dedupe_looks_up_the_missing_key_of_a_new_work(self):
         write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "arxiv": "2402.12659"}])
         write(self.dir / "records.jsonl", [
