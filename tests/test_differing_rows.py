@@ -70,6 +70,13 @@ class Differing(unittest.TestCase):
 
         self.assertEqual(self.lines(), [])
 
+    def test_the_line_starts_with_the_works_first_id_whichever_row_speaks(self):
+        self.hold(preprint("W0002"), preprint("W0001", year=2024))
+        write(self.first / "works.jsonl", [{"id": "W0002", "title": "Title of W0002", "merged_into": "W0001"}])
+
+        self.assertEqual([l.split(":")[0] for l in self.lines()], ["W0001"])
+        self.assertIn("search-2026-12-10/included.jsonl speaks", self.lines()[0])
+
     def test_the_bibliography_stage_prints_the_line(self):
         self.hold(preprint("W0001"), preprint("W0001", year=2024))
 
