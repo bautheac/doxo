@@ -265,6 +265,24 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
                 self.assertTrue(text[:match.start()].endswith("Uploaded by "),
                                 f"{path.name} names {match.group()} as a stage")
 
+    def test_no_test_calls_inside_a_stage_module(self):
+        """The seam is the `doxo` command: no test imports a stage module to call its functions.
+
+        Spec #2's testing decision, and the rule two files still broke at the tip: they imported
+        `doxo.check.check` and `doxo.review.find` and checked a Review of their own making, so what they
+        proved was a Python function rather than the command a researcher runs and CI gates on. A test may
+        import `doxo.cli` for the stage list (tests/test_shared_modules.py does), which is reading what the
+        command offers, not running a stage past it.
+        """
+        for path in sorted((ROOT / "tests").glob("*.py")):
+            if path == OWN:  # this file names the modules it forbids, so it has to spell them out
+                continue
+            for line in path.read_text().splitlines():
+                named = re.match(r"\s*(?:from|import)\s+(doxo(?:\.\w+)+)", line)
+                if not named or named.group(1) == "doxo.cli":
+                    continue
+                self.fail(f"{path.name} imports {named.group(1)}: run the stage with run_doxo instead")
+
     def test_the_scripts_folder_holds_only_this_repository_s_tooling(self):
         """The stages left the scripts folder for good. What is there now is this repository's own tooling,
         and a stage script put back there fails this check by name."""

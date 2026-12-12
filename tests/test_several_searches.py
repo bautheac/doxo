@@ -5,8 +5,6 @@ folder, with the network faked.
 """
 import hashlib, json, pathlib, tempfile, unittest
 
-from doxo.check import check
-from doxo.review import find
 from fake_network import (DEFINITION, REVIEW_CONFIG, Library, Response, offline, review_toml,
                           run_doxo, work, write)
 
@@ -28,7 +26,6 @@ class Searches(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = pathlib.Path(tmp.name)
         (self.root / "doxo.toml").write_text(review_toml(REVIEW_CONFIG))
-        self.review = find(self.root)
         self.research = self.root / "docs/research"
         self.first = self.search("2026-12-10")
         self.second = self.search("2027-03-01")
@@ -367,6 +364,19 @@ class Screened(Searches):
     def sync(self, *options):
         return run_doxo(["sync", *options], self.root, self.library).printed
 
+    def checked(self):
+        """`doxo check` on this Review: the lines it printed, and the code it exited with.
+
+        The gate's whole contract, as the researcher and CI see it: one line per problem and exit 1, or one
+        line counting the included works and exit 0.
+        """
+        printed, code = run_doxo(["check"], self.root, serve=offline)
+        return printed.splitlines(), code
+
+    def assert_consistent(self, works):
+        """The check finds nothing wrong, and counts that many included works."""
+        self.assertEqual(self.checked(), ([f"search data consistent: {works} included works"], 0))
+
     def items(self):
         return {d["extra"].splitlines()[0][8:]: d for d in self.library.items.values() if "extra" in d}
 
@@ -379,7 +389,7 @@ class Bibliography(Screened):
 
         self.assertEqual([l for l in text.splitlines() if l.startswith("% W")],
                          ["% W0001 I1", "% W0002 I2", "% W0003 I1"])
-        self.assertEqual(check(self.review), ([], 3))
+        self.assert_consistent(3)
         self.assertEqual(text.splitlines()[:2], [
             "% Included set of the literature searches logged in docs/research/search-log-2026-12-10.md, "
             "docs/research/search-log-2027-03-01.md",
@@ -397,7 +407,7 @@ class Bibliography(Screened):
         self.run_second()
 
         self.assertIn("% W0002 I1\n", self.export())
-        self.assertEqual(check(self.review), ([], 3))
+        self.assert_consistent(3)
 
     def test_an_entry_made_by_hand_in_an_earlier_search_is_used(self):
         write(self.second / "included.jsonl", [work("W0009", doi=None)])
@@ -414,7 +424,7 @@ class Bibliography(Screened):
         self.export(self.first)
         self.run_second()
 
-        self.assertEqual(check(self.review)[0], ["references.bib: no entry for included work W0003"])
+        self.assertEqual(self.checked(), (["references.bib: no entry for included work W0003"], 1))
 
 
 class Clashes(Screened):
@@ -428,7 +438,9 @@ class Clashes(Screened):
     def test_the_data_check_reports_it(self):
         self.bib.write_text("")
 
-        self.assertIn("W0001 names different works in search-2026-12-10 and search-2027-03-01", check(self.review)[0])
+        lines, code = self.checked()
+        self.assertIn("W0001 names different works in search-2026-12-10 and search-2027-03-01", lines)
+        self.assertEqual(code, 1, "\n".join(lines))
 
     def test_neither_the_bibliography_nor_the_library_is_written(self):
         self.pdf(self.first, "W0001", 1)
@@ -475,14 +487,15 @@ class SharedTitleUnderOneId(Screened):
         self.assertFalse(self.bib.exists())
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
         self.bib.write_text("")
-        self.assertIn("H-0001 names different works in search-2026-12-10 and search-2027-03-01",
-                      check(self.review)[0])
+        lines, code = self.checked()
+        self.assertIn("H-0001 names different works in search-2026-12-10 and search-2027-03-01", lines)
+        self.assertEqual(code, 1, "\n".join(lines))
 
     def assert_one_work(self):
         run_doxo(["bibliography"], self.second, self.serve)
         run_doxo(["sync"], self.root, self.serve)
         self.assertEqual(list(self.items()), ["H-0001"])
-        self.assertEqual(check(self.review), ([], 1))
+        self.assert_consistent(1)
 
     def test_other_authors_make_two_works_of_a_short_title(self):
         self.hold("Introduction", second={"authors": ["Alan Turing"]})
@@ -563,7 +576,9 @@ class Duplicates(Screened):
         write(self.first / "included.jsonl", [work("W0001", title="By another name", doi="10.9/same")])
         self.bib.write_text("")
 
-        self.assertIn("included.jsonl: W0001, H-0001 share DOI 10.9/same", check(self.review)[0])
+        lines, code = self.checked()
+        self.assertIn("included.jsonl: W0001, H-0001 share DOI 10.9/same", lines)
+        self.assertEqual(code, 1, "\n".join(lines))
 
 
 class LibrarySync(Screened):
@@ -679,7 +694,7 @@ class ExcludedUnderItsFirstId(Screened):
         text = self.export()
 
         self.assertIn("% W0002 I1\n@book{W0002,\n  author = {Ada Lovelace}\n}\n", text)
-        self.assertEqual(check(self.review), ([], 1))
+        self.assert_consistent(1)
 
 
 class AccessRoutes(Screened):
