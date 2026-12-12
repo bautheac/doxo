@@ -18,7 +18,6 @@ marks two rows as one. For a work that only another search holds it is weaker st
 same_title_elsewhere asks more of it.
 `doxo check` does not use this (docs/adr/0001).
 """
-import glob
 import itertools
 import json
 import os
@@ -26,6 +25,7 @@ import re
 from typing import NamedTuple
 
 from doxo.safe_write import write_jsonl
+from doxo.search_files import STAGE_FILES, file_order, rows_with_ids, searches
 from doxo.work_identity import arxiv_in_doi, norm_doi, surnames, title_key, unversioned
 
 # What a work brings with it from another search. Counts and provenance are this run's own.
@@ -146,33 +146,6 @@ def first_of(merged, wid):
 def first_work(by_id, merged, wid):
     """The row of the work that wid was merged into, or wid's own if by_id lacks that one."""
     return by_id.get(first_of(merged, wid)) or by_id[wid]
-
-
-def searches(search):
-    """This search folder and the search-* folders beside it, in order of their names."""
-    here = os.path.abspath(search)
-    beside = glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "search-*", ""))
-    others = [p.rstrip(os.sep) for p in beside if p.rstrip(os.sep) != here]
-    return sorted([search, *others], key=lambda p: os.path.basename(os.path.abspath(p)))
-
-
-# The files of works in one search, in the order of the stages that write them.
-STAGE_FILES = ("works", "snowball-", "hand", "expand")
-
-
-def file_order(path):
-    """Sort key of a search's files, in the order of the stages that write them."""
-    name = os.path.basename(path)
-    return next((i for i, s in enumerate(STAGE_FILES) if name.startswith(s)), len(STAGE_FILES)), name
-
-
-def rows_with_ids(search):
-    """(file, row) for every row of the search's files that has an ID."""
-    for path in sorted(glob.glob(f"{glob.escape(search)}/*.jsonl"), key=file_order):
-        with open(path) as f:
-            for r in map(json.loads, f):
-                if r.get("id"):
-                    yield path, r
 
 
 def merged_ids(search):
