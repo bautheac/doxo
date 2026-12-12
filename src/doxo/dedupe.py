@@ -84,9 +84,13 @@ def main(argv):
                     "the reverse, that another file of the Search shares no key with is looked up in "
                     "Semantic Scholar for the one it lacks; the semantic_scholar_api_key variable is "
                     "sent too where it is set. Such a work is marked merged_into the earliest row it "
-                    "shares a DOI, arXiv ID or source ID with in the Search's other files.",
+                    "shares a DOI, arXiv ID or source ID with in the Search's other files. Each lookup "
+                    "answer is added to lookups.jsonl as it comes, even if a later request then stops "
+                    "the run, and a key answered is not asked again; a key Semantic Scholar did not "
+                    "hold is asked again only with --retry-not-held.",
     )
     search_name.add_argument(parser)
+    other_key.add_argument(parser)
     args = parser.parse_args(argv)
     D = find().search(args.search)
     recs = [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(D)}/records*.jsonl")) for l in open(p)]
@@ -184,7 +188,7 @@ def main(argv):
             works.note(w, r)
     for part in (p for g in new_groups for p in grouped(g, sure_keys)):  # two new works can be one
         works.join(sure(part))
-    works.link_to_other_files(lambda key: other_key.of(key, f"{D}/works.jsonl"))
+    works.link_to_other_files(other_key.Lookups(D, f"{D}/works.jsonl", args.retry_not_held))
     works.write()
     held = works.works()
     print(f"records {len(recs)} -> works {len(held)}, new {sum(w in held for w in new)}; "

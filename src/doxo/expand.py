@@ -66,9 +66,15 @@ def main(argv):
                     "values, and prints where the sources differ from them. A request that still fails "
                     "after retries stops the run before expand.jsonl is written. Asks with the "
                     "semantic_scholar_api_key and crossref_mailto variables, never prints a key, and "
-                    "stops before any request when one of them is missing.",
+                    "stops before any request when one of them is missing. A new row is marked merged_into "
+                    "the row of the Search's other files that shares a DOI, arXiv ID or source ID with "
+                    "it, and one with a DOI and no arXiv ID, or the reverse, is looked up in Semantic "
+                    "Scholar for the one it lacks. Each lookup answer is added to lookups.jsonl as it "
+                    "comes, even if a later request then stops the run, and a key answered is not asked "
+                    "again; a key Semantic Scholar did not hold is asked again only with --retry-not-held.",
     )
     search_name.add_argument(parser)
+    other_key.add_argument(parser)
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
     credentials.stop_if_missing(*ASKS_WITH)
@@ -192,7 +198,7 @@ def main(argv):
             rows.by_id[wid].update(one)
         else:
             rows.fill(rows.by_id[wid], one)
-    rows.link_to_other_files(lambda key: other_key.of(key, f"{D}/expand.jsonl"))
+    rows.link_to_other_files(other_key.Lookups(D, f"{D}/expand.jsonl", args.retry_not_held))
     rows.write()
     routes = {}
     for r, route in found:

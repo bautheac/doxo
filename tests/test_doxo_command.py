@@ -91,7 +91,7 @@ class Network(unittest.TestCase):
 
         self.assertEqual(code, 0, narrow)
         self.assertEqual(narrow, wide, "the help a run prints changed with the width of the terminal")
-        self.assertIn("usage: doxo snowball [-h] <search> <round> <seed file>", narrow,
+        self.assertIn("usage: doxo snowball [-h] [--retry-not-held] <search> <round> <seed file>", narrow,
                       "a run does not print at the width CI sees, where the usage line fits on one row")
 
     def test_the_width_a_run_prints_at_does_not_outlast_the_run(self):
