@@ -489,6 +489,19 @@ class HandEdits(Sync):
         self.assertEqual((item["itemType"], item["proceedingsTitle"]), ("conferencePaper", "Other journal"))
         self.assertIn("kept W0001 itemType", printed)
 
+    def test_a_kept_item_type_sync_never_writes_keeps_its_own_creators(self):
+        """Zotero refuses an `author` on a presentation, so adding the row's authors would lose the whole update."""
+        self.shortlist(work("W0001", authors=["A. Lovelace"], status="unres", code=""))
+        presenters = [{"creatorType": "presenter", "name": "A. Lovelace"}]
+        key = self.item("W0001", itemType="presentation", creators=presenters)
+
+        printed = self.sync()
+
+        item = self.library.items[key]
+        self.assertEqual((item["itemType"], item["creators"]), ("presentation", presenters))
+        self.assertEqual(item["extra"].splitlines()[1], "lit-status: unres")
+        self.assertIn("kept W0001 itemType", printed)
+
     def test_a_dry_run_lists_what_it_would_keep_and_writes_nothing(self):
         key = self.synced_once()
         self.edit(key, title="Tidied title")
