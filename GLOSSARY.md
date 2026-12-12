@@ -21,7 +21,7 @@ One paper, with a permanent ID, however it was found.
 _Avoid_: paper entry, item
 
 **First ID**:
-The lowest-numbered ID among those that name one **Work**: the ID the others are marked `merged_into`. Bibliography keys, PDF names and library items use it.
+The ID the others of one **Work** are marked `merged_into`, through any chain: in practice the lowest-numbered, but the mark decides. Bibliography keys, PDF names and library items use it.
 _Avoid_: canonical ID, main ID
 
 **Shortlist**:
