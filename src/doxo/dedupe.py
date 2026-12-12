@@ -4,17 +4,19 @@
 every source and query that found it). It fills missing arXiv metadata from the arXiv API. A rerun
 keeps every earlier row, its ID and its stored values, as `doxo.kept_rows` describes, and prints
 where the records differ from them. A request that still fails after retries stops the run before
-`works.jsonl` is written.
+`works.jsonl` is written. A new work another file of the Search already holds is marked merged_into
+that row (`Kept.link_to_other_files`); Semantic Scholar is asked only for the DOI or arXiv ID such a
+work lacks.
 """
 import argparse, glob, json, re
 
-from doxo import search_name
+from doxo import other_key, search_name
 from doxo.kept_rows import Kept, doi_keys, sure_keys, title_keys
 from doxo.review import find
 from doxo.source_fetch import require, stop_unwritten
 from doxo.work_identity import arxiv_in_doi, norm_doi, published, title_key, unversioned
 
-ASKS_WITH = ()  # the one thing this stage asks is arXiv, which needs no key
+ASKS_WITH = ()  # arXiv needs no key, and semantic_scholar_api_key is sent to Semantic Scholar only where set
 
 
 def keys(r):
@@ -78,7 +80,11 @@ def main(argv):
                     "and query that found it). Fills missing arXiv metadata from the arXiv API. A "
                     "rerun keeps every earlier row, its ID and its stored values, and prints where "
                     "the records differ from them. A request that still fails after retries stops "
-                    "the run before works.jsonl is written.",
+                    "the run before works.jsonl is written. A new work with a DOI and no arXiv ID, or "
+                    "the reverse, that another file of the Search shares no key with is looked up in "
+                    "Semantic Scholar for the one it lacks; the semantic_scholar_api_key variable is "
+                    "sent too where it is set. Such a work is marked merged_into the earliest row it "
+                    "shares a DOI, arXiv ID or source ID with in the Search's other files.",
     )
     search_name.add_argument(parser)
     args = parser.parse_args(argv)
@@ -178,6 +184,7 @@ def main(argv):
             works.note(w, r)
     for part in (p for g in new_groups for p in grouped(g, sure_keys)):  # two new works can be one
         works.join(sure(part))
+    works.link_to_other_files(lambda key: other_key.of(key, f"{D}/works.jsonl"))
     works.write()
     held = works.works()
     print(f"records {len(recs)} -> works {len(held)}, new {sum(w in held for w in new)}; "

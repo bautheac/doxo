@@ -20,7 +20,7 @@ Any request that still fails after retries stops the run before anything is writ
 """
 import argparse, glob, json, os, re
 
-from doxo import credentials, search_definition, search_name, shortlist
+from doxo import credentials, other_key, search_definition, search_name, shortlist
 from doxo.kept_rows import Kept, blank, first_work, merged_ids, sure_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, require, stop_unwritten
@@ -192,6 +192,7 @@ def main(argv):
             rows.by_id[wid].update(one)
         else:
             rows.fill(rows.by_id[wid], one)
+    rows.link_to_other_files(lambda key: other_key.of(key, f"{D}/expand.jsonl"))
     rows.write()
     routes = {}
     for r, route in found:

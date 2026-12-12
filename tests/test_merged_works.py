@@ -361,5 +361,249 @@ class Check(Merged):
                          (["included.jsonl: W0002 is included but is the same work as W0001, which is not"], 1))
 
 
+FINBEN = "FinBen: a holistic financial benchmark for large language models"
+FINBEN_ARXIV = "FinBen, as the preprint titled it"
+
+
+class OneIdPerSearch(unittest.TestCase):
+    """A stage that creates a row marks it merged_into the row another file of its Search already
+    holds for the same work: by DOI, arXiv ID or source ID, or by the key a lookup finds.
+
+    Each test runs the stage on a throwaway Review with the network faked. The Search has no
+    Semantic Scholar seeds, so `doxo expand` asks only what the test answers.
+    """
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+        definition = (self.dir / "search.toml").read_text()
+        (self.dir / "search.toml").write_text(definition.replace(
+            'semantic_scholar_seeds = ["W0035", "W0047", "W1141"]', "semantic_scholar_seeds = []"))
+        write(self.dir / "included.jsonl", [])
+        self.lookups = []  # what the stage asked Semantic Scholar for by DOI or arXiv ID
+
+    def rows(self, name):
+        return [json.loads(line) for line in (self.dir / name).read_text().splitlines()]
+
+    def expand_serving(self, recommended, known_to_s2=None, status=200):
+        """Run `doxo expand` where Semantic Scholar recommends `recommended` and, for a lookup, answers
+        `known_to_s2` ({"DOI:10.1/x": its answer}) or, if the work is not there, 404."""
+        def serve(request):
+            if request.url.endswith("api.crossref.org/works"):
+                return Response({"message": {"items": []}})
+            if request.url.endswith("/papers/"):
+                return Response({"recommendedPapers": recommended})
+            if "/graph/v1/paper/" in request.url:
+                key = request.url.split("/graph/v1/paper/")[1]
+                self.lookups.append(key)
+                if status != 200:
+                    return Response("down", status)
+                return Response(known_to_s2[key]) if key in (known_to_s2 or {}) else Response({}, 404)
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        return run_doxo(["expand", self.SEARCH], self.review.root, serve)
+
+    def paper(self, paper_id, title, **external):
+        return {"paperId": paper_id, "title": title, "year": 2024, "authors": [{"name": "Qianqian Xie"}],
+                "externalIds": external, "abstract": "", "venue": ""}
+
+    def test_a_source_id_another_file_holds_marks_the_new_row(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "s2": "abc123", "doi": None}])
+        hand = (self.dir / "hand.jsonl").read_bytes()
+
+        printed = self.expand_serving([self.paper("abc123", FINBEN_ARXIV)]).printed
+
+        self.assertEqual([(r["id"], r.get("merged_into")) for r in self.rows("expand.jsonl")], [("E-0001", "H-0001")])
+        self.assertIn("E-0001 is the same work as H-0001: both kept, E-0001 marked merged_into", printed)
+        self.assertEqual((self.dir / "hand.jsonl").read_bytes(), hand)
+        self.assertEqual(self.lookups, [])
+
+    def test_the_earlier_file_wins_then_the_lower_number(self):
+        write(self.dir / "works.jsonl", [{"id": "W0009", "title": "Another paper entirely", "s2": "abc123"}])
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "s2": "abc123"}])
+
+        self.expand_serving([self.paper("abc123", FINBEN_ARXIV)])
+
+        self.assertEqual(self.rows("expand.jsonl")[0]["merged_into"], "W0009")
+
+    def test_an_arxiv_doi_is_the_arxiv_id(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": FINBEN, "doi": "10.48550/arxiv.2402.12659"}])
+        works = (self.dir / "works.jsonl").read_bytes()
+
+        self.expand_serving([self.paper("s2new", FINBEN_ARXIV, ArXiv="2402.12659")])
+
+        self.assertEqual([r.get("merged_into") for r in self.rows("expand.jsonl")], ["W0001"])
+        self.assertEqual((self.dir / "works.jsonl").read_bytes(), works)
+
+    def test_an_arxiv_id_is_the_arxiv_doi_of_the_other_row(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": FINBEN, "arxiv": "2402.12659v2"}])
+
+        self.expand_serving([self.paper("s2new", FINBEN_ARXIV, DOI="10.48550/arXiv.2402.12659")])
+
+        self.assertEqual([r.get("merged_into") for r in self.rows("expand.jsonl")], ["W0001"])
+
+    def test_a_row_of_another_work_is_not_marked(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "s2": "abc123", "doi": "10.1/a"}])
+
+        self.expand_serving([self.paper("other", "A paper about something else altogether", DOI="10.1/b")])
+
+        self.assertNotIn("merged_into", self.rows("expand.jsonl")[0])
+
+    def test_a_lookup_finds_the_doi_of_a_row_that_has_only_an_arxiv_id(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": FINBEN, "doi": "10.52202/079017-3033"}])
+        works = (self.dir / "works.jsonl").read_bytes()
+        found = {"ARXIV:2402.12659": {"paperId": "s2new", "externalIds": {"DOI": "10.52202/079017-3033",
+                                                                         "ArXiv": "2402.12659"}}}
+
+        printed = self.expand_serving([self.paper("s2new", FINBEN_ARXIV, ArXiv="2402.12659")], found).printed
+
+        (row,) = self.rows("expand.jsonl")
+        self.assertEqual(row["merged_into"], "W0001")
+        self.assertIsNone(row["doi"], "the row keeps its own fields: the found DOI is not written onto it")
+        self.assertIn("E-0001 is the same work as W0001", printed)
+        self.assertEqual(self.lookups, ["ARXIV:2402.12659"])
+        self.assertEqual((self.dir / "works.jsonl").read_bytes(), works)
+
+    def test_a_lookup_finds_the_arxiv_id_of_a_row_that_has_only_a_doi(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN_ARXIV, "arxiv": "2402.12659"}])
+        found = {"DOI:10.52202/079017-3033": {"paperId": "s2new", "externalIds": {"ArXiv": "2402.12659"}}}
+
+        self.expand_serving([self.paper("s2new", FINBEN, DOI="10.52202/079017-3033")], found)
+
+        (row,) = self.rows("expand.jsonl")
+        self.assertEqual(row["merged_into"], "H-0001")
+        self.assertIsNone(row["arxiv"])
+        self.assertEqual(self.lookups, ["DOI:10.52202/079017-3033"])
+
+    def test_a_work_semantic_scholar_does_not_know_is_not_marked(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": FINBEN, "doi": "10.52202/079017-3033"}])
+
+        self.expand_serving([self.paper("s2new", FINBEN_ARXIV, ArXiv="2402.12659")])
+
+        self.assertEqual(self.lookups, ["ARXIV:2402.12659"])
+        self.assertNotIn("merged_into", self.rows("expand.jsonl")[0])
+
+    def test_no_lookup_where_no_other_row_holds_the_missing_kind_of_key(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": FINBEN, "arxiv": "2401.00001"}])
+
+        self.expand_serving([self.paper("s2new", FINBEN_ARXIV, ArXiv="2402.12659")])
+
+        self.assertEqual(self.lookups, [])
+
+    def test_no_lookup_for_a_row_with_both_keys(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": FINBEN, "doi": "10.1/a"}])
+
+        self.expand_serving([self.paper("s2new", FINBEN_ARXIV, ArXiv="2402.12659", DOI="10.1/b")])
+
+        self.assertEqual(self.lookups, [])
+
+    def test_a_lookup_that_still_fails_stops_the_stage_with_nothing_written(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": FINBEN, "doi": "10.52202/079017-3033"}])
+        expand = self.dir / "expand.jsonl"
+        write(expand, [{"id": "E-0001", "title": "Kept", "doi": "10.1/kept", "via": []}])
+        before = expand.read_bytes()
+
+        printed, code = self.expand_serving([self.paper("s2new", FINBEN_ARXIV, ArXiv="2402.12659")], status=503)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("Semantic Scholar failed: HTTP 503", printed)
+        self.assertIn("expand.jsonl not written", printed)
+        self.assertEqual(expand.read_bytes(), before)
+
+    def test_a_rerun_changes_nothing(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": FINBEN, "doi": "10.52202/079017-3033"}])
+        found = {"ARXIV:2402.12659": {"paperId": "s2new", "externalIds": {"DOI": "10.52202/079017-3033"}}}
+        recommended = [self.paper("s2new", FINBEN_ARXIV, ArXiv="2402.12659")]
+        self.expand_serving(recommended, found)
+        stored = {p.name: p.read_bytes() for p in self.dir.glob("*.jsonl")}
+        self.lookups.clear()
+
+        printed = self.expand_serving(recommended, found).printed
+
+        self.assertEqual({p.name: p.read_bytes() for p in self.dir.glob("*.jsonl")}, stored)
+        self.assertEqual(self.lookups, [], "a row that exists is never looked up")
+        self.assertNotIn("is the same work as", printed)
+
+    def test_a_row_that_exists_never_gets_merged_into_from_this_rule(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "s2": "abc123"}])
+        write(self.dir / "expand.jsonl", [{"id": "E-0001", "title": FINBEN_ARXIV, "s2": "abc123", "via": []}])
+
+        self.expand_serving([self.paper("abc123", FINBEN_ARXIV)])
+
+        self.assertEqual([r["id"] for r in self.rows("expand.jsonl")], ["E-0001"])
+        self.assertNotIn("merged_into", self.rows("expand.jsonl")[0])
+
+    def test_a_merged_into_set_by_hand_is_kept(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "s2": "abc123"},
+                                        {"id": "H-0002", "title": "Another", "s2": "zzz"}])
+        write(self.dir / "expand.jsonl", [{"id": "E-0001", "title": FINBEN_ARXIV, "s2": "abc123",
+                                           "merged_into": "H-0002", "via": []}])
+
+        self.expand_serving([self.paper("abc123", FINBEN_ARXIV)])
+
+        self.assertEqual(self.rows("expand.jsonl")[0]["merged_into"], "H-0002")
+
+    def test_dedupe_marks_a_new_work_that_a_hand_row_holds(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "doi": "10.1/finben"}])
+        write(self.dir / "records.jsonl", [
+            {"source": "openalex", "query": "Q1", "title": FINBEN_ARXIV, "doi": "10.1/FinBen", "arxiv": None,
+             "year": 2024, "authors": ["Qianqian Xie"], "abstract": "x"}])
+
+        printed, code = run_doxo(["dedupe", self.SEARCH], self.review.root)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual([(r["id"], r.get("merged_into")) for r in self.rows("works.jsonl")], [("W0001", "H-0001")])
+        self.assertIn("W0001 is the same work as H-0001", printed)
+
+    def test_dedupe_looks_up_the_missing_key_of_a_new_work(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "arxiv": "2402.12659"}])
+        write(self.dir / "records.jsonl", [
+            {"source": "openalex", "query": "Q1", "title": FINBEN_ARXIV, "doi": "10.52202/079017-3033",
+             "arxiv": None, "year": 2024, "authors": ["Qianqian Xie"], "abstract": "x"}])
+
+        def serve(request):
+            self.lookups.append(request.url.split("/graph/v1/paper/")[1])
+            return Response({"paperId": "p", "externalIds": {"ArXiv": "2402.12659"}})
+
+        run_doxo(["dedupe", self.SEARCH], self.review.root, serve)
+
+        self.assertEqual(self.lookups, ["DOI:10.52202/079017-3033"])
+        self.assertEqual([r.get("merged_into") for r in self.rows("works.jsonl")], ["H-0001"])
+
+    def test_dedupe_stops_with_nothing_written_when_a_lookup_fails(self):
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "arxiv": "2402.12659"}])
+        write(self.dir / "records.jsonl", [
+            {"source": "openalex", "query": "Q1", "title": FINBEN_ARXIV, "doi": "10.52202/079017-3033",
+             "arxiv": None, "year": 2024, "authors": ["Qianqian Xie"], "abstract": "x"}])
+
+        printed, code = run_doxo(["dedupe", self.SEARCH], self.review.root, lambda request: Response("down", 500))
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("works.jsonl not written", printed)
+        self.assertFalse((self.dir / "works.jsonl").exists())
+
+    def test_snowball_marks_a_new_candidate_that_a_hand_row_holds(self):
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED"}])
+        write(self.dir / "hand.jsonl", [{"id": "H-0001", "title": FINBEN, "openalex": "WCAND"}])
+        (self.dir / "seeds-1.txt").write_text("W0001\n")
+
+        def serve(request):
+            if request.params.get("select") == "referenced_works":
+                return Response({"referenced_works": ["https://openalex.org/WCAND"]})
+            if "cites" in request.params.get("filter", ""):
+                return Response({"results": [], "meta": {}})
+            return Response({"results": [{"id": "https://openalex.org/WCAND", "title": FINBEN_ARXIV,
+                                          "publication_year": 2024, "doi": None, "authorships": []}]})
+
+        printed, code = run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")],
+                                 self.review.root, serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual([(r["id"], r.get("merged_into")) for r in self.rows("snowball-1.jsonl")],
+                         [("S1-0001", "H-0001")])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,8 +8,9 @@ work, both stay and the later is marked "merged_into" the first.
 The searches in the folders beside this one share its IDs (docs/adr/0002). A work that
 only another search holds comes into this file under the ID it has there, with what is
 stored of it there, and a new work takes the next number that no search has used. The
-files of other searches are only read. Nothing here gives a work the ID it has in another
-file of the same search: there one work can get two IDs, which falls short of ADR 0002.
+files of other searches are only read. Within one search, a work that another of its files
+holds gets a second ID, and link_to_other_files marks the new row merged_into the earlier
+one, so that the two IDs name one work.
 
 A DOI, arXiv ID or source ID is evidence that two descriptions are one work. A title is
 weak evidence: it finds a row only where no identifier both carry differs, and it never
@@ -155,11 +156,14 @@ def searches(search):
     return sorted([search, *others], key=lambda p: os.path.basename(os.path.abspath(p)))
 
 
+# The files of works in one search, in the order of the stages that write them.
+STAGE_FILES = ("works", "snowball-", "hand", "expand")
+
+
 def file_order(path):
     """Sort key of a search's files, in the order of the stages that write them."""
     name = os.path.basename(path)
-    stages = ("works", "snowball-", "hand", "expand")
-    return next((i for i, s in enumerate(stages) if name.startswith(s)), len(stages)), name
+    return next((i for i, s in enumerate(STAGE_FILES) if name.startswith(s)), len(STAGE_FILES)), name
 
 
 def rows_with_ids(search):
@@ -255,6 +259,7 @@ class Kept:
         self.noted = {}  # row ID -> the records this run has put in it
         self.titled_here = {}  # title -> the rows of held_here that have it
         self.moved = dict.fromkeys(COUNTS, 0)
+        self.created = []  # the rows this run gave a new ID
         if os.path.exists(path):
             with open(path) as f:
                 for line in f:
@@ -262,9 +267,19 @@ class Kept:
         search = os.path.dirname(os.path.abspath(path))
         self.name = os.path.basename(search)
         self.elsewhere = Elsewhere(search)
+        self.others = self._others(search)
         ours = re.compile(re.escape(id_form.split("{")[0]) + r"\d+")
         self.last = max((number(i) for i in {*self.by_id, *self.elsewhere.ids} if ours.fullmatch(i)), default=0)
         self._bring(held_here)
+
+    def _others(self, search):
+        """{sure key: [(file_order, ID)] over the rows of this search's other files of works}"""
+        keyed = {}
+        for path, r in rows_with_ids(search):
+            if os.path.abspath(path) != os.path.abspath(self.path) and file_order(path)[0] < len(STAGE_FILES):
+                for key in sure_keys(r):
+                    keyed.setdefault(key, []).append((file_order(path), r["id"]))
+        return keyed
 
     def _bring(self, held_here):
         """Make the other searches' works findable here."""
@@ -373,17 +388,49 @@ class Kept:
             if row.get("merged_into"):  # marked by hand as a work of another file
                 continue
             self._join_rows(row)
-            row["merged_into"] = first["id"]
+            self._mark(row, first["id"])
             self._add_provenance(first, row.get(self.provenance))
-            print(f"{row['id']} is the same work as {first['id']}: both kept, {row['id']} marked merged_into")
         return first
+
+    @staticmethod
+    def _mark(row, first):
+        row["merged_into"] = first
+        print(f"{row['id']} is the same work as {first}: both kept, {row['id']} marked merged_into")
 
     def new(self, row):
         """Hold row under the next free number, and give it that ID."""
         self.last += 1
         row["id"] = self.id_form.format(self.last)
         self._hold(row)
+        self.created.append(row)
         return row
+
+    def link_to_other_files(self, lookup):
+        """Mark each row this run created merged_into the row of the search's other files that
+        shares a DOI, arXiv ID or source ID with it or with a record noted of it: the earliest
+        file's, then the lowest number. Only merged_into is set, and only on a row created in
+        this run, so a rerun, which finds its rows by their keys, changes nothing.
+
+        A row with a DOI and no arXiv ID, or the reverse, that no key finds is looked up when
+        another file holds a key of the kind it lacks: lookup(its key) gives the sure keys of the
+        same work that a source knows, and those are matched too. They are not written onto the row."""
+        for row in self.created:
+            if row.get("merged_into"):  # joined to an earlier row of this file
+                continue
+            keys = {k for r in (row, *self.noted.get(row["id"], [])) for k in sure_keys(r)}
+            first = self._earliest_of_others(keys)
+            lacking = {"doi", "arxiv"} - {k.split(":")[0] for k in keys}
+            if first is None and len(lacking) == 1:
+                (kind,) = lacking
+                if any(k.startswith(f"{kind}:") for k in self.others):
+                    first = self._earliest_of_others(
+                        {k for have in sorted(keys) if have.split(":")[0] in ("doi", "arxiv") for k in lookup(have)})
+            if first:
+                self._mark(row, first)
+
+    def _earliest_of_others(self, keys):
+        held = [h for k in keys for h in self.others.get(k, [])]
+        return min(held)[1] if held else None
 
     def _add_provenance(self, row, found):
         held = row.get(self.provenance) or []
