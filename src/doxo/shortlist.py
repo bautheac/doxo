@@ -12,7 +12,7 @@ import os
 import sys
 from typing import NamedTuple
 
-from doxo.kept_rows import RANK, clash, first_of, merged_ids
+from doxo.kept_rows import RANK, clash
 from doxo.safe_write import jsonl, write_jsonl, write_text
 from doxo.search_files import rows_with_ids, searches
 from doxo.work_identity import arxiv_in_doi, norm_doi
@@ -153,11 +153,11 @@ def differences(search):
     venue. across_searches() exports only the row that speaks, so a repair made in another is
     lost; the line starts with the work's first ID, the bibliography key, and names the files, the
     fields and the file that speaks. Empty for one search."""
-    merged, rows = merged_ids(search), {}
+    work_ids, rows = WorkIds.of(search), {}
     for s in searches(search):
         if os.path.exists(path(s)):
             for w in one_per_work(s):
-                rows.setdefault(first_of(merged, w["id"]), []).append((s, w))
+                rows.setdefault(work_ids.first(w["id"]), []).append((s, w))
     lines = []
     for first, held in rows.items():
         speaker = max(held, key=lambda sw: RANK[sw[1]["status"]])  # the earliest of the highest status
@@ -173,12 +173,12 @@ def differences(search):
 def descriptions(search):
     """{ID of a row of one_per_work: that row, then every other that any search holds of its work}.
     A work merged from several may be known by any of their titles."""
-    merged, held = merged_ids(search), {}
+    work_ids, held = WorkIds.of(search), {}
     for s in searches(search):
         for _, r in rows_with_ids(s):
             if r.get("title"):
-                held.setdefault(first_of(merged, r["id"]), []).append(r)
-    return {w["id"]: [w, *(r for r in held.get(first_of(merged, w["id"]), []) if r != w)]
+                held.setdefault(work_ids.first(r["id"]), []).append(r)
+    return {w["id"]: [w, *(r for r in held.get(work_ids.first(w["id"]), []) if r != w)]
             for w in one_per_work(search)}
 
 
@@ -230,18 +230,17 @@ def needs_library_access(w):
 
 def new_copy_path(search, wid):
     """Where to file a PDF newly got for the work of wid: under its first ID."""
-    return pdf_path(search, first_of(merged_ids(search), wid))
+    return pdf_path(search, WorkIds.of(search).first(wid))
 
 
 def copies(search, works=None):
     """{ID of a row of works (one_per_work if none are given): the PDF held of its work, under
     that ID or one merged with it, in this search or else another}."""
-    merged, held = merged_ids(search), {}
+    ids, held = WorkIds.of(search), {}
     folders = [search, *(s for s in searches(search) if s != search)]
     for w in one_per_work(search) if works is None else works:
-        first = first_of(merged, w["id"])
-        ids = [w["id"], first, *(i for i, into in merged.items() if into == first)]
-        pdf = next((p for p in (pdf_path(s, i) for s in folders for i in ids) if os.path.exists(p)), None)
+        pdf = next((p for p in (pdf_path(s, i) for s in folders for i in ids.ids_of(w["id"]))
+                    if os.path.exists(p)), None)
         if pdf:
             held[w["id"]] = pdf
     return held
@@ -250,7 +249,7 @@ def copies(search, works=None):
 def needing_copy(search):
     """The works on this search's shortlist that, judged on every search's, need library
     access and of which no PDF is held."""
-    held, merged = copies(search), merged_ids(search)
-    overall = {first_of(merged, w["id"]): w for w in across_searches(search).works}
+    held, work_ids = copies(search), WorkIds.of(search)
+    overall = {work_ids.first(w["id"]): w for w in across_searches(search).works}
     return [w for w in one_per_work(search)
-            if w["id"] not in held and needs_library_access(overall[first_of(merged, w["id"])])]
+            if w["id"] not in held and needs_library_access(overall[work_ids.first(w["id"])])]
