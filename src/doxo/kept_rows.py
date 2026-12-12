@@ -299,7 +299,7 @@ class Kept:
     def differs(self, work, records):
         """Whether work and records both carry some kind of identifier and share no value of it."""
         work_ids = WorkIds(self._merged())
-        ids = {work["id"], *(i for i in work_ids.marks if work_ids.first(i) == work["id"])}
+        ids = set(work_ids.ids_of(work["id"]))
         held = [r for wid in ids for r in (self.by_id[wid], *self.noted.get(wid, []))]
         return identifiers_differ(held, records)
 
