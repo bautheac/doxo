@@ -49,12 +49,17 @@ def whole_tree_words(words):
     found = [w for w in words if "**" in w or w == "*" or not w.startswith("-") and not below_root(w, folder=False)]
     if "find" in words:
         found.append("find")
-    ruff = [i for i, w in enumerate(words) if w.split("@")[0] == "ruff"]
-    sub = [j for j in range(ruff[0] + 1, len(words)) if not words[j].startswith("-")][:1] if ruff else []
-    if sub and words[sub[0]] == "check":  # behind any launcher, environment assignment or global option
-        after = words[sub[0] + 1:]  # with no folder named, ruff takes the root
-        folders = after[after.index("--select") + 2:] if "--select" in after else []
-        if not folders or not all(below_root(f) for f in folders):
+    if any(w.split("@")[0] == "ruff" for w in words):
+        # Whatever options come first, and however many take values, ruff lints the trailing folders,
+        # and with none it takes the root. So a ruff command must end in folders that exist below it, after
+        # a word that is not an option, since an option's value can look like a folder.
+        trailing = []
+        for w in reversed(words):
+            if w.startswith("-") or not below_root(w):
+                break
+            trailing.append(w)
+        before = words[len(words) - len(trailing) - 1] if trailing else ""
+        if "check" not in words or not trailing or before.startswith("-"):  # `--exclude src` names no path
             found.append("ruff without named folders")
     return found
 
@@ -71,6 +76,9 @@ class TheGateIsPathScoped(unittest.TestCase):
                        "cd src; yamllint .",
                        "uvx ruff@0.17.7 --isolated check --select E9,F",
                        "uvx ruff@0.17.7 --isolated check --select E9,F .",
+                       "uvx ruff@0.17.7 --config pyproject.toml check",
+                       "uvx ruff@0.17.7 --config pyproject.toml check --select E9,F",
+                       "uvx ruff@0.17.7 check --select E9,F --exclude src",
                        "uvx ruff@0.17.7 check --no-cache --isolated --select E9,F",
                        "uvx ruff@0.17.7 check --select E9,F src ./",
                        "uvx ruff@0.17.7 check --select E9,F nope",
