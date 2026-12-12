@@ -156,19 +156,20 @@ COMPARED = {
 def differences(search):
     """One line for each work whose rows differ, across searches, in title, authors, year, DOI or
     venue. across_searches() exports only the row that speaks, so a repair made in another is
-    lost; the line names the files, the fields and the file that speaks. Empty for one search."""
+    lost; the line starts with the work's first ID, the bibliography key, and names the files, the
+    fields and the file that speaks. Empty for one search."""
     merged, rows = merged_ids(search), {}
     for s in searches(search):
         if os.path.exists(path(s)):
             for w in one_per_work(s):
                 rows.setdefault(first_of(merged, w["id"]), []).append((s, w))
     lines = []
-    for held in rows.values():
+    for first, held in rows.items():
         speaker = max(held, key=lambda sw: RANK[sw[1]["status"]])  # the earliest of the highest status
         differing = [f for f, read in COMPARED.items() if len({read(w.get(f)) or None for _, w in held}) > 1]
         if differing:
             files = ", ".join(f"{os.path.basename(s)}/included.jsonl ({w['id']})" for s, w in held)
-            lines.append(f"{speaker[1]['id']}: rows differ in {', '.join(differing)} ({files}); "
+            lines.append(f"{first}: rows differ in {', '.join(differing)} ({files}); "
                          f"{os.path.basename(speaker[0])}/included.jsonl speaks, so a repair goes there, "
                          "or the others agree with it")
     return lines

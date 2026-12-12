@@ -24,8 +24,9 @@ For every `search-*` folder of the Review and the bibliography the config names:
     be equal, and no two DOIs or two arXiv IDs
   - the bibliography holds exactly the included works of every search, with the inclusion
     codes of the earliest search that includes each
-  - under each marker line there is one entry, keyed to that work, with the same
-    first author as included.jsonl
+  - the bibliography keys each work by its first ID, the one merged_into leads to, whichever row
+    speaks. Under each marker line there is one entry, keyed to that ID, with the same first
+    author as included.jsonl
   - every ID in a screening or seed file has a record in its search. An excluded hand-search hit
     may instead carry its title and arXiv ID on the decision line
 
@@ -229,7 +230,6 @@ def check(review):
             for b in ids[i + 1:]:
                 if frozenset((first(into, a), first(into, b))) not in apart:
                     problems.append(f"included.jsonl: {a}, {b} share a title")
-    included = {w["id"]: w for w in included.values()}
 
     if not review.bibliography.is_file():
         # A Review with included works and no bibliography is a run short, not a file to open: one line

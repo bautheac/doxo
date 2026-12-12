@@ -243,6 +243,36 @@ class LibrarySync(Merged):
 
         self.assertEqual([d["extra"].splitlines()[0] for d in library.items.values()], ["lit-id: W0001"])
 
+    def test_a_work_listed_only_under_its_later_id_is_created_and_followed_under_the_first(self):
+        self.shortlist(later(access_route="none found"))
+        library = Library()
+
+        self.sync(library)
+        self.shortlist({**later(access_route="none found"), "title": "Retitled by the second run"})
+        printed = self.sync(library)
+
+        self.assertEqual([(d["extra"].splitlines()[0], d["title"]) for d in library.items.values()],
+                         [("lit-id: W0001", "Retitled by the second run")])
+        self.assertNotIn("unknown lit-id", printed)
+
+    def test_an_item_under_an_id_no_shortlist_holds_gets_no_pdf_when_the_work_is_on_two_searches(self):
+        write(self.dir / "works.jsonl", [
+            {"id": "W0001", "title": TITLE, "doi": "10.1/w0001", "arxiv": None, "authors": ["Ada Lovelace"]},
+            {"id": "W0002", "title": OTHER, "doi": "10.1/w0002", "arxiv": None, "authors": ["Ada Lovelace"],
+             "merged_into": "W0001"},
+            {"id": "W0003", "title": "An older record", "doi": None, "arxiv": None, "merged_into": "W0001"}])
+        self.shortlist(first(access_route="none found"))
+        self.pdf("W0001", TITLE)
+        library = self.item(Library(), "W0003")
+        review = throwaway_review(self, self.dir.name, "search-other", collection="Test")
+        shutil.copytree(str(self.dir), str(review.search(self.dir.name)), dirs_exist_ok=True)
+        write(review.search("search-other") / "included.jsonl", [later(access_route="none found")])
+
+        printed = run_doxo(["sync"], review.root, library).printed
+
+        self.assertIn("unknown lit-id W0003: item left as is", printed)
+        self.assertEqual([d["filename"] for d in library.items.values() if d.get("md5")], [])
+
     def test_a_work_the_library_holds_under_the_later_id_is_not_added_again(self):
         self.shortlist(first(access_route="none found"), later(access_route="none found"))
         library = self.item(Library(), "W0002")
@@ -353,7 +383,7 @@ class Check(Merged):
                          (["references.bib: W0002 is not an included work"], 1))
 
     def test_a_later_row_without_a_first_still_counts(self):
-        self.assertEqual(self.checked(later(), marked=("W0002",)),
+        self.assertEqual(self.checked(later(), marked=("W0001",)),
                          (["search data consistent: 1 included works"], 0))
 
     def test_two_judgements_of_one_work_are_reported(self):

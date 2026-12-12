@@ -38,7 +38,7 @@ new value of each field it would change, shortened.
 Where two works are marked as one (merged_into), only one is a target, and neither a second item for it
 nor a change to the later one's item is made. Where several Searches have such a work, the one item it
 has in the library follows the row that speaks for it across them, tags and PDF included, and keeps its
-own lit-id. An item whose lit-id is on no Search's Shortlist (a record since merged or removed) is
+own lit-id. A new item takes the work's first ID as its lit-id, the key the bibliography uses. An item whose lit-id is on no Search's Shortlist (a record since merged or removed) is
 reported and left untouched.
 
 Asks the library with the altero_api_url, altero_api_key and altero_user_id variables, never prints a
@@ -299,10 +299,12 @@ def items_followed(have, combined, merged):
         if w["id"] in combined.shared:
             # One item: under the speaking row's ID, else the first ID, else another of the work's.
             first = first_of(merged, w["id"])
-            mine = [i for i in have if i in combined.by_id and first_of(merged, i) == first]
+            mine = [i for i in have if first_of(merged, i) == first and (i in combined.by_id or i == first)]
             lid = min(mine, key=lambda i: (i != w["id"], i != first, i), default=None)
         else:
-            lid = w["id"] if w["id"] in have else None
+            first = first_of(merged, w["id"])
+            # A first ID that no Shortlist holds is still the lit-id of the item made for the work.
+            lid = w["id"] if w["id"] in have else first if first not in combined.by_id and first in have else None
         if lid:
             followed[lid] = w
     return followed
@@ -318,6 +320,7 @@ class Change(NamedTuple):
 class New(NamedTuple):
     work: dict
     reason: str  # why it is a target
+    lid: str  # lit-id of its item: the work's first ID, as the bibliography keys it
 
 
 class Upload(NamedTuple):
@@ -367,10 +370,11 @@ def plan(altero, d, name, overwrite=False):
     followed = items_followed(have, combined, merged)
     changes, kept = [], []
     for lid, i in have.items():
-        if lid not in by_id:
+        rows = [by_id[lid]] if lid in by_id else [w for r, w in by_id.items() if first_of(merged, r) == lid]
+        if not rows:
             print(f"unknown lit-id {lid}: item left as is")
         elif lid not in followed:
-            print(f"{'excluded' if shortlist.excluded(by_id[lid]) else 'merged'} work {lid}: item left as is")
+            print(f"{'excluded' if shortlist.excluded(rows[0]) else 'merged'} work {lid}: item left as is")
         else:
             w = followed[lid]
             # A work that only one search has is not retagged: that tag may have been removed by hand.
@@ -386,7 +390,7 @@ def plan(altero, d, name, overwrite=False):
     for w, reason in targets:
         other = in_library.get(first_of(merged, w["id"]))
         if other is None:
-            new.append(New(w, reason))
+            new.append(New(w, reason, first_of(merged, w["id"])))
         elif w["id"] not in have:
             print(f"{w['id']} not added: the library holds it as {other}")
 
@@ -407,7 +411,7 @@ def plan(altero, d, name, overwrite=False):
             print(f"{lid}: no PDF added, it has one this script did not make")
             continue
         uploads.append(Upload(lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
-    uploads += [Upload(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
+    uploads += [Upload(lid, None, held[w["id"]], None) for w, _, lid in new if w["id"] in held]
 
     return Plan(coll, tags, changes, new, uploads, kept, f"targets={len(targets)} already={len(have)} new={len(new)}")
 
@@ -446,8 +450,8 @@ def preview(todo, name):
         for f in fields:
             print(f"  {f}: {old_and_new(shown(f, item['data'].get(f, '')), shown(f, data.get(f, '')))}")
     say_kept(todo, "would keep")
-    for w, reason in todo.new:
-        print(f"would create {w['id']} ({reason}, {item_type(w)}): {w.get('title') or ''}")
+    for w, reason, lid in todo.new:
+        print(f"would create {lid} ({reason}, {item_type(w)}): {w.get('title') or ''}")
     for lid, _, pdf, resume in todo.uploads:
         print(f"would {'resume the upload of' if resume else 'attach'} {os.path.basename(pdf)} to {lid}")
     print(todo.summary)
@@ -476,13 +480,13 @@ def send(altero, todo, name):
     for i in range(0, len(todo.new), 50):
         batch = todo.new[i : i + 50]
         res = altero.call("POST", "/items",
-                          [to_item(w, coll, todo.tags[w["id"]], reason) for w, reason in batch])
+                          [to_item({**w, "id": lid}, coll, todo.tags[w["id"]], reason) for w, reason, lid in batch])
         for n, why in res.get("failed", {}).items():
-            lid = batch[int(n)].work["id"]
+            lid = batch[int(n)].lid
             left_out = "".join(f"; {os.path.basename(u.pdf)} not attached" for u in todo.uploads if u.lid == lid)
             print(f"not created {lid}: {why.get('code')} {why.get('message')}{left_out}")
         for n, item in res.get("successful", {}).items():
-            created[batch[int(n)].work["id"]] = item["key"]
+            created[batch[int(n)].lid] = item["key"]
         print("posted", len(res.get("successful", {})), "items")
     print(todo.summary)
 
