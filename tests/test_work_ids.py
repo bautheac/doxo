@@ -134,5 +134,36 @@ class RowsGivenDirectly(unittest.TestCase):
         self.assertEqual([r["id"] for r in kept], ["W0003", "W0001"])
 
 
+class EveryIdOfTheWork(unittest.TestCase):
+    """ids_of(wid) answers with every ID that names the Work of wid, in the order to try them."""
+
+    def test_an_id_no_mark_names_and_that_no_mark_points_at_gives_only_itself(self):
+        ids = WorkIds({"W0002": "W0001"})
+
+        self.assertEqual(ids.ids_of("W0007"), ["W0007"])
+        self.assertEqual(WorkIds({}).ids_of("W0007"), ["W0007"])
+
+    def test_a_merged_id_leads_then_names_its_first_id_and_the_other_ids_once(self):
+        """W0002 and W0003 were merged into W0001, and W0004 into W0003, so all four IDs name one
+        Work. Asked with W0002, the list leads with it, then its First ID. W0002 is itself one of the
+        IDs whose First ID is W0001, so the tail names it again: the whole list holds each once."""
+        ids = WorkIds({"W0002": "W0001", "W0003": "W0001", "W0004": "W0003"})
+
+        self.assertEqual(ids.ids_of("W0002"), ["W0002", "W0001", "W0003", "W0004"])
+
+    def test_asking_with_the_first_id_names_it_once_and_first(self):
+        ids = WorkIds({"W0002": "W0001", "W0003": "W0001"})
+
+        self.assertEqual(ids.ids_of("W0001"), ["W0001", "W0002", "W0003"])
+
+    def test_the_other_ids_come_in_the_order_the_marks_were_read(self):
+        """The order is what a caller tries first, so it is the reading order of the marks: the
+        numbers are not sorted, and an ID merged through a chain joins where its own mark was read."""
+        ids = WorkIds({"W0009": "W0001", "W0002": "W0001", "W0003": "W0002"})
+
+        self.assertEqual(ids.ids_of("W0009"), ["W0009", "W0001", "W0002", "W0003"])
+        self.assertEqual(ids.ids_of("W0001"), ["W0001", "W0009", "W0002", "W0003"])
+
+
 if __name__ == "__main__":
     unittest.main()
