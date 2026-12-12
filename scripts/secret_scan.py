@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Look for research credential values in git content. Prints variable names and paths, never values.
+"""Look for credential values in git content. Prints variable names and paths, never values.
 
 Usage:
-  sops exec-env /srv/repos/homelab/secrets/research.sops.yaml 'python3 scripts/secret_scan.py <sops file>'
+  sops exec-env "$DOXO_SECRETS_FILE" 'python3 scripts/secret_scan.py "$DOXO_SECRETS_FILE"'
       scans the staged content of every added or changed file (the pre-commit hook does this)
-  ... 'python3 scripts/secret_scan.py <sops file> --history'
+  ... 'python3 scripts/secret_scan.py "$DOXO_SECRETS_FILE" --history'
       scans every blob and commit message reachable from any ref
 
-The variable names are read from the SOPS file, so a new secret is covered at once.
+The variable names are read from that file, so a new secret is covered at once.
 Exits 1 on a hit, 2 if it cannot check.
 """
 import os, re, subprocess, sys
