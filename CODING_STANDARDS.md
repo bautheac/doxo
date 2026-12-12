@@ -10,4 +10,3 @@ Review rules for what `scripts/check.sh` cannot decide. When a check can enforce
 - A downloaded PDF is filed only when `doxo.pdf_identity.mismatch` accepts it.
 - A change to a value that stages select on (`status`, `code`, `access_route`) updates every stage that reads it.
 - Full text comes from legal copies. Shadow libraries and re-hosted publisher copies are blocked.
-- During the packaging work (spec #2), a change to an existing test's assertion is a behaviour change: flag it.
