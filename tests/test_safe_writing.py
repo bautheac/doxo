@@ -30,7 +30,7 @@ def full_disk(folder):
 class FullDisk(unittest.TestCase):
     """A stage run while the disk fills up: the file it was rewriting keeps the bytes it had."""
 
-    def assert_kept_doxo(self, folder, name, argv, cwd, serve):
+    def assert_kept(self, folder, name, argv, cwd, serve):
         """The same for a run of the `doxo` command in the Review of `cwd`, working on `folder`."""
         path = folder / name
         before, files = path.read_text(), sorted(p.name for p in folder.iterdir())
@@ -44,7 +44,7 @@ class FullDisk(unittest.TestCase):
         search = review.search("search-2026-12-10")
         write(search / "included.jsonl", [work("W0001", arxiv="2501.00001")])
 
-        self.assert_kept_doxo(search, "included.jsonl", ["access", "search-2026-12-10"], review.root, offline)
+        self.assert_kept(search, "included.jsonl", ["access", "search-2026-12-10"], review.root, offline)
 
     def test_add_keeps_the_shortlist(self):
         review = throwaway_review(self, "search-2026-12-10")
@@ -53,7 +53,7 @@ class FullDisk(unittest.TestCase):
         write(search / "works.jsonl", [work("W0002", arxiv="2501.00001")])
         (search / "screening-extra.txt").write_text("W0002 inc I1\n")
 
-        self.assert_kept_doxo(search, "included.jsonl", ["add", "search-2026-12-10"], review.root, offline)
+        self.assert_kept(search, "included.jsonl", ["add", "search-2026-12-10"], review.root, offline)
 
     def test_merge_keeps_the_works(self):
         review = throwaway_review(self, "search-2026-12-10")
@@ -61,7 +61,7 @@ class FullDisk(unittest.TestCase):
         write(search / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "A paper", "doi": "10.1/a"}])
         write(search / "works.jsonl", [{"id": "W0001", "title": "A paper", "doi": "10.1/a"}])
 
-        self.assert_kept_doxo(search, "works.jsonl", ["dedupe", "search-2026-12-10"], review.root, offline)
+        self.assert_kept(search, "works.jsonl", ["dedupe", "search-2026-12-10"], review.root, offline)
 
     def test_snowball_keeps_the_round(self):
         review = throwaway_review(self, "search-2026-12-10")
@@ -77,7 +77,7 @@ class FullDisk(unittest.TestCase):
                 return Response({"results": []})
             return Response({"results": [{"id": "W10", "title": "Candidate"}]})
 
-        self.assert_kept_doxo(search, "snowball-1.jsonl",
+        self.assert_kept(search, "snowball-1.jsonl",
                               ["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root, serve)
 
     def test_export_keeps_the_bibliography(self):
@@ -86,7 +86,7 @@ class FullDisk(unittest.TestCase):
         write(search / "included.jsonl", [work("W0001", doi=None, arxiv="2501.00001")])
         review.bibliography.write_text("% W0001 I1\n@misc{W0001, title={Good entry}}\n")
 
-        self.assert_kept_doxo(review.bibliography.parent, review.bibliography.name,
+        self.assert_kept(review.bibliography.parent, review.bibliography.name,
                               ["bibliography"], review.root, offline)
 
     def test_a_download_cut_short_leaves_no_copy(self):

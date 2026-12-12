@@ -1,7 +1,7 @@
 """The open-copy lookup, run whole through its two stages, with the network faked."""
 import json, unittest
 
-from fake_network import ENV, Response, offline, run_doxo, throwaway_review, work, write
+from fake_network import ENV, Response, assert_stopped, offline, run_doxo, throwaway_review, work, write
 
 TITLE = "Large Language Models as Financial Analysts"
 
@@ -93,17 +93,7 @@ class Access(Lookup):
 
     def lookup_stops(self, serve, *named):
         """The stage exits, leaves the Shortlist as it was and names what failed, without keys."""
-        path = self.shortlist
-        before = path.read_text()
-
-        printed, code = self.look_up(serve)
-
-        self.assertEqual(code, 1, printed)
-        self.assertEqual(path.read_text(), before)
-        for expected in (*named, path.name, "not written"):
-            self.assertIn(expected, printed)
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed)
+        assert_stopped(self, ["access", self.SEARCH], self.review.root, self.shortlist, serve, *named)
 
     def test_failed_lookup_leaves_the_shortlist_unchanged_and_names_source_and_status(self):
         write(self.shortlist, [row("W0001"), row("W0002")])
@@ -200,17 +190,7 @@ class Add(Lookup):
 
     def addition_stops(self, serve, *named):
         """The stage exits, leaves included.jsonl as it was and names what failed, without keys."""
-        path = self.shortlist
-        before = path.read_text()
-
-        printed, code = self.add(serve)
-
-        self.assertEqual(code, 1, printed)
-        self.assertEqual(path.read_text(), before)
-        for expected in (*named, path.name, "not written"):
-            self.assertIn(expected, printed)
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed)
+        assert_stopped(self, ["add", self.SEARCH], self.review.root, self.shortlist, serve, *named)
 
     def test_failed_lookup_adds_nothing(self):
         def serve(request):

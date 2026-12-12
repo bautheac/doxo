@@ -12,7 +12,7 @@ WORK = {"id": "W0001", "status": "inc", "code": "I1", "title": "A paper", "year"
 class DoiInUrl(unittest.TestCase):
     """Every stage that puts a DOI in a url, run as `doxo` on a throwaway Review."""
 
-    def asked_doxo(self, argv, cwd, answer):
+    def asked(self, argv, cwd, answer):
         """The urls `doxo` is asked for, run in the Review of `cwd`."""
         urls = []
 
@@ -28,7 +28,7 @@ class DoiInUrl(unittest.TestCase):
         search = review.search("search-2026-12-10")
         write(search / "included.jsonl", [WORK])
 
-        urls = self.asked_doxo(["access", "search-2026-12-10"], review.root,
+        urls = self.asked(["access", "search-2026-12-10"], review.root,
                                Response({"best_oa_location": {"url": "https://repo.example/a.pdf"}}))
 
         self.assertEqual(urls, [f"https://api.unpaywall.org/v2/{SENT}"])
@@ -37,7 +37,7 @@ class DoiInUrl(unittest.TestCase):
         review = throwaway_review(self, "search-2026-12-10")
         write(review.search("search-2026-12-10") / "included.jsonl", [WORK])
 
-        urls = self.asked_doxo(["bibliography"], review.root, Response("@misc{k, title={T}}"))
+        urls = self.asked(["bibliography"], review.root, Response("@misc{k, title={T}}"))
 
         self.assertEqual(urls, [f"https://api.crossref.org/works/{SENT}/transform/application/x-bibtex"])
 
@@ -46,7 +46,7 @@ class DoiInUrl(unittest.TestCase):
         search = review.search("search-2026-12-10")
         write(search / "included.jsonl", [{**WORK, "status": "unres"}])
 
-        urls = self.asked_doxo(["versions", "search-2026-12-10"], review.root, Response({}))
+        urls = self.asked(["versions", "search-2026-12-10"], review.root, Response({}))
 
         self.assertEqual(urls[0], f"https://api.openalex.org/works/doi:{SENT}")
 
@@ -56,7 +56,7 @@ class DoiInUrl(unittest.TestCase):
         write(search / "works.jsonl", [WORK])
         (search / "seeds-1.txt").write_text("W0001\n")
 
-        urls = self.asked_doxo(["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root,
+        urls = self.asked(["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root,
                                Response(status=404))
 
         self.assertEqual(urls, [f"https://api.openalex.org/works/doi:{SENT}"])

@@ -13,7 +13,7 @@ The stage asks Crossref for every DOI, so a run answers a `serve`; `offline` ans
 import importlib, os, shutil, sys, unittest
 from unittest import mock
 
-from fake_network import ENV, Response, faked, offline, run_doxo, throwaway_review, work, write
+from fake_network import Response, assert_stopped, faked, offline, run_doxo, throwaway_review, work, write
 
 GOOD = "% a good bibliography from an earlier run\n"
 NAME = "search-2026-12-10"
@@ -205,16 +205,7 @@ class Bibtex(unittest.TestCase):
 
     def export_stops(self, serve, *named):
         """The stage exits, leaves the bibliography as it was and names what failed, without keys."""
-        before = self.bib.read_text() if self.bib.exists() else None
-
-        printed, code = self.export(serve)
-
-        self.assertEqual(code, 1, printed)
-        self.assertEqual(self.bib.read_text() if self.bib.exists() else None, before)
-        for expected in (*named, self.bib.name, "not written"):
-            self.assertIn(expected, printed)
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed)
+        assert_stopped(self, ["bibliography"], self.review.root, self.bib, serve, *named)
 
     def test_failure_that_survives_retries_writes_nothing_and_names_source_and_status(self):
         def serve(request):

@@ -12,6 +12,8 @@ Anything else is unreadable. Library is an in-memory Altero for `doxo sync`.
 run_doxo(argv, cwd, serve) runs the `doxo` command in this process, from a folder of the test's
 choosing, and returns what it printed and its exit code. It installs the offline world with
 faked(serve). throwaway_review(case, ...) builds the throwaway Review those runs work on.
+assert_stopped(case, argv, cwd, path, serve, *named) is the assertion they share: a run that stopped
+left that file untouched, said why in one line, and printed no key.
 """
 import collections, contextlib, email.message, hashlib, importlib, io, json, os, pathlib, shutil, sys, tempfile, time, types
 import urllib.parse, urllib.request, urllib.response
@@ -225,6 +227,28 @@ def run_doxo(argv, cwd=None, serve=offline):
                     print(stopped.code, file=sys.stderr)
                     code = 1
     return Run(printed.getvalue(), code)
+
+
+def assert_stopped(case, argv, cwd, path, serve, *named):
+    """Prove that a run stopped: exit 1, that file as it was, one line saying why, and no key printed.
+
+    The shape every stage's "a request that survives retries writes nothing" test needs. Six of them had
+    written it out again for themselves, differing only in which file they snapshotted and how they reached
+    the stage, so this is that shape once: `argv` the words after the command name, `cwd` the folder the
+    researcher stands in, `path` the committed file the stage must leave alone, and `named` the words its
+    line has to carry (the source, the status). The file's own name and "not written" are wanted always,
+    because that is how a stage says which file it spared.
+    """
+    before = path.read_text() if path.exists() else None
+
+    printed, code = run_doxo(argv, cwd, serve)
+
+    case.assertEqual(code, 1, printed)
+    case.assertEqual(path.read_text() if path.exists() else None, before, f"{path.name} was written")
+    for expected in (*named, path.name, "not written"):
+        case.assertIn(expected, printed)
+    for secret in ENV.values():
+        case.assertNotIn(secret, printed)
 
 
 def write(path, rows):
