@@ -1,0 +1,108 @@
+"""The **First ID** of a **Work**, asked of the marks themselves rather than through a stage.
+
+`work_ids` is a module the stages share, not a stage: no `doxo` command runs it, so there is no
+command to drive here. The rule it owns — which IDs name one Work, and which of them is the First ID
+— is what these tests call, through `WorkIds` itself. The stage it was written for is proved running
+whole by `tests/test_access.py` and the access tests of `tests/test_merged_works.py`.
+"""
+import importlib, pathlib, tempfile, unittest
+
+from fake_network import write
+
+WorkIds = importlib.import_module("doxo.work_ids").WorkIds
+
+
+class MarksGivenDirectly(unittest.TestCase):
+    """WorkIds(marks) answers from a plain {ID: the ID it was merged_into}."""
+
+    def test_an_id_that_carries_no_mark_names_itself(self):
+        ids = WorkIds({"W0002": "W0001"})
+
+        self.assertEqual(ids.first("W0001"), "W0001")
+        self.assertEqual(WorkIds({}).first("W0007"), "W0007")
+
+    def test_a_chain_names_its_end_for_every_id_that_sits_on_it(self):
+        """W0001 was merged into W0002, which was merged into W0003: all three IDs name one Work."""
+        ids = WorkIds({"W0001": "W0002", "W0002": "W0003"})
+
+        self.assertEqual([ids.first(w) for w in ("W0001", "W0002", "W0003")], ["W0003"] * 3)
+
+    def test_marks_that_lead_to_each_other_return_rather_than_circle(self):
+        """W0001 marked into W0002 and W0002 marked back into it: a hand edit, not a chain.
+
+        The walk stops where it started, so each of the two answers itself and a third ID marked
+        into the pair takes the one it was marked into. `doxo access` answered this way before
+        WorkIds existed and answers so still, which is why the values are spelled out.
+        """
+        ids = WorkIds({"W0001": "W0002", "W0002": "W0001", "W0003": "W0001"})
+
+        self.assertEqual(ids.first("W0001"), "W0001")
+        self.assertEqual(ids.first("W0002"), "W0002")
+        self.assertEqual(ids.first("W0003"), "W0001")
+
+
+class MarksReadFromTheReview(unittest.TestCase):
+    """WorkIds.of(search) reads the marks out of the files, where they are stored."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+
+    def search(self, name):
+        """A Search folder of the Review, as a stage's `find().search(name)` hands it over."""
+        folder = self.root / name
+        folder.mkdir()
+        return folder
+
+    def test_the_marks_of_two_searches_are_read_as_one_set(self):
+        """W0002 of the later Search was merged into W0003 of the earlier one, and W0003 into W0001,
+        which carries no mark: the Searches of a Review share their IDs (docs/adr/0002), so the
+        chain runs across the two folders and ends at W0001."""
+        earlier, later = self.search("search-2026-12-09"), self.search("search-2026-12-10")
+        write(earlier / "works.jsonl", [{"id": "W0003", "merged_into": "W0001"}])
+        write(later / "works.jsonl", [{"id": "W0002", "merged_into": "W0003"}])
+
+        ids = WorkIds.of(later)
+
+        self.assertEqual([ids.first(w) for w in ("W0001", "W0002", "W0003")], ["W0001"] * 3)
+
+    def test_a_row_that_marks_nothing_is_not_a_mark(self):
+        """A row with no `merged_into`, one marked into nothing, one marked into an empty string and
+        one with no ID at all: none of them marks a Work, so each unmarked ID still answers itself."""
+        folder = self.search("search-2026-12-10")
+        write(folder / "works.jsonl", [{"id": "W0001"}, {"id": "W0002", "merged_into": None},
+                                       {"id": "W0005", "merged_into": ""},
+                                       {"title": "a row with no ID"},
+                                       {"id": "W0004", "merged_into": "W0002"}])
+
+        ids = WorkIds.of(folder)
+
+        self.assertEqual([ids.first(w) for w in ("W0001", "W0002", "W0004", "W0005")],
+                         ["W0001", "W0002", "W0002", "W0005"])
+
+    def test_every_file_of_the_search_holding_a_mark_is_read(self):
+        """A Search writes one file of works per stage, and a mark sits in any of them."""
+        folder = self.search("search-2026-12-10")
+        write(folder / "works.jsonl", [{"id": "W0002", "merged_into": "W0001"}])
+        write(folder / "expand.jsonl", [{"id": "W0003", "merged_into": "W0002"}])
+
+        self.assertEqual(WorkIds.of(folder).first("W0003"), "W0001")
+
+    def test_the_marks_are_kept_in_the_order_the_files_are_read(self):
+        """Search folder by search folder, and within one, the file of the earlier stage first.
+
+        A caller listing every mark lists them in this order, so it is the reading order of
+        `doxo search_files` rather than the order the marks were written down in.
+        """
+        earlier = self.search("search-2026-12-09")
+        folder = self.search("search-2026-12-10")
+        write(folder / "expand.jsonl", [{"id": "W0009", "merged_into": "W0001"}])
+        write(folder / "works.jsonl", [{"id": "W0002", "merged_into": "W0001"}])
+        write(earlier / "works.jsonl", [{"id": "W0003", "merged_into": "W0001"}])
+
+        self.assertEqual(list(WorkIds.of(folder).marks), ["W0003", "W0002", "W0009"])
+
+
+if __name__ == "__main__":
+    unittest.main()
