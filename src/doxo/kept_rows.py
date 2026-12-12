@@ -3,7 +3,8 @@
 A work's ID is permanent, so a row is never removed and its number never given again.
 What is stored wins, since it may be a repair made by hand: a run fills the blanks, adds
 to the provenance and prints where what it found differs. When two rows turn out to be one
-work, both stay and the later is marked "merged_into" the first.
+work, both stay and the later is marked "merged_into" the first. `doxo work_ids` resolves
+those marks.
 
 The searches in the folders beside this one share its IDs (docs/adr/0002). A work that
 only another search holds comes into this file under the ID it has there, with what is
@@ -133,26 +134,6 @@ def number(wid):
 def work_id(token):
     """The ID a screen or title list names. A bare number is a W ID."""
     return f"W{int(token):04d}" if token.isdigit() else token
-
-
-def first_of(merged, wid):
-    """The ID that wid was merged into, through any chain, or wid itself."""
-    seen = set()
-    while wid in merged and wid not in seen:
-        seen.add(wid)
-        wid = merged[wid]
-    return wid
-
-
-def first_work(by_id, merged, wid):
-    """The row of the work that wid was merged into, or wid's own if by_id lacks that one."""
-    return by_id.get(first_of(merged, wid)) or by_id[wid]
-
-
-def merged_ids(search):
-    """{ID: the ID it was merged into} over every file of every search."""
-    merged = {r["id"]: r["merged_into"] for s in searches(search) for _, r in rows_with_ids(s) if r.get("merged_into")}
-    return {wid: first_of(merged, wid) for wid in merged}
 
 
 def clash(search, ids):
