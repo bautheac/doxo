@@ -29,7 +29,7 @@ A promise a stage makes about data it spares is checked where the stage and the 
 overwrites the library fields it manages only where a person has not changed them, so the sentence that says
 an item is left untouched has to name the exclusion that makes it true: see SyncSparesOnlyWhatItSays.
 """
-import os, pathlib, re, unittest
+import os, pathlib, re, tempfile, unittest
 
 from fake_network import ENV, offline, run_doxo
 
@@ -52,7 +52,8 @@ STORES = ("/srv", "sops", "homelab", "exec-env", "keyring", "vault", "1password"
 GONE = ("papers.bautheac.net", "lit_authors", "test-research-keys")
 
 # Folders a checkout grows for itself, never a documentation source, and the text extensions it scans.
-PRUNED = {".git", ".qwen", ".venv", "__pycache__"}
+# `.claude` and `.qwen` hold the agent worktrees, each a full copy of this tree (see AGENTS.md).
+PRUNED = {".git", ".claude", ".qwen", ".venv", "__pycache__"}
 SUFFIXES = {".md", ".py", ".sh", ".toml", ".json", ".yml", ".yaml"}
 
 # A row of the README's stage list: (subcommand, the arguments the README shows, the whole line).
@@ -149,14 +150,14 @@ def credential_names(text):
     return sorted(name for name in ENV if name in text)
 
 
-def repository_text():
+def repository_text(root=ROOT):
     """Every text file of the repository as a reviewer clones it.
 
     This checkout's own folders are left out: they hold no documentation. `tests/` stays in, because the
     tests cite these docs, and the one file that must name a forbidden string skips itself.
     """
     found = []
-    for folder, dirs, files in os.walk(ROOT):
+    for folder, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in PRUNED)
         found += [pathlib.Path(folder, name) for name in sorted(files)
                   if pathlib.Path(name).suffix.lower() in SUFFIXES]
@@ -407,6 +408,20 @@ class LinksResolve(unittest.TestCase):
         for path in sorted(PACKAGE.glob("*.py")):
             text = path.read_text()
             self.assertNotIn("scripts/README", text, f"{path.name} points at a deleted file")
+
+
+class TheTreeWalkSkipsNestedCheckouts(unittest.TestCase):
+    """An agent's worktree is a full copy of this tree, so a walk that enters one reads every file twice."""
+
+    def test_a_planted_file_in_either_worktree_folder_is_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for planted in (".qwen/worktrees/x/tests/test_planted.py", ".claude/worktrees/x/tests/test_planted.py",
+                            "tests/test_kept.py"):
+                (root / planted).parent.mkdir(parents=True, exist_ok=True)
+                (root / planted).write_text("")
+            self.assertEqual([p.relative_to(root).as_posix() for p in repository_text(root)],
+                             ["tests/test_kept.py"])
 
 
 if __name__ == "__main__":

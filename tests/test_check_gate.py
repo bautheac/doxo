@@ -1,0 +1,52 @@
+"""The check gate names folders and never the whole tree.
+
+Agents create nested worktrees under `.claude/worktrees/` and `.qwen/worktrees/`, each a full copy of this
+repository. A gate command that walks from the root (`ruff check .`, `find .`, `**`) lints those copies as
+this checkout's own source: red in the working tree, green in CI and on a clean export. The gate is read
+as source, the shape tests/test_glob_patterns.py uses, because running it against a decoy checkout would
+install and lint for minutes to learn what one line says.
+"""
+import pathlib, shlex, unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+GATE = ROOT / "/".join(["scripts", "check.sh"])  # the folder name is kept out of tests by test_docs
+WHOLE_TREE = {".", "./", "..", "*", "**", "/"}
+
+
+def commands(text):
+    """Each command line of a shell script as its words, comments and blank lines gone."""
+    return [shlex.split(line, comments=True) for line in text.splitlines() if line.split("#")[0].strip()]
+
+
+def whole_tree_words(words):
+    """The words of one command that reach past a named folder, or that leave the folder to the tool."""
+    found = [w for w in words if w in WHOLE_TREE or "**" in w]
+    if "find" in words:
+        found.append("find")
+    if words[:3] == ["uvx", "ruff@0.17.7", "check"]:
+        folders = words[words.index("--select") + 2:] if "--select" in words else []
+        if not folders or not all((ROOT / f).is_dir() for f in folders):
+            found.append("ruff without named folders")
+    return found
+
+
+class TheGateIsPathScoped(unittest.TestCase):
+    def test_the_gate_as_written_reaches_no_whole_tree_path(self):
+        for words in commands(GATE.read_text()):
+            with self.subTest(command=" ".join(words)):
+                self.assertEqual(whole_tree_words(words), [])
+
+    def test_the_guard_catches_each_way_a_gate_goes_repo_wide(self):
+        for broken in ("uvx ruff@0.17.7 check --no-cache --isolated --select E9,F .",
+                       "uvx ruff@0.17.7 check --no-cache --isolated --select E9,F",
+                       "uvx ruff@0.17.7 check --select E9,F src ./",
+                       "uvx ruff@0.17.7 check --select E9,F nope",
+                       "shellcheck $(find . -name '*.sh')",
+                       "shellcheck **/*.sh",
+                       "yamllint ."):
+            with self.subTest(broken=broken):
+                self.assertNotEqual(whole_tree_words(shlex.split(broken)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
