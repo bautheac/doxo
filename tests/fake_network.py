@@ -205,15 +205,23 @@ def chdir(path):
         os.chdir(came_from)
 
 
+# The size of the terminal a run prints its help at, whatever launched the suite. argparse wraps to the
+# terminal in front of it: COLUMNS and LINES first, then the standard output's tty, and 80x24 when there is
+# no terminal at all, which is what a CI runner has. That is the width these help assertions were written
+# against; a 42-column shell failed eleven of them on an untouched tree while CI stayed green on the code.
+HELP_SIZE = {"COLUMNS": "80", "LINES": "24"}
+
+
 def run_doxo(argv, cwd=None, serve=offline):
     """Run the `doxo` command in this process, and return what it printed and its exit code.
 
     argv is the words after the command name; cwd is the folder the researcher runs from, inside
     the Review. A stage that stops with `sys.exit("why")` gives code 1 and that message in the
     transcript, as it does on a terminal; an exception still escapes, so a request `serve` has no
-    answer for fails the test.
+    answer for fails the test. The help comes back at HELP_SIZE, so it does not depend on the width
+    of the shell that ran the suite; the variables go back as they were with the rest of the fake.
     """
-    with faked(serve, stderr=True) as printed:
+    with faked(serve, stderr=True) as printed, mock.patch.dict(os.environ, HELP_SIZE):
         code = 0
         with chdir(cwd):
             try:
