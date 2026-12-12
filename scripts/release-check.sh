@@ -23,10 +23,12 @@ fi
 # GIT_CONFIG_NOSYSTEM or GIT_CONFIG_GLOBAL cannot reach it, because that file is local to the clone;
 # `ls-remote` on a URL needs no repository, so asking from a folder outside the clone drops it. `GIT_ASKPASS`
 # and `SSH_ASKPASS` are what git falls back to once the helper is empty, and GIT_TERMINAL_PROMPT=0 only stops
-# it asking on a terminal. A private repository then answers the way it answers to nobody, instead of opening
-# for a token a consumer's runner does not have.
+# it asking on a terminal. Git also reads config from the environment (GIT_CONFIG_COUNT with its
+# GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n pairs, and GIT_CONFIG_PARAMETERS, which `git -c` exports to children), and a
+# GIT_DIR points it back at the clone's own config from any folder, so those are unset too. A private repository
+# then answers the way it answers to nobody, instead of opening for a token a consumer's runner does not have.
 probe_repo() {
-  ( cd "$scratch" && env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= \
+  ( cd "$scratch" && env -u GIT_DIR -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= \
       GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
       git -c credential.helper= ls-remote --tags "$@" )
 }
@@ -82,7 +84,7 @@ fi
 inherited=$(git config --get-regexp '^http\..*\.extraheader' 2>/dev/null | head -1 || true)
 
 echo "release check ${tag}: what it proved"
-echo "  anonymous read: ls-remote with no credential helper, no extraheader, no config files, no askpass lists ${repo}"
+echo "  anonymous read: ls-remote with no credential helper, no extraheader, no config files or config env, no askpass lists ${repo}"
 [[ -z $inherited ]] || echo "                (this clone carries ${inherited%% *} on its own, which the probe excluded)"
 echo "  tag pushed:     refs/tags/${tag} -> ${tag_sha}"
 echo "  resolves to:    ${commit}"
