@@ -226,9 +226,9 @@ def check(review):
                 apart.add(frozenset((first(into, w["id"]), first(into, other))))
     for _, ids in repeated((w["id"], letters(w.get("title"))) for w in included.values()):
         for i, a in enumerate(ids):
-            unmarked = [b for b in ids[i + 1:] if frozenset((a, b)) not in apart]
-            for b in unmarked:
-                problems.append(f"included.jsonl: {a}, {b} share a title")
+            for b in ids[i + 1:]:
+                if frozenset((first(into, a), first(into, b))) not in apart:
+                    problems.append(f"included.jsonl: {a}, {b} share a title")
     included = {w["id"]: w for w in included.values()}
 
     if not review.bibliography.is_file():

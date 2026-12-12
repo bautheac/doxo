@@ -236,3 +236,14 @@ class SharedTitles(unittest.TestCase):
         lines, code = self.two({"distinct_from": ["W0002", "W9999"]})
         self.assertEqual(code, 1, lines)
         self.assertIn("included.jsonl: W0001 distinct_from names W9999, which has no record", lines)
+
+    def test_a_mark_on_a_row_that_merged_into_an_earlier_id_still_accepts_the_pair(self):
+        review = throwaway_review(self, "search-x")
+        write(review.search("search-x") / "works.jsonl", [{"id": "W0001", "title": "Introduction"}])
+        write(review.search("search-x") / "included.jsonl", [
+            {"status": "inc", "code": "I1", "authors": ["Ada Lovelace"], "id": "W0002", "title": "Introduction",
+             "merged_into": "W0001", "distinct_from": ["W0003"]},
+            {"status": "inc", "code": "I1", "authors": ["Ada Lovelace"], "id": "W0003", "title": "Introduction"}])
+        review.bibliography.write_text("")
+        printed, _ = run_doxo(["check"], review.root, serve=offline)
+        self.assertNotIn("share a title", printed)
