@@ -13,9 +13,11 @@ class PreCommitSecretScan(unittest.TestCase):
             (tmp / name).parent.mkdir(exist_ok=True)
             shutil.copy(ROOT / name, tmp / name)
         (tmp / "scripts" / "check.sh").write_text("echo CHECKS-RAN\n")
-        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
-        subprocess.run(["git", "add", "scripts"], cwd=tmp, check=True)
-        base = {k: v for k, v in os.environ.items() if k != "DOXO_SECRETS_FILE"}
+        # A commit runs this suite through the hook with GIT_INDEX_FILE set; left in, it points the scratch
+        # repo's git calls at the real index.
+        base = {k: v for k, v in os.environ.items() if k != "DOXO_SECRETS_FILE" and not k.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True, env=base)
+        subprocess.run(["git", "add", "scripts"], cwd=tmp, check=True, env=base)
         return subprocess.run(["bash", ".githooks/pre-commit"], cwd=tmp, env={**base, **env},
                               capture_output=True, text=True)
 
