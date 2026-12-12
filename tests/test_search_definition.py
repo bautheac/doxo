@@ -59,20 +59,22 @@ class SeedSearch(unittest.TestCase):
         self.assertIn("search.toml", printed)
         self.assertEqual((self.dir / "records.jsonl").read_text(), "earlier\n")
 
-    def test_the_stop_line_points_at_the_readme_heading_that_starts_a_search(self):
-        """A researcher told the file is missing is also told where to learn to write one, and both
-        halves of that instruction have to be true: the document, and the heading inside it."""
+    def test_the_stop_line_points_at_a_url_for_the_heading_that_starts_a_search(self):
+        """A researcher told the file is missing is also told where to learn to write one. An installed
+        doxo has no README.md beside it, so the pointer is a URL, and its anchor has to be the slug
+        GitHub gives a heading the README really has."""
         (self.dir / "search.toml").unlink(missing_ok=True)
 
         printed, code = run_doxo(["search", self.dir.name], self.review.root, offline)
 
         self.assertEqual(code, 1, printed)
-        pointer = re.search(r'see "(?P<heading>[^"]+)" in (?P<file>\S+)', printed)
-        self.assertIsNotNone(pointer, f"the stop line names nothing to read: {printed}")
-        self.assertEqual(pointer["file"], "README.md")
-        headings = set(re.findall(r"^#{1,6}\s+(.*?)\s*$", (ROOT / "README.md").read_text(), re.M))
-        self.assertIn(pointer["heading"], headings,
-                      f"the stop line points at {pointer['heading']!r}, which README.md has no heading for")
+        pointer = re.search(r"see (?P<page>https://github\.com/bautheac/doxo/blob/main/README\.md)#(?P<anchor>\S+)", printed)
+        self.assertIsNotNone(pointer, f"the stop line names no URL to read: {printed}")
+        headings = re.findall(r"^#{1,6}\s+(.*?)\s*$", (ROOT / "README.md").read_text(), re.M)
+        slugs = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in headings}
+        self.assertIn(pointer["anchor"], slugs,
+                      f"the stop line points at #{pointer['anchor']}, which README.md has no heading for")
+        self.assertNotIn("in README.md", printed)
 
 
 class Expand(unittest.TestCase):
