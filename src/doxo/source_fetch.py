@@ -42,6 +42,14 @@ class Failed(Exception):
         super().__init__(f"{source} failed: {f'HTTP {status}' if isinstance(status, int) else status}")
 
 
+class TooLarge(Exception):
+    """The body is longer than the limit given to fetch. size is the length the server stated, or None."""
+
+    def __init__(self, size):
+        self.size = size
+        super().__init__("download over the size limit")
+
+
 @contextlib.contextmanager
 def stop_unwritten(path, on=None):
     """For a stage that stops on a Failed: exit saying what failed, on what, and that path was not written."""
@@ -127,7 +135,7 @@ def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True,
     opener replaces the default, e.g. to refuse some redirects; build it on a
     subclass of Redirects, so that headers are still dropped. What its handlers
     raise, other than urllib's errors, reaches the caller. retry=False tries once,
-    for a link where there are others to try. limit caps the bytes read. A url that
+    for a link where there are others to try. limit caps the bytes accepted: a longer body raises TooLarge. A url that
     is not an absolute HTTP link raises ValueError: nothing was asked, so it has no
     outcome.
     """
@@ -145,11 +153,15 @@ def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True,
             time.sleep(5 * 2 ** (attempt - 1))
         try:
             with (opener or _opener).open(urllib.request.Request(url, data, headers), timeout=90) as r:
-                content = r.read(limit)
-                # read(limit) returns a body that was cut short without raising.
                 length = r.headers.get("Content-Length", "")
                 wanted = int(length) if length.isdigit() else 0
-                if len(content) < (wanted if limit is None else min(wanted, limit)):
+                if limit is not None and wanted > limit:
+                    raise TooLarge(wanted)
+                content = r.read(None if limit is None else limit + 1)
+                if limit is not None and len(content) > limit:
+                    raise TooLarge(wanted or None)
+                # read() returns a body that was cut short without raising.
+                if len(content) < wanted:
                     raise http.client.IncompleteRead(content)
         except urllib.error.HTTPError as e:
             status = e.code
