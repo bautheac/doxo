@@ -27,6 +27,7 @@ from typing import NamedTuple
 from doxo.safe_write import write_jsonl
 from doxo.search_files import STAGE_FILES, file_order, rows_with_ids, searches
 from doxo.work_identity import arxiv_in_doi, norm_doi, surnames, title_key, unversioned
+from doxo.work_ids import WorkIds
 
 # What a work brings with it from another search. Counts and provenance are this run's own.
 FROM_ELSEWHERE = ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract",
@@ -182,7 +183,7 @@ class Elsewhere:
     """What the other searches hold, by work."""
 
     def __init__(self, search):
-        merged = merged_ids(search)
+        work_ids = WorkIds.of(search)
         self.rows = {}    # the work's first ID -> its rows
         self.place = {}   # the work's first ID -> its Place
         self.ids = set()  # every ID in use there
@@ -193,10 +194,10 @@ class Elsewhere:
             shortlisted = {}  # the work's first ID -> minus the best rank among its rows
             for _, r in held:
                 if r.get("status"):
-                    wid = first_of(merged, r["id"])
+                    wid = work_ids.first(r["id"])
                     shortlisted[wid] = min(-RANK[r["status"]], shortlisted.get(wid, 0))
             for path, r in held:
-                wid = first_of(merged, r["id"])
+                wid = work_ids.first(r["id"])
                 self.ids.add(r["id"])
                 self.rows.setdefault(wid, []).append(r)
                 place = Place(name, shortlisted.get(wid, 1), file_order(path), number(wid))
@@ -303,19 +304,21 @@ class Kept:
         self._index(row, self.keys_of(row))
 
     def _merged(self):
+        """The marks of this file's rows that name another row it holds. Narrower than
+        WorkIds.of(search): a row marked into a work of another file stays its own work here."""
         return {r["id"]: r["merged_into"] for r in self.rows if r.get("merged_into") in self.by_id}
 
     def matching(self, keys):
         """The works holding any of keys, earliest first. A row merged into another of
         this file answers for that one."""
-        merged = self._merged()
-        ids = {first_of(merged, r["id"]) for k in keys for r in self.by_key.get(k, [])}
+        work_ids = WorkIds(self._merged())
+        ids = {work_ids.first(r["id"]) for k in keys for r in self.by_key.get(k, [])}
         return [self.by_id[i] for i in sorted(ids, key=self._place)]
 
     def differs(self, work, records):
         """Whether work and records both carry some kind of identifier and share no value of it."""
-        merged = self._merged()
-        ids = {work["id"], *(i for i in merged if first_of(merged, i) == work["id"])}
+        work_ids = WorkIds(self._merged())
+        ids = {work["id"], *(i for i in work_ids.marks if work_ids.first(i) == work["id"])}
         held = [r for wid in ids for r in (self.by_id[wid], *self.noted.get(wid, []))]
         return identifiers_differ(held, records)
 
@@ -387,10 +390,10 @@ class Kept:
         A row with a DOI and no arXiv ID, or the reverse, that no key finds is looked up when
         another file holds a key of the kind it lacks: lookup(its key) gives the sure keys of the
         same work that a source knows, and those are matched too. They are not written onto the row."""
-        merged = self._merged()
+        work_ids = WorkIds(self._merged())
         group = {}  # a row's ID -> the sure keys of it and of every row joined into it this run
         for row in self.created:
-            keys = group.setdefault(first_of(merged, row["id"]), set())
+            keys = group.setdefault(work_ids.first(row["id"]), set())
             keys.update(k for r in (row, *self.noted.get(row["id"], [])) for k in sure_keys(r))
         for row in self.created:
             if row["id"] not in group:  # joined into another row, whose group holds its keys
