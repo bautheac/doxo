@@ -5,7 +5,8 @@ __pycache__/
 .venv/
 dist/
 # What a coding agent leaves in the checkout while working: its scratch files and the linked worktrees it
-# branches into. `.qwen/skills` stays committed, because those are the vendored skills, so only these two
-# are ignored. A tree that looks dirty for other reasons is what makes an agent refuse to touch the repo.
+# branches into. `.claude/skills` and `.qwen/skills` stay committed, because those are the vendored skills,
+# so only these three are ignored. A tree that looks dirty for other reasons is what makes an agent refuse to touch the repo.
 .qwen/tmp/
 .qwen/worktrees/
+.claude/worktrees/
