@@ -1,0 +1,19 @@
+name: release
+on:
+  push:
+    tags: 'v*'
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Without all history the clone has no main to place the tag against, and the check cannot decide.
+          fetch-depth: 0
+          # Persisting the token writes an Authorization extraheader into .git/config, which the probe would
+          # then send. The job only reads, and the check is about reading without credentials.
+          persist-credentials: false
+      # The tag to check is GITHUB_REF_NAME, which GitHub sets to the tag this push carried.
+      - run: bash scripts/release-check.sh
