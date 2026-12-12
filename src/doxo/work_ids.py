@@ -63,3 +63,8 @@ class WorkIds:
         first = self.first(wid)
         return min((i for i in candidates if self.first(i) == first),
                    key=lambda i: (i != wid, i != first, i), default=None)
+
+    def marked(self):
+        """Every ID that carries a mark and every ID a mark leads to: the IDs one of which had better
+        not name two works. A copy, so the caller may add to it."""
+        return set(self.marks) | set(self.marks.values())
