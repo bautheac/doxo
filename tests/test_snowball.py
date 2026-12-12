@@ -232,7 +232,7 @@ class Command(unittest.TestCase):
         printed, code = run_doxo(["snowball", "--help"], serve=offline)
 
         self.assertEqual(code, 0)
-        self.assertIn("usage: doxo snowball [-h] <search> <round> <seed file>", printed)
+        self.assertIn("usage: doxo snowball [-h] [--retry-not-held] <search> <round> <seed file>", printed)
         self.assertIn("snowball-<round>.jsonl", printed)
         self.assertIn("stops the run before that file is written", " ".join(printed.split()))
         self.assertIn("not a path", printed)  # the Search argument is a name

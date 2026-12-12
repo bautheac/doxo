@@ -30,7 +30,7 @@ class Command(unittest.TestCase):
         printed, code = run_doxo(["dedupe", "--help"], serve=offline)
 
         self.assertEqual(code, 0)
-        self.assertIn("usage: doxo dedupe [-h] <search>", printed)
+        self.assertIn("usage: doxo dedupe [-h] [--retry-not-held] <search>", printed)
         self.assertIn("writes works.jsonl", printed)
         # argparse wraps the description at its own width, so the sentence is read back unwrapped.
         self.assertIn("stops the run before works.jsonl is written", " ".join(printed.split()))

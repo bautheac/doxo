@@ -39,9 +39,12 @@ def main(argv):
                     "or source ID with a row of the Search's other files is marked merged_into the "
                     "earliest such row; one with a DOI and no arXiv ID, or the reverse, is looked up in "
                     "Semantic Scholar for the one it lacks, and the semantic_scholar_api_key variable is "
-                    "sent too where it is set.",
+                    "sent too where it is set. Each lookup answer is added to lookups.jsonl as it comes, "
+                    "even if a later request then stops the run, and a key answered is not asked again; "
+                    "a key Semantic Scholar did not hold is asked again only with --retry-not-held.",
     )
     search_name.add_argument(parser)
+    other_key.add_argument(parser)
     parser.add_argument("round", metavar="<round>",
                         help="the round number, such as 2; names snowball-<round>.jsonl and the S<round>- "
                              "ids in it, so rounds stay comparable")
@@ -160,7 +163,7 @@ def main(argv):
         round_rows.new(c)
     for c in new:  # two new candidates can be one work
         round_rows.join(sure_keys(c))
-    round_rows.link_to_other_files(lambda key: other_key.of(key, f"{D}/snowball-{ROUND}.jsonl"))
+    round_rows.link_to_other_files(other_key.Lookups(D, f"{D}/snowball-{ROUND}.jsonl", args.retry_not_held))
     round_rows.write()
     works = round_rows.works()
     print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); "
