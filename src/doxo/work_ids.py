@@ -4,9 +4,8 @@ A row marked `merged_into` and the row it names are one work, so a work's IDs fo
 its First ID. The searches of a review share one set of IDs (docs/adr/0002), so the marks of every
 search are read together, and every chain is resolved once, when the object is built.
 
-Deciding which ID names a work is all this module does. It never chooses which of a work's rows
-speaks for it, which is `doxo kept_rows` and `doxo shortlist`, and it never writes a file.
-`doxo check` does not use this (docs/adr/0001).
+Deciding which ID names a work is all this module does; handed rows, it keeps one per work, reading
+nothing of a row but its ID. It never writes a file. `doxo check` does not use this (docs/adr/0001).
 """
 from doxo.search_files import rows_with_ids, searches
 
@@ -38,6 +37,17 @@ class WorkIds:
     def first(self, wid):
         """The ID wid was merged into, through any chain, or wid itself."""
         return self.marks.get(wid, wid)
+
+    def one_per_work(self, rows):
+        """One row for each Work, in the order given: the row of the First ID when it is here, else the
+        earliest of that Work's rows. A row needs nothing but its ID."""
+        chosen = {}  # the Work's First ID -> the ID of its row here
+        for row in rows:
+            first = self.first(row["id"])
+            if first not in chosen or row["id"] == first:
+                chosen[first] = row["id"]
+        kept = set(chosen.values())
+        return [row for row in rows if row["id"] in kept]
 
     def alias_among(self, candidates, wid):
         """Among `candidates`, the ID that names wid's Work: wid, else its First ID, else the lowest of
