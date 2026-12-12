@@ -278,7 +278,7 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
             if path == OWN:  # this file names the modules it forbids, so it has to spell them out
                 continue
             for line in path.read_text().splitlines():
-                named = re.match(r"\s*(?:from|import)\s+(doxo(?:\.\w+)+)", line)
+                named = re.match(r"\s*(?:from|import)\s+(doxo(?:\.\w+)*)", line)
                 if not named or named.group(1) == "doxo.cli":
                     continue
                 self.fail(f"{path.name} imports {named.group(1)}: run the stage with run_doxo instead")
@@ -317,7 +317,7 @@ class SyncSparesOnlyWhatItSays(unittest.TestCase):
 class EveryRootDocumentIsRead(unittest.TestCase):
     """A markdown file at the root is in DOCS, the list every doc guard walks.
 
-    The guards below iterate DOCS rather than the tree, so a file left out of it is checked by nothing:
+    The guards iterate DOCS rather than the tree, so a file left out of it is checked by nothing:
     CODING_STANDARDS.md was merged for a whole ticket's worth of merges still naming the scripts the branch
     had deleted, because no check opened it. `docs/` is walked whole, so a new document there is seen.
     """
