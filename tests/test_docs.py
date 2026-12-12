@@ -64,6 +64,10 @@ HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$", re.M)
 # into the library, which a document quotes as data; see the two tests that look for it.
 STAGE_SCRIPT = re.compile(r"lit_\w+\.py")
 
+# The one way a test may name the scripts folder: a citation of the revision a golden record came from,
+# `git show <rev>:scripts/lit_X.py`, which reads a deleted file out of history and runs nothing.
+CITATION = re.compile(r"git show [0-9a-f]{7,40}:scripts/lit_\w+\.py")
+
 # A claim that a library item is left untouched, and the condition that makes such a claim true. Both must
 # sit in the one clause: see SyncSparesOnlyWhatItSays.
 KEPT_ITEM = re.compile(r"\bitems?\b.*\buntouched\b|\buntouched\b.*\bitems?\b", re.I)
@@ -82,6 +86,23 @@ def sentences(text):
 def clauses(text):
     """The clauses of those sentences, cut where a comma, a semicolon or a colon parts them."""
     return [part for sentence in sentences(text) for part in re.split(r"[,;:]", sentence) if part.strip()]
+
+
+def reaches_scripts(text):
+    """The lines of a test that name the scripts folder, a citation of a revision aside.
+
+    A citation is cut out line by line, so what it leaves behind is checked as before: a bare
+    `scripts/check.sh`, an import of a stage module, or a path with no revision in front of it.
+    """
+    return [n for n, line in enumerate(text.splitlines(), 1)
+            if any(gone in CITATION.sub("", line) for gone in ("scripts/", "SCRIPTS"))]
+
+
+def names_stage_script(text):
+    """The stage scripts a test names as a stage, a citation of a revision aside."""
+    text = CITATION.sub(lambda match: " " * len(match.group()), text)
+    return [match.group() for match in STAGE_SCRIPT.finditer(text)
+            if not text[:match.start()].endswith("Uploaded by ")]
 
 
 def help_text(argv):
@@ -258,12 +279,9 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
             if path == OWN:  # this file forbids these names, so it has to spell them out
                 continue
             text = path.read_text()
-            for gone in ("scripts/", "SCRIPTS"):
-                lines = [f"{path.name}:{n}" for n, line in enumerate(text.splitlines(), 1) if gone in line]
-                self.assertFalse(lines, f"{path.relative_to(ROOT)} names the scripts folder at {lines}")
-            for match in re.finditer(r"lit_\w+\.py", text):
-                self.assertTrue(text[:match.start()].endswith("Uploaded by "),
-                                f"{path.name} names {match.group()} as a stage")
+            lines = [f"{path.name}:{n}" for n in reaches_scripts(text)]
+            self.assertFalse(lines, f"{path.relative_to(ROOT)} names the scripts folder at {lines}")
+            self.assertEqual(names_stage_script(text), [], f"{path.name} names a stage script as a stage")
 
     def test_no_test_calls_inside_a_stage_module(self):
         """The seam is the `doxo` command: no test imports a stage module to call its functions.
@@ -288,6 +306,38 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         and a stage script put back there fails this check by name."""
         self.assertEqual(sorted(p.name for p in (ROOT / "scripts").iterdir()),
                          ["check.sh", "pr-review.sh", "release-check.sh", "secret_scan.py"])
+
+
+class GoldenRecordsMayCiteTheirRevision(unittest.TestCase):
+    """A golden test may say which revision and which pre-move script its bytes came from.
+
+    The guard above is what let the scripts folder and the old seam be deleted with confidence, so it
+    still refuses any other mention of the folder. Only `git show <rev>:scripts/lit_X.py` passes: it names
+    a revision, and reading a file out of history reaches nothing live. CI checks out one commit, so the
+    guard reads the form, not the history; each cited revision was checked with `git cat-file -e`.
+    """
+
+    CITED = "Bytes of `git show 0d0ef17:scripts/lit_search.py` at the base commit."
+
+    def test_a_citation_that_names_a_revision_passes(self):
+        self.assertEqual(reaches_scripts(self.CITED), [])
+        self.assertEqual(names_stage_script(self.CITED), [])
+
+    def test_a_citation_with_no_revision_is_refused(self):
+        for bare in ("`git show scripts/lit_search.py`", "`git show :scripts/lit_search.py`",
+                     "`git show HEAD:scripts/lit_search.py`", "`python3 scripts/lit_search.py <dir>`"):
+            with self.subTest(bare=bare):
+                self.assertEqual(reaches_scripts(bare), [1])
+                self.assertEqual(names_stage_script(bare), ["lit_search.py"])
+
+    def test_a_bare_use_beside_a_citation_is_still_refused(self):
+        text = f"{self.CITED}\nsubprocess.run(['scripts/check.sh'])\nfrom scripts import lit_add\n"
+
+        self.assertEqual(reaches_scripts(text), [2])
+        self.assertEqual(names_stage_script(f"{self.CITED} then python3 lit_add.py"), ["lit_add.py"])
+
+    def test_the_old_seam_is_still_refused(self):
+        self.assertEqual(reaches_scripts("SCRIPTS = ROOT / 'x'"), [1])
 
 
 class SyncSparesOnlyWhatItSays(unittest.TestCase):
