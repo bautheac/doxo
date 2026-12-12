@@ -14,6 +14,8 @@ For every `search-*` folder of the Review and the bibliography the config names:
   - IDs are unique in each included.jsonl. Rows that merged_into, in any search, makes one
     work count once: the first work's row if there is one. No other row of it is included
     in the same search while that one is not
+  - no two included rows of one search, neither carrying merged_into, share a DOI, arXiv ID (an arXiv
+    DOI counts as one) or source ID. A shared title alone is no reason: two works may have one
   - over all searches, the DOIs and titles of included works are unique
   - an ID that two searches hold is one work: its rows share a DOI, arXiv ID or source ID, or
     a title with a family name in common (where one side names no author, years at most one
@@ -195,6 +197,9 @@ def check(review):
             other = stands_for[w["id"]]
             if w["status"] == "inc" and status[other] != "inc":
                 problems.append(f"included.jsonl: {w['id']} is included but is the same work as {other}, which is not")
+        unmarked = [w for w in found if w["status"] == "inc" and w["id"] not in into]
+        for (kind, value), ids in repeated((w["id"], key) for w in unmarked for key in marks(w) if key[0] != "title"):
+            problems.append(f"included.jsonl: {', '.join(ids)} share {kind} {value}")
         for w in found:
             if w["status"] == "inc" and stands_for[w["id"]] == w["id"]:
                 included.setdefault(first(into, w["id"]), w)

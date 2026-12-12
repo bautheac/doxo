@@ -136,3 +136,40 @@ class Command(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharedKeys(unittest.TestCase):
+    """Two included rows of one Search that share an identifier are one paper held twice."""
+
+    def check(self, *rows):
+        review = throwaway_review(self, "search-x")
+        write(review.search("search-x") / "included.jsonl", [
+            {"status": "inc", "code": "I1", "authors": ["Ada Lovelace"], **row} for row in rows])
+        review.bibliography.write_text("")
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+        return printed.splitlines(), code
+
+    def test_an_arxiv_id_and_an_arxiv_doi_of_it_are_refused_with_both_ids_and_the_key(self):
+        lines, code = self.check(
+            {"id": "W0109", "title": "EvasionBench: A Large-Scale Benchmark", "arxiv": "2601.09142v2"},
+            {"id": "E-1150", "title": "EvasionBench: Detecting Evasive Answers",
+             "doi": "10.48550/arXiv.2601.09142"})
+        self.assertEqual(code, 1, lines)
+        self.assertIn("included.jsonl: W0109, E-1150 share arxiv 2601.09142", lines)
+
+    def test_a_shared_source_id_is_refused(self):
+        lines, code = self.check({"id": "W0001", "title": "One", "s2": "abc"},
+                                 {"id": "H-0001", "title": "Another", "s2": "abc"})
+        self.assertEqual(code, 1, lines)
+        self.assertIn("included.jsonl: W0001, H-0001 share s2 abc", lines)
+
+    def test_a_mark_on_either_row_clears_the_pair(self):
+        lines, code = self.check({"id": "W0001", "title": "One", "arxiv": "2601.09142"},
+                                 {"id": "E-0001", "title": "Two", "doi": "10.48550/arxiv.2601.09142",
+                                  "merged_into": "W0001"})
+        self.assertNotIn("share", "\n".join(lines))
+
+    def test_two_works_that_only_share_a_title_are_not_refused(self):
+        lines, code = self.check({"id": "W0001", "title": "Introduction", "arxiv": "2601.00001"},
+                                 {"id": "W0002", "title": "Introduction", "arxiv": "2601.00002"})
+        self.assertNotIn("share arxiv", "\n".join(lines))
