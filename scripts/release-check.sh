@@ -16,7 +16,7 @@ if [[ -z $tag ]]; then
   exit 2
 fi
 
-# Six sources of authority have to be excluded for this to be the read a consumer makes, and clearing the
+# Seven sources of authority have to be excluded for this to be the read a consumer makes, and clearing the
 # obvious one is not enough on its own. `credential.helper` signs the request with this machine's login.
 # `http.<url>.extraheader` is a header rather than a credential, and it is what `actions/checkout` writes into
 # `.git/config` when it persists the job token, so clearing the helper leaves that header attached -- and
@@ -27,11 +27,12 @@ fi
 # GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n pairs, and GIT_CONFIG_PARAMETERS, which `git -c` exports to children), and
 # a GIT_DIR points it back at the clone's own config from any folder, so those are unset too. libcurl reads
 # $HOME/.netrc on its own and answers a 401 with it whatever git's settings say, so HOME is the empty scratch
-# folder. A private repository then answers the way it answers to nobody, instead of opening for a token a
-# consumer's runner does not have.
+# folder. The scratch folder may sit inside a repository when TMPDIR points into one, so GIT_CEILING_DIRECTORIES
+# stops git walking up to that repository's config. A private repository then answers the way it answers to
+# nobody, instead of opening for a token a consumer's runner does not have.
 probe_repo() {
   ( cd "$scratch" && env -u GIT_DIR -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS HOME="$scratch" \
-      GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= \
+      GIT_CEILING_DIRECTORIES="$(dirname "$scratch")" GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= \
       GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
       git -c credential.helper= ls-remote --tags "$@" )
 }
