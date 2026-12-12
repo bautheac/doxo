@@ -18,14 +18,20 @@ def commands(text):
     return [shlex.split(line, comments=True) for line in text.splitlines() if line.split("#")[0].strip()]
 
 
+def below_root(operand):
+    """Whether an operand is a folder inside the repository, once `..` and links are resolved."""
+    path = (ROOT / operand).resolve()
+    return path.is_dir() and ROOT.resolve() in path.parents
+
+
 def whole_tree_words(words):
     """The words of one command that reach past a named folder, or that leave the folder to the tool."""
     found = [w for w in words if w in WHOLE_TREE or "**" in w]
     if "find" in words:
         found.append("find")
-    if words[:3] == ["uvx", "ruff@0.17.7", "check"]:
+    if words[:1] == ["uvx"] and words[1].split("@")[0] == "ruff" and "check" in words:
         folders = words[words.index("--select") + 2:] if "--select" in words else []
-        if not folders or not all((ROOT / f).is_dir() for f in folders):
+        if not folders or not all(below_root(f) for f in folders):
             found.append("ruff without named folders")
     return found
 
@@ -41,6 +47,10 @@ class TheGateIsPathScoped(unittest.TestCase):
                        "uvx ruff@0.17.7 check --no-cache --isolated --select E9,F",
                        "uvx ruff@0.17.7 check --select E9,F src ./",
                        "uvx ruff@0.17.7 check --select E9,F nope",
+                       "uvx ruff@0.17.7 check --select E9,F src/..",
+                       "uvx ruff@0.17.7 check --select E9,F ./.",
+                       "uvx ruff@0.17.7 check --select E9,F ../elsewhere",
+                       "uvx ruff@0.17.8 check --no-cache --isolated --select E9,F",
                        "shellcheck $(find . -name '*.sh')",
                        "shellcheck **/*.sh",
                        "yamllint ."):
