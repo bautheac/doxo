@@ -286,9 +286,8 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
     def test_no_test_calls_inside_a_stage_module(self):
         """The seam is the `doxo` command: no test imports a stage module to call its functions.
 
-        Spec #2's testing decision, and the rule two files still broke at the tip: they imported
-        `doxo.check.check` and `doxo.review.find` and checked a Review of their own making, so what they
-        proved was a Python function rather than the command a researcher runs and CI gates on. A test may
+        A test that imports `doxo.check.check` or `doxo.review.find` and checks a Review of its own
+        making proves a Python function, not the command a researcher runs and CI gates on. A test may
         import `doxo.cli` for the stage list (tests/test_shared_modules.py does), which is reading what the
         command offers, not running a stage past it.
         """
@@ -306,6 +305,30 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         and a stage script put back there fails this check by name."""
         self.assertEqual(sorted(p.name for p in (ROOT / "scripts").iterdir()),
                          ["check.sh", "pr-review.sh", "release-check.sh", "secret_scan.py"])
+
+
+class TestsCiteOnlyWhatAReaderCanOpen(unittest.TestCase):
+    """No test says "spec #N": that spec lives outside this repository, so a reader cannot follow it.
+
+    State the behaviour in the docstring instead, or cite a reference this repository holds, such as
+    `bautheac/doxo#N` or a path under `docs/adr/`.
+    """
+
+    UNRESOLVABLE = re.compile(r"\bspec(?:ification)?\s*#\d+", re.I)
+
+    def test_the_pattern_catches_a_spec_citation(self):
+        for cited in ("(spec #2, Out of Scope)", "Spec #2's testing decision", "for the whole of spec #2"):
+            with self.subTest(cited=cited):
+                self.assertTrue(self.UNRESOLVABLE.search(cited))
+        self.assertFalse(self.UNRESOLVABLE.search("see bautheac/doxo#2 and docs/adr/0001-x.md"))
+
+    def test_no_test_cites_a_spec_by_number(self):
+        for path in sorted((ROOT / "tests").rglob("*.py")):
+            if path == OWN:  # this file spells the pattern out
+                continue
+            with self.subTest(path=path.name):
+                found = self.UNRESOLVABLE.findall(path.read_text())
+                self.assertEqual(found, [], f"{path.name} cites {found}: say what it means, or cite an issue here")
 
 
 class GoldenRecordsMayCiteTheirRevision(unittest.TestCase):
@@ -345,8 +368,8 @@ class SyncSparesOnlyWhatItSays(unittest.TestCase):
 
     `doxo sync` queues a change for every item of a work some Search still includes, and PUTs it, so a
     name corrected in the library is replaced on the next run; only an item of a work every Search
-    excludes keeps its `lit-status` line. The README said otherwise for the whole of spec #2, in the bullet
-    above the one that contradicts it, and a researcher who trusted it lost a hand repair.
+    excludes keeps its `lit-status` line. The README once said otherwise, in the bullet above the one that
+    contradicts it, and a researcher who trusted it lost a hand repair.
 
     The condition and the claim have to share a clause, not merely a sentence: the sentence the README
     carried named the exclusion in the clause about *adding* a Work, which is a different claim, and a

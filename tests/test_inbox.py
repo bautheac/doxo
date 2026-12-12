@@ -177,9 +177,9 @@ class Stops(unittest.TestCase):
         self.assertEqual(tree(review.root), before, "a clashing ID files and removes nothing")
 
     def test_a_search_with_no_inbox_stops_the_way_the_script_did(self):
-        """No fulltext/inbox/ is the one crash this stage has always had: the script listed the folder
-        and never made it, so the run died on FileNotFoundError. `doxo inbox` keeps that, and a fix is
-        its own issue (spec #2, Out of Scope)."""
+        """A Search with no fulltext/inbox/ folder stops the run with FileNotFoundError: the stage lists
+        the folder and never creates it. This test pins that behaviour as it is today; making the stage
+        create the folder instead is a change this test does not ask for."""
         review = throwaway_review(self, NAME)
         write(review.search(NAME) / "included.jsonl", [row("W0001", access_route="none found")])
         before = tree(review.root)
