@@ -299,7 +299,7 @@ def items_followed(have, combined, merged):
         if w["id"] in combined.shared:
             # One item: under the speaking row's ID, else the first ID, else another of the work's.
             first = first_of(merged, w["id"])
-            mine = [i for i in have if first_of(merged, i) == first]
+            mine = [i for i in have if first_of(merged, i) == first and (i in combined.by_id or i == first)]
             lid = min(mine, key=lambda i: (i != w["id"], i != first, i), default=None)
         else:
             first = first_of(merged, w["id"])
