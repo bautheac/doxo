@@ -1,10 +1,10 @@
 """Rerunning a stage keeps the IDs that screening files, PDF names and Altero items refer to.
 
-Each test runs the real script on a small search directory, with the network faked.
+Each test runs the `doxo` command on a throwaway Review, with the network faked.
 """
 import json, unittest
 
-from fake_network import Response, SearchDir, offline, run, work, write
+from fake_network import Response, offline, run_doxo, throwaway_review, work, write
 
 
 def rows(path):
@@ -20,15 +20,23 @@ def record(n, **extra):
             "year": 2025, "doi": f"10.1/{n}", "arxiv": None, "abstract": "", "authors": ["A B"], **extra}
 
 
-class Dedupe(SearchDir):
+class Dedupe(unittest.TestCase):
+    """`doxo dedupe` on a Review: a rerun keeps works.jsonl's rows, IDs and stored values."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_new_records_do_not_renumber_old_works(self):
         write(self.dir / "records.jsonl", [record(1), record(2)])
-        run("lit_dedupe.py", [str(self.dir)], offline)
+        run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline)
         before = ids(self.dir / "works.jsonl", "doi")
 
         # Found by two queries, so it sorts ahead of the older works.
         write(self.dir / "records.jsonl", [record(1), record(2), record(0), record(0, query="Q2")])
-        run("lit_dedupe.py", [str(self.dir)], offline)
+        run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline)
         after = ids(self.dir / "works.jsonl", "doi")
 
         self.assertEqual({d: after[d] for d in before}, before)
@@ -36,7 +44,7 @@ class Dedupe(SearchDir):
 
     def merge(self, *records):
         write(self.dir / "records.jsonl", records)
-        return run("lit_dedupe.py", [str(self.dir)], offline)
+        return run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline).printed
 
     def works(self):
         return rows(self.dir / "works.jsonl")
@@ -165,7 +173,11 @@ class Dedupe(SearchDir):
         self.assertIn("works 1, new 1;", printed)
 
 
-class Snowball(SearchDir):
+class Snowball(unittest.TestCase):
+    """`doxo snowball` on a Review: a rerun keeps snowball-1.jsonl's rows, IDs and stored values."""
+
+    SEARCH = "search-2026-12-10"
+
     def openalex(self, references, status=200):
         def serve(request):
             url, params = request.url, request.params
@@ -178,10 +190,11 @@ class Snowball(SearchDir):
         return serve
 
     def snowball(self, serve):
-        run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        return run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root, serve)
 
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED", "doi": None}])
         (self.dir / "seeds-1.txt").write_text("W0001\n")
 
@@ -197,9 +210,10 @@ class Snowball(SearchDir):
     def test_failed_request_leaves_the_round_untouched(self):
         self.snowball(self.openalex(["W10"]))
         before = (self.dir / "snowball-1.jsonl").read_text()
-        with self.assertRaises(SystemExit):
-            self.snowball(self.openalex([], status=500))
 
+        printed, code = self.snowball(self.openalex([], status=500))
+
+        self.assertEqual(code, 1, printed)
         self.assertEqual((self.dir / "snowball-1.jsonl").read_text(), before)
 
 
@@ -214,7 +228,8 @@ class Snowball(SearchDir):
                 return Response({"results": [], "meta": {}})
             return Response({"results": [works[i] for i in request.params["filter"].split(":", 1)[1].split("|")]})
 
-        return run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        return run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root,
+                        serve).printed
 
     def candidates(self):
         return rows(self.dir / "snowball-1.jsonl")
@@ -254,7 +269,7 @@ class Snowball(SearchDir):
                 return Response({"results": [], "meta": {}})
             return Response({"results": [{"id": "W10", "title": "A sufficiently long candidate title, W10"}]})
 
-        run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root, serve)
 
         self.assertEqual({i: c["via"] for i, c in self.candidates().items()},
                          {"S1-0001": ["back:W0001", "back:W0002"]})
@@ -290,7 +305,15 @@ class Snowball(SearchDir):
         self.assertIn("candidates 1, new 1;", printed)
 
 
-class Expand(SearchDir):
+class Expand(unittest.TestCase):
+    """`doxo expand` on a throwaway Review: a rerun keeps expand.jsonl's rows, IDs and stored values."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def sources(self, ssrn_titles):
         def serve(request):
             url, params = request.url, request.params
@@ -310,9 +333,9 @@ class Expand(SearchDir):
         write(self.dir / "works.jsonl",
               [{"id": w, "title": f"Seed {w}", "doi": None, "arxiv": None} for w in ("W0035", "W0047", "W1141")])
         write(self.dir / "included.jsonl", [])
-        run("lit_expand.py", [str(self.dir)], self.sources(["first", "second"]))
+        run_doxo(["expand", self.SEARCH], self.review.root, self.sources(["first", "second"]))
         before = ids(self.dir / "expand.jsonl", "title")
-        run("lit_expand.py", [str(self.dir)], self.sources(["third"]))
+        run_doxo(["expand", self.SEARCH], self.review.root, self.sources(["third"]))
         after = ids(self.dir / "expand.jsonl", "title")
 
         self.assertEqual(after, {**before, "third": "E-0003"})
@@ -330,7 +353,7 @@ class Expand(SearchDir):
             write(self.dir / "works.jsonl", [{"id": w, "title": f"Seed {w}", "doi": None, "arxiv": None}
                                              for w in ("W0035", "W0047", "W1141")])
             write(self.dir / "included.jsonl", [])
-        return run("lit_expand.py", [str(self.dir)], serve)
+        return run_doxo(["expand", self.SEARCH], self.review.root, serve).printed
 
     def records(self):
         return rows(self.dir / "expand.jsonl")
@@ -366,7 +389,7 @@ class Expand(SearchDir):
             return self.sources([])(request)
 
         self.expand()
-        return run("lit_expand.py", [str(self.dir)], serve)
+        return run_doxo(["expand", self.SEARCH], self.review.root, serve).printed
 
     def marked(self):
         return {i: r["merged_into"] for i, r in self.records().items() if r.get("merged_into")}
@@ -411,14 +434,19 @@ class Expand(SearchDir):
                 self.assertEqual(self.marked(), {})
 
 
-class SeedSearch(SearchDir):
-    """A full run truncates its two files (see scripts/README.md): a rerun of one pair must not."""
+class SeedSearch(unittest.TestCase):
+    """A full run truncates its two files (see README.md): a rerun of one pair must not."""
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
 
     def search(self, wid):
         def serve(request):
             return Response({"results": [{"id": wid, "title": f"Title of {wid}"}], "meta": {"count": 1}})
 
-        run("lit_search.py", [str(self.dir), "openalex:Q1_llm_analyst_report"], serve)
+        run_doxo(["search", self.dir.name, "openalex:Q1_llm_analyst_report"], self.review.root, serve)
 
     def test_rerunning_one_pair_keeps_every_earlier_line(self):
         self.search("W10")
@@ -430,39 +458,65 @@ class SeedSearch(SearchDir):
         self.assertEqual((self.dir / "hits.tsv").read_text().splitlines()[:-1], hits.splitlines())
 
 
-class Adding(SearchDir):
+class Adding(unittest.TestCase):
+    """`doxo add` on a Review: a rerun adds the new works and leaves the earlier rows as written."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_rerun_adds_new_works_and_leaves_earlier_rows_as_written(self):
         write(self.dir / "works.jsonl", [{"id": f"W000{n}", "title": f"Title {n}", "arxiv": f"2501.0000{n}"}
                                          for n in (1, 2)])
         (self.dir / "screening_decisions.txt").write_text("1 inc I1\n")
-        run("lit_add.py", [str(self.dir)], offline)
+        run_doxo(["add", self.SEARCH], self.review.root, offline)
         edited = (self.dir / "included.jsonl").read_text().replace("Title 1", "Repaired by hand")
         (self.dir / "included.jsonl").write_text(edited)
 
         (self.dir / "screening_decisions.txt").write_text("1 exc E1\n2 inc I1\n")
-        run("lit_add.py", [str(self.dir)], offline)
+        run_doxo(["add", self.SEARCH], self.review.root, offline)
 
         after = (self.dir / "included.jsonl").read_text()
         self.assertTrue(after.startswith(edited))
         self.assertEqual(list(rows(self.dir / "included.jsonl")), ["W0001", "W0002"])
 
 
-class Access(SearchDir):
+class Access(unittest.TestCase):
+    """`doxo access` on a Review: a rerun keeps every row, and the route one of them was set to by hand."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_rerun_keeps_every_row_and_a_route_set_by_hand(self):
         by_hand = work("W0001", access_route="library", oa_url="https://library.example/1", note="mine")
         excluded = work("W0002", status="exc", code="E1")
         write(self.dir / "included.jsonl", [by_hand, excluded, work("W0003", arxiv="2501.00003")])
-        run("lit_access.py", [str(self.dir)], offline)
+        run_doxo(["access", self.SEARCH], self.review.root, offline)
         once = (self.dir / "included.jsonl").read_text()
 
-        run("lit_access.py", [str(self.dir)], offline)
+        run_doxo(["access", self.SEARCH], self.review.root, offline)
 
         self.assertEqual((self.dir / "included.jsonl").read_text(), once)
         after = rows(self.dir / "included.jsonl")
         self.assertEqual((after["W0001"], after["W0002"]), (by_hand, excluded))
 
 
-class Versions(SearchDir):
+class Versions(unittest.TestCase):
+    """`doxo versions` on a Review: a rerun that finds nothing leaves every earlier row alone."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_rerun_that_finds_nothing_keeps_earlier_results_and_pdfs(self):
         write(self.dir / "included.jsonl", [work("W0001", access_route="none found"),
                                             work("W0002", access_route="none found")])
@@ -473,22 +527,31 @@ class Versions(SearchDir):
                    "W0002\trejected\t-\t2\tby hand\t"]
         (self.dir / "versions.tsv").write_text("\n".join([header, *earlier]) + "\n")
 
-        run("lit_versions.py", [str(self.dir)], lambda request: Response({}))
+        run_doxo(["versions", self.SEARCH], self.review.root, lambda request: Response({}))
 
         self.assertEqual((self.dir / "versions.tsv").read_text().splitlines(), [header, *earlier])
         self.assertEqual((self.dir / "fulltext" / "W0001.pdf").read_text(), "%PDF\nAs it was")
 
 
-class Bibliography(SearchDir):
+class Bibliography(unittest.TestCase):
+    """`doxo bibliography` on a Review: a rerun writes the same keys and the same hand-made entry."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes no name: it exports every Search of the Review, so it needs a Review."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_rerun_keeps_every_key_and_the_entry_made_by_hand(self):
         write(self.dir / "included.jsonl", [work("W0001", doi=None), work("W0002", doi=None, arxiv="2501.00002")])
         (self.dir / "manual.bib").write_text("% W0001\n@book{W0001,\n  author = {Ada Lovelace}\n}\n")
-        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
-        once = (self.dir / "out.bib").read_text()
+        run_doxo(["bibliography"], self.review.root, offline)
+        once = self.review.bibliography.read_text()
 
-        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+        run_doxo(["bibliography"], self.review.root, offline)
 
-        self.assertEqual((self.dir / "out.bib").read_text(), once)
+        self.assertEqual(self.review.bibliography.read_text(), once)
         self.assertIn("@book{W0001,", once)
         self.assertIn("@misc{W0002,", once)
 

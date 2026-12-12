@@ -1,8 +1,16 @@
-#!/usr/bin/env python3
-"""Check that the committed search data agrees with itself. Offline.
+"""Check that the committed search data of a **Review** agrees with itself. Offline.
 
-Usage: python3 scripts/lit_check.py [repo root]
-Checks, for docs/research/search-*/ and docs/research/references.bib:
+`doxo check` takes no arguments: the Searches it checks and the bibliography it compares them to
+come from the Review config (see `doxo.review`). Writes nothing. Prints one line per problem and
+exits 1 if there is any, 0 if there is none, so that CI can run it.
+
+A config that points a path at a place which is not there -- a searches folder that does not exist, a
+bibliography that could never be written -- ends the run with one line naming the field, before any data
+is read: a checker that found no Search would report the Review as consistent, and a green gate that read
+nothing is worse than a red one. A bibliography file that is simply absent is a different case, and is
+judged by whether the Review has anything to put in it.
+
+For every `search-*` folder of the Review and the bibliography the config names:
   - IDs are unique in each included.jsonl. Rows that merged_into, in any search, makes one
     work count once: the first work's row if there is one. No other row of it is included
     in the same search while that one is not
@@ -11,15 +19,22 @@ Checks, for docs/research/search-*/ and docs/research/references.bib:
     a title with a family name in common (where one side names no author, years at most one
     apart). A title of 25 characters or fewer also needs the years, where both give any, to
     be equal, and no two DOIs or two arXiv IDs
-  - references.bib holds exactly the included works of every search, with the inclusion
+  - the bibliography holds exactly the included works of every search, with the inclusion
     codes of the earliest search that includes each
   - under each marker line there is one entry, keyed to that work, with the same
     first author as included.jsonl
   - every ID in a screening or seed file has a record in its search. An excluded hand-search hit
     may instead carry its title and arXiv ID on the decision line
-Prints one line per problem and exits 1 if there is any.
+
+The checker shares no code with the bibliography writer, on purpose: a checker that reads the file
+with the writer's parser accepts whatever the writer gets wrong (docs/adr/0001). The Review config is
+all it takes from the package.
 """
-import collections, glob, itertools, json, os, re, sys, unicodedata
+import argparse, collections, glob, itertools, json, os, re, sys, unicodedata
+
+from doxo.review import find
+
+ASKS_WITH = ()  # reads the committed data of the Review: it asks no source, so it needs no key
 
 
 def rows(path):
@@ -143,7 +158,8 @@ def screened_ids(search):
     def wid(token):
         return f"W{int(token):04d}" if token.isdigit() else token
 
-    for path in sorted(glob.glob(f"{search}/screening*.txt") + glob.glob(f"{search}/seeds-*.txt")):
+    here = glob.escape(search)  # the folder of a Review comes from its config, so it is a path first
+    for path in sorted(glob.glob(f"{here}/screening*.txt") + glob.glob(f"{here}/seeds-*.txt")):
         for p in lines(path):
             if p[0].startswith("H-") and p[1:2] == ["exc"] and "arxiv" in p:
                 continue
@@ -156,11 +172,11 @@ def screened_ids(search):
                 yield "title_pass.txt", wid(token)
 
 
-def check(root):
-    research = os.path.join(root, "docs/research")
+def check(review):
+    searches = [s.rstrip("/") for s in sorted(glob.glob(f"{glob.escape(str(review.searches))}/search-*/"))]
     problems, included = [], {}  # included: the work's first ID -> its row
-    searches = [s.rstrip("/") for s in sorted(glob.glob(f"{research}/search-*/"))]
-    records = {s: [r for path in glob.glob(f"{s}/*.jsonl") for r in rows(path) if "id" in r] for s in searches}
+    records = {s: [r for path in glob.glob(f"{glob.escape(s)}/*.jsonl") for r in rows(path) if "id" in r]
+               for s in searches}
     into = {r["id"]: r["merged_into"] for s in searches for r in records[s] if r.get("merged_into")}
     held = {}
     for search in searches:
@@ -194,7 +210,15 @@ def check(root):
         problems.append(f"included.jsonl: {', '.join(ids)} share a title")
     included = {w["id"]: w for w in included.values()}
 
-    above, blocks = bib_entries(f"{research}/references.bib")
+    if not review.bibliography.is_file():
+        # A Review with included works and no bibliography is a run short, not a file to open: one line
+        # says what to run. A Review with nothing included has no bibliography to need yet, so the absent
+        # file is no problem, and the checks above are all there is to say.
+        if included:
+            problems.append(f"{review.bibliography.name}: not written yet: run doxo bibliography")
+        return problems, len(included)
+
+    above, blocks = bib_entries(review.bibliography)
     if re.search(r"^@\w+\{", above, re.M):
         problems.append("references.bib: an entry sits above the first marker line")
     for wid, ids in repeated((wid, wid) for wid, _, _ in blocks):
@@ -214,7 +238,17 @@ def check(root):
     return problems, len(included)
 
 
-if __name__ == "__main__":
-    problems, n = check(sys.argv[1] if len(sys.argv) > 1 else ".")
+def main(argv):
+    """Run the check on the Review of the current folder."""
+    parser = argparse.ArgumentParser(
+        prog="doxo check",
+        description="Check that the Review's committed search data agrees with itself, and its "
+                    "bibliography with that data. Writes nothing. Exits 1 on any problem, 0 if there "
+                    "is none, so that CI can run it.",
+    )
+    parser.parse_args(argv)  # the searches and the bibliography come from doxo.toml, not the command
+    review = find()
+    review.stop_if_unusable("searches", "bibliography")
+    problems, n = check(review)
     print("\n".join(problems) if problems else f"search data consistent: {n} included works")
     sys.exit(1 if problems else 0)

@@ -15,7 +15,7 @@ A DOI, arXiv ID or source ID is evidence that two descriptions are one work. A t
 weak evidence: it finds a row only where no identifier both carry differs, and it never
 marks two rows as one. For a work that only another search holds it is weaker still, and
 same_title_elsewhere asks more of it.
-lit_check.py does not use this (docs/adr/0001).
+`doxo check` does not use this (docs/adr/0001).
 """
 import glob
 import itertools
@@ -24,8 +24,8 @@ import os
 import re
 from typing import NamedTuple
 
-from shared.safe_write import write_jsonl
-from shared.work_identity import arxiv_in_doi, norm_doi, surnames, title_key, unversioned
+from doxo.safe_write import write_jsonl
+from doxo.work_identity import arxiv_in_doi, norm_doi, surnames, title_key, unversioned
 
 # What a work brings with it from another search. Counts and provenance are this run's own.
 FROM_ELSEWHERE = ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract",

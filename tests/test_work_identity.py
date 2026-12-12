@@ -1,10 +1,10 @@
 """Every stage reads titles, DOIs, arXiv IDs and "published or preprint" the same way.
 
-Each test runs a whole stage on a throwaway search folder, with the network faked.
+Each test runs a whole `doxo` stage on a throwaway Review, with the network faked.
 """
 import json, unittest
 
-from fake_network import Library, Response,SearchDir, offline, run, work, write
+from fake_network import Library, Response, offline, run_doxo, throwaway_review, work, write
 
 # One title, as two sources might spell it.
 ACCENTED = "Na\u00efve na\u00efvet\u00e9 in analysts' r\u00e9sum\u00e9 forecasts"
@@ -20,14 +20,23 @@ def record(title, **extra):
             "abstract": "", "authors": ["Ada Lovelace"], **extra}
 
 
-class Inbox(SearchDir):
+class Inbox(unittest.TestCase):
+    """`doxo inbox` on a throwaway Review: what a PDF's first pages must say to be filed."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def filed(self, title, page):
         """Whether the inbox files a PDF whose first page reads as page, for a work of that title."""
         write(self.dir / "included.jsonl", [work("W0001", title=title, access_route="none found")])
         inbox = self.dir / "fulltext" / "inbox"
         inbox.mkdir(parents=True)
         (inbox / "download.pdf").write_text(f"%PDF\n{page}")
-        run("lit_inbox.py", [str(self.dir)], offline)
+        run_doxo(["inbox", self.SEARCH], self.review.root, serve=offline)
         return (self.dir / "fulltext" / "W0001.pdf").exists()
 
     def test_a_title_extracted_with_ligatures_is_filed(self):
@@ -42,19 +51,31 @@ class Inbox(SearchDir):
                                    "Manoeuvres in Sorensen, Lukasiewicz and Yildiz filings\nAda Lovelace"))
 
 
-class Merge(SearchDir):
+class Merge(unittest.TestCase):
+    """`doxo dedupe` folds accents the same way in a title and in a merge key."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_records_whose_titles_differ_only_in_accents_are_one_work(self):
         write(self.dir / "records.jsonl", [record(ACCENTED), record(PLAIN, source="core")])
 
-        run("lit_dedupe.py", [str(self.dir)], offline)
+        run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline)
 
         self.assertEqual([w["n_records"] for w in rows(self.dir / "works.jsonl")], [2])
 
-class KnownWorks(SearchDir):
+class KnownWorks(unittest.TestCase):
     """A work already held, spelt with accents, is not a new candidate when a source leaves them off."""
 
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl",
               [{"id": w, "title": t, "openalex": o, "doi": None, "arxiv": None} for w, t, o in (
                   ("W0001", "Seed", "WSEED"), ("W0002", ACCENTED, None),
@@ -69,7 +90,7 @@ class KnownWorks(SearchDir):
             return Response({"results": [{"id": "W10", "title": PLAIN}]})
 
         (self.dir / "seeds-1.txt").write_text("W0001\n")
-        run("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        run_doxo(["snowball", self.SEARCH, "1", str(self.dir / "seeds-1.txt")], self.review.root, serve)
 
         self.assertEqual(rows(self.dir / "snowball-1.jsonl"), [])
 
@@ -84,18 +105,18 @@ class KnownWorks(SearchDir):
             return Response({}, 404)
 
         write(self.dir / "included.jsonl", [])
-        run("lit_expand.py", [str(self.dir)], serve)
+        run_doxo(["expand", self.SEARCH], self.review.root, serve)
 
         self.assertEqual(rows(self.dir / "expand.jsonl"), [])
 
-class OpenCopies(SearchDir):
+class OpenCopies(unittest.TestCase):
     """A source that leaves the accents off a title is still talking about the same work."""
 
-    def setUp(self):
-        super().setUp()
-        write(self.dir / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])
-
     def test_version_hunting_takes_the_scholar_result(self):
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])
+
         def serve(request):
             if "serpapi" in request.url:
                 return Response({"organic_results": [
@@ -104,9 +125,9 @@ class OpenCopies(SearchDir):
                 return Response(f"%PDF\n{PLAIN}\nAda Lovelace")
             return Response({})
 
-        run("lit_versions.py", [str(self.dir)], serve)
+        run_doxo(["versions", "search-2026-12-10"], review.root, serve)
 
-        self.assertTrue((self.dir / "fulltext" / "W0001.pdf").exists())
+        self.assertTrue((search / "fulltext" / "W0001.pdf").exists())
 
     def test_access_lookup_takes_the_core_copy(self):
         def serve(request):
@@ -114,13 +135,25 @@ class OpenCopies(SearchDir):
                 return Response({}, 404)
             return Response({"results": [{"title": PLAIN, "downloadUrl": "https://core.example/1.pdf"}]})
 
-        run("lit_access.py", [str(self.dir)], serve)
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", title=ACCENTED, access_route="none found")])
 
-        self.assertEqual(rows(self.dir / "included.jsonl")[0]["access_route"], "CORE")
+        run_doxo(["access", "search-2026-12-10"], review.root, serve)
 
-class PublishedOrPreprint(SearchDir):
+        self.assertEqual(rows(search / "included.jsonl")[0]["access_route"], "CORE")
+
+class PublishedOrPreprint(unittest.TestCase):
+    """`doxo sync` on a Review: which item type a work's DOI, venue and status say it has."""
+
+    SEARCH = "search-2026-12-10"
     DOIS = ("10.48550/arxiv.2501.00001", "10.2139/ssrn.1", "10.5281/zenodo.1", "10.17605/osf.io/a",
             "10.6084/m9.figshare.1", "10.21203/rs.3.rs-1/v1", "10.31219/osf.io/b", "10.31235/osf.io/c")
+
+    def setUp(self):
+        """The stage takes no name: the Searches and the collection come from the Review's config."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
 
     def test_the_library_types_every_listed_preprint_server_as_a_preprint(self):
         write(self.dir / "included.jsonl", [
@@ -128,7 +161,7 @@ class PublishedOrPreprint(SearchDir):
             for n, doi in enumerate(self.DOIS, 1)])
         library = Library()
 
-        run("lit_altero.py", [str(self.dir), "Test"], library)
+        run_doxo(["sync"], self.review.root, library)
 
         self.assertEqual({d["DOI"]: d["itemType"] for d in library.items.values()},
                          dict.fromkeys(self.DOIS, "preprint"))
@@ -138,19 +171,26 @@ class PublishedOrPreprint(SearchDir):
               [work("W0001", doi="https://doi.org/10.1145/1", venue="ICAIF", access_route="none found")])
         library = Library()
 
-        run("lit_altero.py", [str(self.dir), "Test"], library)
+        run_doxo(["sync"], self.review.root, library)
 
         self.assertEqual([(d["itemType"], d["url"]) for d in library.items.values()],
                          [("conferencePaper", "https://doi.org/10.1145/1")])
 
 
-class Identifiers(SearchDir):
+class Identifiers(unittest.TestCase):
     """A DOI is the same DOI in either case, and arXiv writes its own as "10.48550/arXiv.<id>"."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """A Review, so a stage that takes a Search name has one to name it in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
 
     def test_records_whose_dois_differ_only_in_case_are_one_work(self):
         write(self.dir / "records.jsonl", [record("One title", doi="10.1/ABC"), record("Another", doi="10.1/abc")])
 
-        run("lit_dedupe.py", [str(self.dir)], offline)
+        run_doxo(["dedupe", self.SEARCH], self.review.root, serve=offline)
 
         self.assertEqual([w["n_records"] for w in rows(self.dir / "works.jsonl")], [2])
 
@@ -168,22 +208,22 @@ class Identifiers(SearchDir):
             {"id": w, "title": f"Seed {w}", "doi": d, "arxiv": None}
             for w, d in (("W0035", "10.2139/SSRN.1"), ("W0047", None), ("W1141", None))])
         write(self.dir / "included.jsonl", [])
-        run("lit_expand.py", [str(self.dir)], serve)
+        run_doxo(["expand", self.SEARCH], self.review.root, serve)
 
         self.assertEqual(rows(self.dir / "expand.jsonl"), [])
 
     def test_access_lookup_reads_the_arxiv_id_from_its_doi(self):
         write(self.dir / "included.jsonl", [work("W0001", doi="10.48550/arXiv.2501.00001")])
 
-        run("lit_access.py", [str(self.dir)], offline)
+        run_doxo(["access", self.SEARCH], self.review.root, serve=offline)
 
         self.assertEqual(rows(self.dir / "included.jsonl")[0]["oa_url"], "https://arxiv.org/abs/2501.00001")
 
     def test_access_lookup_points_to_ssrn_for_a_doi_written_as_a_link(self):
         write(self.dir / "included.jsonl", [work("W0001", doi="https://doi.org/10.2139/SSRN.1")])
 
-        run("lit_access.py", [str(self.dir)],
-            lambda request: Response({}, 404) if "unpaywall" in request.url else Response({"results": []}))
+        run_doxo(["access", self.SEARCH], self.review.root,
+                 lambda request: Response({}, 404) if "unpaywall" in request.url else Response({"results": []}))
 
         self.assertEqual(rows(self.dir / "included.jsonl")[0]["try_first"],
                          "SSRN (free account): https://doi.org/10.2139/ssrn.1")
@@ -191,9 +231,9 @@ class Identifiers(SearchDir):
     def test_bibliography_does_not_ask_the_registry_for_an_arxiv_doi(self):
         write(self.dir / "included.jsonl", [work("W0001", doi="10.48550/arXiv.2501.00001")])
 
-        run("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], offline)
+        run_doxo(["bibliography"], self.review.root, offline)
 
-        self.assertIn("eprint = {2501.00001}", (self.dir / "out.bib").read_text())
+        self.assertIn("eprint = {2501.00001}", self.review.bibliography.read_text())
 
 
 if __name__ == "__main__":

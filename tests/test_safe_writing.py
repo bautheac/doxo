@@ -2,7 +2,7 @@
 import builtins, contextlib, json, pathlib, unittest
 from unittest import mock
 
-from fake_network import Response, SearchDir, offline, run, work, write
+from fake_network import Response, offline, run_doxo, throwaway_review, work, write
 
 
 @contextlib.contextmanager
@@ -27,37 +27,48 @@ def full_disk(folder):
         yield
 
 
-class FullDisk(SearchDir):
-    def assert_kept(self, name, script, args, serve):
-        path = self.dir / name
-        before, files = path.read_text(), sorted(p.name for p in self.dir.iterdir())
-        with full_disk(self.dir), self.assertRaises(OSError):
-            run(script, args, serve)
+class FullDisk(unittest.TestCase):
+    """A stage run while the disk fills up: the file it was rewriting keeps the bytes it had."""
+
+    def assert_kept(self, folder, name, argv, cwd, serve):
+        """The same for a run of the `doxo` command in the Review of `cwd`, working on `folder`."""
+        path = folder / name
+        before, files = path.read_text(), sorted(p.name for p in folder.iterdir())
+        with full_disk(folder), self.assertRaises(OSError):
+            run_doxo(argv, cwd, serve)
         self.assertEqual(path.read_text(), before)
-        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), files)  # no part file left behind
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), files)  # no part file left behind
 
     def test_access_keeps_the_shortlist(self):
-        write(self.dir / "included.jsonl", [work("W0001", arxiv="2501.00001")])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", arxiv="2501.00001")])
 
-        self.assert_kept("included.jsonl", "lit_access.py", [str(self.dir)], offline)
+        self.assert_kept(search, "included.jsonl", ["access", "search-2026-12-10"], review.root, offline)
 
     def test_add_keeps_the_shortlist(self):
-        write(self.dir / "included.jsonl", [work("W0001")])
-        write(self.dir / "works.jsonl", [work("W0002", arxiv="2501.00001")])
-        (self.dir / "screening-extra.txt").write_text("W0002 inc I1\n")
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001")])
+        write(search / "works.jsonl", [work("W0002", arxiv="2501.00001")])
+        (search / "screening-extra.txt").write_text("W0002 inc I1\n")
 
-        self.assert_kept("included.jsonl", "lit_add.py", [str(self.dir)], offline)
+        self.assert_kept(search, "included.jsonl", ["add", "search-2026-12-10"], review.root, offline)
 
     def test_merge_keeps_the_works(self):
-        write(self.dir / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "A paper", "doi": "10.1/a"}])
-        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "A paper", "doi": "10.1/a"}])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "A paper", "doi": "10.1/a"}])
+        write(search / "works.jsonl", [{"id": "W0001", "title": "A paper", "doi": "10.1/a"}])
 
-        self.assert_kept("works.jsonl", "lit_dedupe.py", [str(self.dir)], offline)
+        self.assert_kept(search, "works.jsonl", ["dedupe", "search-2026-12-10"], review.root, offline)
 
     def test_snowball_keeps_the_round(self):
-        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED"}])
-        write(self.dir / "snowball-1.jsonl", [{"id": "S1-0001", "openalex": "W10"}])
-        (self.dir / "seeds-1.txt").write_text("W0001\n")
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": "WSEED"}])
+        write(search / "snowball-1.jsonl", [{"id": "S1-0001", "openalex": "W10"}])
+        (search / "seeds-1.txt").write_text("W0001\n")
 
         def serve(request):
             if request.url.endswith("/works/WSEED"):
@@ -66,18 +77,22 @@ class FullDisk(SearchDir):
                 return Response({"results": []})
             return Response({"results": [{"id": "W10", "title": "Candidate"}]})
 
-        self.assert_kept("snowball-1.jsonl", "lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve)
+        self.assert_kept(search, "snowball-1.jsonl",
+                              ["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root, serve)
 
     def test_export_keeps_the_bibliography(self):
-        write(self.dir / "included.jsonl", [work("W0001", doi=None, arxiv="2501.00001")])
-        (self.dir / "references.bib").write_text("% W0001 I1\n@misc{W0001, title={Good entry}}\n")
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", doi=None, arxiv="2501.00001")])
+        review.bibliography.write_text("% W0001 I1\n@misc{W0001, title={Good entry}}\n")
 
-        self.assert_kept("references.bib", "lit_bibtex.py", [str(self.dir), str(self.dir / "references.bib")], offline)
+        self.assert_kept(review.bibliography.parent, review.bibliography.name,
+                              ["bibliography"], review.root, offline)
 
-
-class Downloading(SearchDir):
     def test_a_download_cut_short_leaves_no_copy(self):
-        write(self.dir / "included.jsonl", [work("W0001", access_route="none found")])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [work("W0001", access_route="none found")])
 
         def serve(request):
             if "openalex" in request.url:
@@ -86,20 +101,29 @@ class Downloading(SearchDir):
                 return Response("%PDF\nTitle of W0001 Ada Lovelace")
             return Response({})
 
-        with full_disk(self.dir), self.assertRaises(OSError):
-            run("lit_versions.py", [str(self.dir)], serve)
+        with full_disk(search), self.assertRaises(OSError):
+            run_doxo(["versions", "search-2026-12-10"], review.root, serve)
 
-        self.assertEqual(list((self.dir / "fulltext").iterdir()), [])
+        self.assertEqual(list((search / "fulltext").iterdir()), [])
 
 
-class Adding(SearchDir):
+class Adding(unittest.TestCase):
+    """`doxo add` on a Review: the rows already in the Shortlist keep the bytes they had."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_a_shortlist_saved_without_a_final_newline_keeps_its_last_row(self):
         old = json.dumps(work("W0001"))
         (self.dir / "included.jsonl").write_text(old)  # as some editors save it
         write(self.dir / "works.jsonl", [work("W0002", arxiv="2501.00001")])
         (self.dir / "screening-extra.txt").write_text("W0002 inc I1\n")
 
-        run("lit_add.py", [str(self.dir)], offline)
+        run_doxo(["add", self.SEARCH], self.review.root, offline)
 
         first, second = pathlib.Path(self.dir / "included.jsonl").read_text().splitlines()
         self.assertEqual((first, json.loads(second)["id"]), (old, "W0002"))

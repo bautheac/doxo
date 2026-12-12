@@ -1,43 +1,47 @@
-"""Push works that need library access into an Altero (Zotero-compatible) collection.
+"""Push works that need library access into the **Review**'s Altero (Zotero-compatible) collection.
 
-Usage (keys come from SOPS, never printed):
-  sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
-    'python3 scripts/lit_altero.py docs/research/search-2026-12-10 "Digital Financial Analyst" --dry-run'
+`doxo sync` takes no **Search** and no collection name. The collection is the one `doxo.toml` names as
+`collection`, so a typed name can neither create a second collection nor point at another one. It syncs
+the whole Review, over every Search in the Review's searches folder, which is why it needs no Search
+named either.
 
---dry-run lists what would be created, changed and attached, and writes nothing.
-Drop it to write.
+    doxo sync --dry-run
 
-One collection holds the works of every search: <dir> and the search-* folders beside it.
-A new item is tagged with the "tag" in the search.toml of each search that has the work and
-does not exclude it. Where several searches have a work, its item also gets any of those
-tags that it lacks. No tag is removed.
+--dry-run lists what would be created, changed and attached, and writes nothing. Drop it to write.
 
-Also uploads <dir>/fulltext/<lit-id>.pdf, or the one another search holds, as an attachment to each item that
-has no PDF yet, so the PDF syncs to Zotero Desktop. A link to a web page is not a
-PDF. An upload of the script's own that stopped halfway is resumed: the script
-knows its attachments by the note "Uploaded by lit_altero.py" on them, never by
-filename. An item with any other PDF attachment (linked or stored, whether or not
-its file has arrived) gets nothing, and that attachment is never uploaded to.
+A new item is tagged with the "tag" in the search.toml of each Search that has the work and does not
+exclude it. Where several Searches have a work, its item also gets any of those tags that it lacks.
+No tag is removed.
 
-Targets: included works with no open-access copy, unresolved works, and every
-included work whose PDF is held in a search's fulltext/, so that those PDFs reach
-Altero. Where searches judge a work differently, "inc" wins over "unres" and that over
-"exc". A work excluded by every search that has it is never added, and an item it already has is left
-untouched: no field changes and no PDF.
-Idempotent: reuses the collection by name (and stops, writing nothing, if two
-have that name), skips works already in it
-(matched on the "lit-id:" line in each item's Extra field), and brings the
-fields it manages on existing items (type, title, authors, date, DOI, URL,
-abstract, venue, and the lit-* and arXiv lines of Extra) in line with
-its shortlist row, keeping any other field and Extra line the user added, and any
-creator who is not an author (editor, translator and so on). A dry run shows
-the old and new value of each field it would change, shortened.
-Where two works are marked as one (merged_into), only one is a target, and neither a
-second item for it nor a change to the later one's item is made. Where several searches
-have such a work, the one item it has in the library follows the row that speaks for it
-across them, tags and PDF included, and keeps its own lit-id.
-An item whose lit-id is on no search's shortlist (a record since merged or
-removed) is reported and left untouched.
+Also uploads a Search's `fulltext/<lit-id>.pdf`, or the one another Search holds, as an attachment to
+each item that has no PDF yet, so the PDF syncs to Zotero Desktop. A link to a web page is not a PDF.
+An upload of this stage's own that stopped halfway is resumed: it knows its attachments by the note
+"Uploaded by lit_altero.py" on them, never by filename. An item with any other PDF attachment (linked
+or stored, whether or not its file has arrived) gets nothing, and that attachment is never uploaded to.
+
+Targets: included works with no open-access copy, unresolved works, and every included work whose PDF
+is held in a Search's fulltext/, so that those PDFs reach Altero. Where Searches judge a work
+differently, "inc" wins over "unres" and that over "exc". A work excluded by every Search that has it is
+never added, and an item of a work every Search excludes is left untouched: no field changes and no PDF.
+Every other item is a target, and the fields this stage manages on it are brought in line with its
+Shortlist row: a value corrected in the library alone, an author's name among them, is replaced.
+
+Idempotent: reuses the collection by name (and stops, writing nothing, if two have that name), skips
+works already in it (matched on the "lit-id:" line in each item's Extra field), and brings the fields it
+manages on existing items (type, title, authors, date, DOI, URL, abstract, venue, and the lit-* and
+arXiv lines of Extra) in line with its Shortlist row, keeping any other field and Extra line the user
+added, and any creator who is not an author (editor, translator and so on). A dry run shows the old and
+new value of each field it would change, shortened.
+
+Where two works are marked as one (merged_into), only one is a target, and neither a second item for it
+nor a change to the later one's item is made. Where several Searches have such a work, the one item it
+has in the library follows the row that speaks for it across them, tags and PDF included, and keeps its
+own lit-id. An item whose lit-id is on no Search's Shortlist (a record since merged or removed) is
+reported and left untouched.
+
+Asks the library with the altero_api_url, altero_api_key and altero_user_id variables, never prints a
+key, and stops before any request when one of them is missing. It talks to the library with its own
+requests, not the shared source fetcher.
 """
 import argparse
 import hashlib
@@ -49,25 +53,31 @@ import urllib.parse
 import urllib.request
 from typing import NamedTuple
 
-from shared import search_definition, shortlist
-from shared.kept_rows import first_of, merged_ids
-from shared.work_identity import norm_doi, published
+from doxo import credentials, search_definition, shortlist
+from doxo.kept_rows import first_of, merged_ids
+from doxo.review import find
+from doxo.work_identity import norm_doi, published
 
-BASE = os.environ["altero_api_url"].rstrip("/")
-KEY = os.environ["altero_api_key"]
-USER = os.environ["altero_user_id"]
-HDR = {"Zotero-API-Key": KEY, "Zotero-API-Version": "3", "Content-Type": "application/json"}
+ASKS_WITH = ("altero_api_url", "altero_api_key", "altero_user_id")
 
 
-def call(method, path, body=None, extra=None):
-    req = urllib.request.Request(
-        f"{BASE}/users/{USER}{path}",
-        data=None if body is None else json.dumps(body).encode(),
-        headers={**HDR, **(extra or {})},
-        method=method,
-    )
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read() or b"null")
+class Altero(NamedTuple):
+    """The library this run talks to: where it is, and who is asking. Read in main, never at import."""
+
+    base: str
+    key: str
+    user: str
+
+    def call(self, method, path, body=None, extra=None):
+        req = urllib.request.Request(
+            f"{self.base}/users/{self.user}{path}",
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Zotero-API-Key": self.key, "Zotero-API-Version": "3", "Content-Type": "application/json",
+                     **(extra or {})},
+            method=method,
+        )
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read() or b"null")
 
 
 def raw(method, url, body, headers):
@@ -80,7 +90,7 @@ def raw(method, url, body, headers):
 MARKER = "Uploaded by lit_altero.py"
 
 
-def attach_pdf(parent, path, key=None):
+def attach_pdf(altero, parent, path, key=None):
     """Zotero file-upload flow: attachment item, upload authorization, upload, register.
 
     With key, resumes an attachment item whose file never arrived.
@@ -88,7 +98,7 @@ def attach_pdf(parent, path, key=None):
     blob = open(path, "rb").read()
     fname = os.path.basename(path)
     if key is None:
-        res = call("POST", "/items", [{
+        res = altero.call("POST", "/items", [{
             "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
             "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
             "note": MARKER, "tags": [], "relations": {},
@@ -100,9 +110,9 @@ def attach_pdf(parent, path, key=None):
         "md5": hashlib.md5(blob).hexdigest(), "filename": fname,
         "filesize": len(blob), "mtime": int(os.path.getmtime(path) * 1000),
     }).encode()
-    hdr = {"Zotero-API-Key": KEY, "Zotero-API-Version": "3", "If-None-Match": "*",
+    hdr = {"Zotero-API-Key": altero.key, "Zotero-API-Version": "3", "If-None-Match": "*",
            "Content-Type": "application/x-www-form-urlencoded"}
-    url = f"{BASE}/users/{USER}/items/{key}/file"
+    url = f"{altero.base}/users/{altero.user}/items/{key}/file"
     auth = json.loads(raw("POST", url, form, hdr))
     if auth.get("exists"):
         return
@@ -187,20 +197,20 @@ def change(item, w, tags):
     return new, sorted(differ)
 
 
-def every(path):
+def every(altero, path):
     """All of a listing. The server gives it a page at a time."""
     rows = []
     while True:
-        page = call("GET", f"{path}?limit=100&start={len(rows)}")
+        page = altero.call("GET", f"{path}?limit=100&start={len(rows)}")
         if not page:
             return rows
         rows += page
 
 
-def collection_items(coll):
+def collection_items(altero, coll):
     """Map lit-id to item for every top-level item in the collection."""
     have = {}
-    for i in every(f"/collections/{coll}/items/top"):
+    for i in every(altero, f"/collections/{coll}/items/top"):
         for line in (i["data"].get("extra") or "").splitlines():
             if line.startswith("lit-id: "):
                 have[line[8:].strip()] = i
@@ -254,7 +264,7 @@ class Plan(NamedTuple):
     summary: str
 
 
-def plan(d, name):
+def plan(altero, d, name):
     """Read the shortlists of every search and the library and decide what to write. Writes nothing."""
     search_definition.read(d, "tag")  # stop now if this search has no definition
     combined = shortlist.across_searches(d)
@@ -269,14 +279,14 @@ def plan(d, name):
         elif not shortlist.excluded(w) and w["id"] in held:
             targets.append((w, "has-fulltext"))
 
-    named = [c["key"] for c in every("/collections") if c["data"]["name"] == name]
+    named = [c["key"] for c in every(altero, "/collections") if c["data"]["name"] == name]
     if len(named) > 1:
         sys.exit(f'{len(named)} collections are named "{name}" ({", ".join(named)}): '
                  "rename all but one. Nothing written.")
     coll = named[0] if named else None
     if coll:
         print("reusing collection", coll)
-    have = collection_items(coll) if coll else {}
+    have = collection_items(altero, coll) if coll else {}
 
     merged = merged_ids(d)
     followed = items_followed(have, combined, merged)
@@ -308,7 +318,7 @@ def plan(d, name):
         if not pdf:
             continue
         # A web link is not a PDF, whatever it points at.
-        pdfs = [k["data"] for k in every(f"/items/{i['key']}/children")
+        pdfs = [k["data"] for k in every(altero, f"/items/{i['key']}/children")
                 if k["data"].get("contentType") == "application/pdf" and k["data"].get("linkMode") != "linked_url"]
         # The server sets md5 only once the file is registered.
         if any(k.get("md5") for k in pdfs):
@@ -360,17 +370,18 @@ def preview(todo, name):
     print("dry run: nothing written")
 
 
-def send(todo, name):
+def send(altero, todo, name):
     coll = todo.collection
     if coll is None:
-        res = call("POST", "/collections", [{"name": name}])
+        res = altero.call("POST", "/collections", [{"name": name}])
         coll = res["successful"]["0"]["key"]
         print("created collection", coll)
 
     fixed = 0
     for lid, item, data, _ in todo.changes:
         try:
-            call("PUT", f"/items/{item['key']}", data, {"If-Unmodified-Since-Version": str(item["version"])})
+            altero.call("PUT", f"/items/{item['key']}", data,
+                        {"If-Unmodified-Since-Version": str(item["version"])})
             fixed += 1
         except urllib.error.HTTPError as e:
             print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
@@ -379,7 +390,8 @@ def send(todo, name):
     created = {}  # lit-id -> key of its new item
     for i in range(0, len(todo.new), 50):
         batch = todo.new[i : i + 50]
-        res = call("POST", "/items", [to_item(w, coll, todo.tags[w["id"]], reason) for w, reason in batch])
+        res = altero.call("POST", "/items",
+                          [to_item(w, coll, todo.tags[w["id"]], reason) for w, reason in batch])
         for n, why in res.get("failed", {}).items():
             lid = batch[int(n)].work["id"]
             left_out = "".join(f"; {os.path.basename(u.pdf)} not attached" for u in todo.uploads if u.lid == lid)
@@ -393,20 +405,52 @@ def send(todo, name):
     for lid, parent, pdf, resume in todo.uploads:
         parent = parent or created.get(lid)
         if parent:
-            attach_pdf(parent, pdf, resume)
+            attach_pdf(altero, parent, pdf, resume)
             attached += 1
     print("pdfs attached", attached)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Sync the searches' shortlists into an Altero collection.")
-    parser.add_argument("search", help="search folder")
-    parser.add_argument("collection", help="collection name, created if there is none")
+def main(argv):
+    """Sync the Shortlists of the Review of the current folder into the collection its config names."""
+    parser = argparse.ArgumentParser(
+        prog="doxo sync",
+        description="Sync the library collection doxo.toml names as collection with the Shortlists of every "
+                    "Search in the Review's searches folder. Its targets are the works that need library "
+                    "access -- every unresolved work, and every included work with no open-access copy -- "
+                    "plus every included work a Search holds a PDF of, each judged on the row of the earliest "
+                    "Search that speaks for it. Takes no arguments: the collection comes from doxo.toml, so a "
+                    "typed name can never create a second collection. --dry-run lists what would be created, "
+                    "changed and attached, old and new value for each field it would change, and writes "
+                    "nothing. A new item is tagged with the \"tag\" of each Search that has the work and does "
+                    "not exclude it. The fields it manages on an existing item are brought in line with the "
+                    "row, keeping every other field and Extra line, every tag and every creator that is not "
+                    "an author. An item of a work every Search excludes is left untouched, so its lit-status "
+                    "line keeps its old value. A PDF is uploaded only into an attachment carrying this stage's "
+                    "own note, so an upload that stopped halfway is resumed rather than duplicated, and an "
+                    "attachment the owner made is reported and left alone. Stops, writing nothing, when two "
+                    "collections share the name. Asks the library with the altero_api_url, altero_api_key and "
+                    "altero_user_id variables, never prints a key, and stops before any request when one of "
+                    "them is missing.",
+    )
     parser.add_argument("--dry-run", action="store_true", help="list what would be written, and write nothing")
-    args = parser.parse_args()
-    todo = plan(args.search, args.collection)
-    (preview if args.dry_run else send)(todo, args.collection)
-
-
-if __name__ == "__main__":
-    main()
+    args = parser.parse_args(argv)  # the Searches and the collection come from doxo.toml, never the command line
+    review = find()
+    # The searches folder is the one path this stage reads; it never opens the bibliography, so it does not
+    # refuse over a place it has no business writing.
+    review.stop_if_unusable("searches")
+    credentials.stop_if_missing(*ASKS_WITH)
+    searches = review.all_searches()
+    if not searches:
+        sys.exit(f"no Search in {review.searches}: nothing to sync, so {review.collection} was left untouched")
+    # Named in the guard above, so a Review doxo cannot read stops on its config and a missing key is
+    # said before any folder is listed or any request sent.
+    altero = Altero(os.environ["altero_api_url"].rstrip("/"), os.environ["altero_api_key"],
+                    os.environ["altero_user_id"])
+    # Any Search of the Review reads the same Review: the Searches are the config's, and so is the collection.
+    # The one thing the anchor still decides is which file goes up when two Searches hold a different PDF of
+    # one work under the same ID. The earliest holds it, as the earliest speaks for every shared row does.
+    todo = plan(altero, str(searches[0]), review.collection)
+    if args.dry_run:
+        preview(todo, review.collection)
+    else:
+        send(altero, todo, review.collection)

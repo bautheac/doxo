@@ -4,7 +4,7 @@ Each test runs a whole stage on a small search directory, with the network faked
 """
 import unittest
 
-from fake_network import ENV, Response, SearchDir, run, write
+from fake_network import ENV, Response, assert_stopped, run_doxo, throwaway_review, write
 
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -13,14 +13,19 @@ def dropped(request):
     raise ConnectionResetError(f"while reading {request.url} {request.params}")
 
 
-class Dedupe(SearchDir):
+class Dedupe(unittest.TestCase):
+    """`doxo dedupe` stops on an arXiv request that still fails, and writes nothing."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "records.jsonl", [{"source": "mcp", "query": "Q1", "title": "A paper", "arxiv": "2501.00001"}])
         (self.dir / "works.jsonl").write_text('{"id": "W0001", "title": "A paper", "arxiv": "2501.00001"}\n')
 
     def merge_stops(self, serve, *named):
-        self.assert_stops("lit_dedupe.py", [str(self.dir)], serve, self.dir / "works.jsonl", "arXiv", *named)
+        assert_stopped(self, ["dedupe", self.SEARCH], self.review.root, self.dir / "works.jsonl", serve, *named)
 
     def test_failed_metadata_request_writes_nothing(self):
         self.merge_stops(lambda request: Response(EMPTY_FEED, 503), "503")
@@ -29,16 +34,22 @@ class Dedupe(SearchDir):
         self.merge_stops(lambda request: Response("<html>Down for maintenance</html>"))
 
 
-class Snowball(SearchDir):
+class Snowball(unittest.TestCase):
+    """`doxo snowball` stops on an OpenAlex request that still fails, and writes nothing."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Seed", "openalex": None, "doi": "10.1/seed"}])
         (self.dir / "seeds-1.txt").write_text("W0001\n")
         (self.dir / "snowball-1.jsonl").write_text('{"id": "S1-0001", "openalex": "W10"}\n')
 
     def round_stops(self, serve, *named):
-        self.assert_stops("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], serve,
-                          self.dir / "snowball-1.jsonl", "OpenAlex", *named)
+        seeds = self.dir / "seeds-1.txt"
+        assert_stopped(self, ["snowball", self.SEARCH, "1", str(seeds)], self.review.root,
+                       self.dir / "snowball-1.jsonl", serve, "OpenAlex", *named)
 
     def test_refused_seed_lookup_is_not_an_unresolved_seed(self):
         self.round_stops(lambda request: Response({}, 403), "403")
@@ -47,16 +58,21 @@ class Snowball(SearchDir):
         self.round_stops(dropped, "ConnectionResetError")
 
 
-class Expand(SearchDir):
+class Expand(unittest.TestCase):
+    """`doxo expand` stops on a request that still fails, and writes nothing."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "works.jsonl",
               [{"id": w, "title": f"Seed {w}", "doi": None, "arxiv": None} for w in ("W0035", "W0047", "W1141")])
         write(self.dir / "included.jsonl", [])
         (self.dir / "expand.jsonl").write_text('{"id": "E-0001", "title": "Old", "doi": null, "arxiv": null}\n')
 
     def expansion_stops(self, serve, *named):
-        self.assert_stops("lit_expand.py", [str(self.dir)], serve, self.dir / "expand.jsonl", *named)
+        assert_stopped(self, ["expand", self.SEARCH], self.review.root, self.dir / "expand.jsonl", serve, *named)
 
     def test_dropped_connection_writes_nothing(self):
         self.expansion_stops(dropped, "Crossref", "ConnectionResetError")
@@ -94,7 +110,8 @@ class Expand(SearchDir):
         self.expansion_stops(self.paging(first), "Semantic Scholar", "404")
 
     def test_missing_first_page_means_the_paper_is_not_there(self):
-        printed = run("lit_expand.py", [str(self.dir)], self.paging(Response({}, 404)))
+        printed = run_doxo(["expand", self.SEARCH], self.review.root,
+                           serve=self.paging(Response({}, 404))).printed
 
         self.assertIn("W0035 references: 0", printed)
 
@@ -115,10 +132,17 @@ def seed_sources(**faults):
     return serve
 
 
-class Search(SearchDir):
+class Search(unittest.TestCase):
+    """The seed search, run through `doxo search` on a throwaway Review of its own."""
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, "search-under-test")
+        self.dir = self.review.search("search-under-test")
+
     def search(self, serve):
         """hits.tsv as {(source, query family): (http, hits_reported, records_kept)}"""
-        self.printed = run("lit_search.py", [str(self.dir)], serve)
+        self.printed = run_doxo(["search", self.dir.name], self.review.root, serve).printed
         rows = [l.split("\t") for l in (self.dir / "hits.tsv").read_text().splitlines()]
         return {(r[0], r[1].split("_")[0]): tuple(r[2:]) for r in rows if r[0] != "source"}
 
@@ -166,9 +190,15 @@ PDF = f"%PDF\n{TITLE} Ada Lovelace"
 COPY = "https://repo.example/copy.pdf"
 
 
-class Versions(SearchDir):
+class Versions(unittest.TestCase):
+    """`doxo versions` on a Review: a failed hunt is a row, never a stop."""
+
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         self.works("W0001")
         self.asked = []
 
@@ -190,7 +220,7 @@ class Versions(SearchDir):
             answer = hosts[request.url.split("/")[2].split(".")[0]]
             return answer(request) if callable(answer) else answer
 
-        self.printed = run("lit_versions.py", [str(self.dir)], serve)
+        self.printed = run_doxo(["versions", self.SEARCH], self.review.root, serve).printed
         for secret in ENV.values():
             self.assertNotIn(secret, self.printed)
         rows = (self.dir / "versions.tsv").read_text().splitlines()[1:]
@@ -234,7 +264,7 @@ class Versions(SearchDir):
                 return Response(PDF)
             return Response({})
 
-        run("lit_versions.py", [str(self.dir)], serve)
+        run_doxo(["versions", self.SEARCH], self.review.root, serve)
 
         self.assertTrue((self.dir / "fulltext" / "W0001.pdf").exists())
 

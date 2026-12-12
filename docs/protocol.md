@@ -2,7 +2,9 @@
 
 10 December 2026
 
-This protocol defines a repeatable, auditable search of the academic literature for one research question. It extends the method in the first manual literature search, which used public web search and no credentials. Each stage has fixed inputs, outputs, and an exit condition. All decisions go in a search log so a reviewer can rerun or audit the search. The search log lives in the research repository that holds the Review, not in this one.
+This protocol defines a repeatable, auditable search of the academic literature for one research question. It extends the method in the first manual literature search, which used public web search and no credentials. Each stage has fixed inputs, outputs, and an exit condition. All decisions go in a search log so a reviewer can rerun or audit the search.
+
+Every research project keeps its own search log, beside its own **Search** folders, in the repository that holds its **Review**. This repository holds the tool and the method, and no project's data or log. doxo runs the stages that can be automated: the [README](../README.md) lists its subcommands in order, and each stage below names the subcommands that carry it out.
 
 ## Bulk reading
 
@@ -22,7 +24,7 @@ Give each subagent the Stage 0 criteria and its records. A screener writes one d
 **Output:** `protocol` section of the search log: question, concept table, criteria, benchmark papers.
 **Exit:** criteria are specific enough that two screeners would usually agree.
 
-## Stage 1. Seed search
+## Stage 1. Seed search (`doxo search`)
 
 **Input:** the concept table.
 
@@ -45,7 +47,7 @@ Record for each source: date, exact query string, filters, and number of hits.
 **Output:** raw candidate set, with every record tagged by its source.
 **Exit:** every benchmark paper is retrieved. If one is missing, find out which term or source missed it, revise the query, and rerun the stage.
 
-## Stage 2. Deduplicate and normalise
+## Stage 2. Deduplicate and normalise (`doxo dedupe`)
 
 1. Resolve every record to a DOI through Crossref, or to an arXiv ID or OpenAlex ID when it has no DOI.
 2. Merge duplicates. A preprint and its published version form one work with two linked records. Cite the published version.
@@ -53,13 +55,13 @@ Record for each source: date, exact query string, filters, and number of hits.
 
 **Output:** deduplicated set with stable identifiers.
 
-## Stage 3. Screen titles and abstracts
+## Stage 3. Screen titles and abstracts (`doxo add`, `doxo agreement`)
 
 Apply the Stage 0 criteria. Give each record one decision: *include*, *exclude* (with one coded reason), or *uncertain*. Records marked uncertain go to Stage 5.
 
 **Output:** screening table: identifier, decision, reason code.
 
-## Stage 4. Snowball through citations
+## Stage 4. Snowball through citations (`doxo snowball`, `doxo expand`)
 
 **Input:** included records.
 
@@ -71,7 +73,7 @@ Apply the Stage 0 criteria. Give each record one decision: *include*, *exclude* 
 
 **Exit (saturation):** stop when a round includes no new records, or when fewer than 5% of a round's new records are included. Record the number of rounds.
 
-## Stage 5. Retrieve full text and assess eligibility
+## Stage 5. Retrieve full text and assess eligibility (`doxo access`, `doxo versions`, `doxo inbox`)
 
 1. Look for a legal open-access copy, in this order: Unpaywall, CORE, arXiv, the authors' pages.
 2. If none exists, use institutional access through Claude in Chrome.
@@ -84,22 +86,22 @@ Apply the Stage 0 criteria. Give each record one decision: *include*, *exclude* 
 
 For each included study, record: design, data, sample, model or method, outcome measure, main finding, and relevance to the project. Use the table format in the research repository's literature search notes.
 
-## Stage 7. Report
+## Stage 7. Report (`doxo bibliography`, `doxo sync`, `doxo check`)
 
 1. Summarise the flow PRISMA-style: records identified per source, after deduplication, screened, full texts assessed, included, and excluded with reasons.
 2. State the gap in its narrowest form that the included set supports.
 3. List the limitations: sources not searched, full texts not obtained, the search cut-off date, and the language restriction.
-4. Export the included set as BibTeX, to `docs/research/references.bib` or a Zotero collection.
+4. Export the included set as BibTeX with `doxo bibliography`, which writes the file `doxo.toml` names as `bibliography`, then sync the library collection `doxo.toml` names as `collection` with `doxo sync`. Run `doxo check` before committing either.
 
 ## Search log
 
-Keep one log per search at `docs/research/search-log-<YYYY-MM-DD>.md`, with these sections: protocol, queries (source, date, string, hits), deduplication counts, screening table, snowball rounds, full-text access, PRISMA counts.
+Keep one log per **Search** in the research project that holds the **Review**, beside its **Search** folders, named `search-log-<YYYY-MM-DD>.md`, and put that path in the `log` field of the **Search**'s own `search.toml`, so the head of the bibliography names it. The sections: protocol, queries (source, date, string, hits), deduplication counts, screening table, snowball rounds, full-text access, PRISMA counts, and the doxo version, as `doxo --version` prints it.
 
 ## Credentials
 
-All credentials live in one SOPS-encrypted file in the homelab repository: `/srv/repos/homelab/secrets/research.sops.yaml`. Fill in values with `sops edit` on that file. Commands use them through `sops exec-env /srv/repos/homelab/secrets/research.sops.yaml '<command>'`, which exposes each key as an environment variable named after it in lowercase (`openalex_api_key`, `core_api_key`, and so on) for that command only. Never copy keys into this repository, and never paste them into a chat with an AI assistant. The environment-variable column below gives the names in that file.
+doxo reads every credential from an environment variable, under the name the last column below gives, and from nowhere else: not a field of `doxo.toml`, not a key file, not a word on the command line. Set the variables in whatever way your machine uses, and a run inherits them. Never copy a key into a repository, and never paste one into a chat with an AI assistant.
 
-To check that every credential works, run `sops exec-env /srv/repos/homelab/secrets/research.sops.yaml 'bash scripts/test-research-keys.sh'`. It makes one call per service and prints each status without the keys.
+A stage missing a variable it needs stops before it opens a data file or asks a source anything, and its one line names every variable that is missing, without a value. doxo never prints a key, so its output is safe to keep in a search log. The [README](../README.md) lists the variables each subcommand asks with.
 
 | Service | What is needed | Required? | Where to get it | Environment variable |
 | --- | --- | --- | --- | --- |
@@ -113,7 +115,7 @@ To check that every credential works, run `sops exec-env /srv/repos/homelab/secr
 | alphaXiv, Lacuna, Ragademic | Account | Already connected as MCPs | — | — |
 | SSRN | Free account | Only to download some PDFs | ssrn.com | `ssrn_email` |
 | Institutional library | University or library login | For paywalled full text | Your institution | — (browser session) |
-| Altero (Zotero API, self-hosted) | API key and user ID | To read and write the reference library | papers.bautheac.net | `altero_api_url`, `altero_api_key`, `altero_user_id` |
+| Altero (Zotero API, self-hosted) | API key and user ID | To read and write the reference library | Your own Altero instance, which `altero_api_url` points at | `altero_api_url`, `altero_api_key`, `altero_user_id` |
 | SerpAPI (optional) | Paid API key | Only for Google Scholar coverage | serpapi.com | `serpapi_key` |
 
 Use one dedicated email address for Unpaywall, Crossref, and CORE. Services log it with each request.

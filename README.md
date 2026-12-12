@@ -1,12 +1,158 @@
 # doxo
 
-A repeatable, auditable literature search for one research question: from a seed search to an included set, a bibliography and a library collection.
+A repeatable, auditable literature search for one research question: what was found, what was judged, and what is in the included set. One `doxo` command, one subcommand per stage, one `doxo.toml` per **Review**.
 
-This repository is mid-move. The scripts and their history have just arrived from the project where they began. The packaging and the `doxo` command come next, so for now the stages run as plain scripts.
+doxo is a tool, not a research project. Each project holds its own **Search** data and its own **Review** config, and pins the doxo version that produced that data. [ADR 0003](docs/adr/0003-doxo-is-its-own-repo.md) records why the pipeline lives here rather than in the project it came from.
 
-- [`scripts/README.md`](scripts/README.md): the stages, their order and the data traps.
-- [`docs/protocol.md`](docs/protocol.md): the search protocol.
+- [docs/protocol.md](docs/protocol.md): the method, stage by stage, with the sources, the criteria and the credentials each service needs.
+- [GLOSSARY.md](GLOSSARY.md): **Review**, **Search**, **Record**, **Work**, **Shortlist**, **Included work**.
+- [docs/adr/](docs/adr/): the three decisions the layout rests on.
+- `bash scripts/check.sh`: every offline check. See [Checks](#checks).
 
-Run every offline check with `bash scripts/check.sh`.
+## Install and pin
 
-Enable the pre-commit hook once per clone: `git config core.hooksPath .githooks`. It scans staged content for credential values, then runs the checks on the staged tree.
+Install doxo from its git repository, at a tag. It is not published on a package index, and a research project does not track a moving branch: the tag is what makes committed data reproducible. Python 3.11 or later and [uv](https://docs.astral.sh/uv/) are needed. The examples use `v0.1.0`, the version this package declares.
+
+On a machine, once:
+
+```
+uv tool install "git+https://github.com/bautheac/doxo.git@v0.1.0"
+doxo --version
+```
+
+In a research project with an environment of its own, name the tag in its `pyproject.toml`, so the pin is committed with the data it produced:
+
+```
+[project]
+dependencies = ["doxo @ git+https://github.com/bautheac/doxo.git@v0.1.0"]
+```
+
+Then `uv sync`, and run the command as `uv run doxo ...` from anywhere inside the project. Record the version in the search log, as `doxo --version` prints it. `git ls-remote --tags https://github.com/bautheac/doxo.git` lists the tags to choose between.
+
+## Write the Review config
+
+A **Review** config is `doxo.toml`, at the root of a research project. Every subcommand finds it by walking up from the current folder to the filesystem root, the way git finds `.git`, so doxo runs from any subfolder. Paths in the file are relative to the file, so the project works wherever it is cloned.
+
+All four fields are required. This is one project's file, as an example:
+
+```
+format = 1
+searches = "docs/research"                      # holds the search-* folders
+bibliography = "docs/research/references.bib"
+collection = "Digital Financial Analyst"        # the collection doxo sync writes to
+```
+
+| Field | What doxo reads it as |
+| --- | --- |
+| `format` | The data format the project's files are in. Format 1 is a `searches` folder of `search-*` folders, each holding its own `search.toml`, and one bibliography for the whole **Review**. |
+| `searches` | A folder: the one that holds the **Search** folders. |
+| `bibliography` | A file: the BibTeX `doxo bibliography` writes and `doxo check` reads. |
+| `collection` | A name: the library collection `doxo sync` writes to. It comes from the config alone, so a mistyped name cannot create a second collection. |
+
+Use your own folders and your own collection. Those values are an example, not a default.
+
+doxo reads the config and checks `format` before any stage opens a data file or asks a source anything, and a run that cannot go on stops with one line and writes nothing.
+
+- No `doxo.toml` in this folder or any folder above it: the line names the file and where to write it.
+- A field missing, empty, or not the kind above: the line names the field.
+- A field doxo does not know: the line names it, so a misspelt field is never ignored.
+- `format` missing, or a value this doxo does not read: the line states the format found and the formats doxo reads. Pin a doxo that reads the stated format. There is no upgrade command, because there is no second format yet.
+- A path pointing at a place doxo cannot use: the line names the field and the place. The **Review**'s `searches` folder has to exist for anything to be read from it; the bibliography only has to sit somewhere doxo can write, because a **Review** that has not exported yet has no bibliography file, and `doxo check` says to run `doxo bibliography` when one is owed and missing.
+
+## Stages
+
+The stages run in this order, and `doxo --help` lists them the same way. `doxo <stage> --help` gives that stage's arguments and what it writes. A stage that works on one **Search** takes its folder name, such as `search-2026-12-10`, never a path: a name doxo has no folder for stops the run and lists the **Searches** the **Review** holds. Each line ends with the environment variables that stage asks with, and the environment is the only place doxo reads credentials from.
+
+1. **`doxo search <search> [source:query]`** the seed search, across OpenAlex, Semantic Scholar, CORE and arXiv, writing `<search>/records.jsonl` and `<search>/hits.tsv`. Asks with `openalex_api_key` and `core_api_key`, and with `semantic_scholar_api_key` where it is set.
+2. **`doxo dedupe <search>`** turns the **Records** into **Works** by DOI, arXiv ID and normalised title, writing `<search>/works.jsonl`. It asks arXiv alone, which needs nothing.
+3. **`doxo snowball <search> <round> <seed file>`** runs one snowball round through OpenAlex citations of the work IDs in `<seed file>`, writing `<search>/snowball-<round>.jsonl`. Screen what it finds by hand. Asks with `openalex_api_key`.
+4. **`doxo expand <search>`** looks up the sources the earlier stages left out, writing `<search>/expand.jsonl`. Screen what it finds by hand. Asks with `semantic_scholar_api_key` and `crossref_mailto`.
+5. **`doxo add <search>`** appends the works the screens mark `inc` or `unres` to the **Shortlist**, writing `<search>/included.jsonl`. A new **Search** has no such file, so this creates it. Asks with `unpaywall_email` and `core_api_key`.
+6. **`doxo access <search>`** looks up an open-access route for each **Included work** that lacks one, adding `access_route` and `oa_url` to `<search>/included.jsonl`. Asks with `unpaywall_email` and `core_api_key`.
+7. **`doxo versions <search>`** hunts a free copy of each work that still lacks full text, filing each PDF that identifies the work at `<search>/fulltext/<work id>.pdf` and writing `<search>/versions.tsv`. Asks with `openalex_api_key`, `semantic_scholar_api_key` and `serpapi_key`.
+8. **`doxo inbox <search>`** files the hand-downloaded PDFs in `<search>/fulltext/inbox/` under their work IDs, only where a PDF's first pages identify the work. It asks nothing.
+9. **`doxo bibliography`** writes the **Review**'s one bibliography, of every **Work** any **Search** includes, to the file `doxo.toml` names. Asks with `crossref_mailto`.
+10. **`doxo sync [--dry-run]`** syncs the collection named in `doxo.toml` with the **Shortlist**s of every **Search**. Asks the library with `altero_api_url`, `altero_api_key` and `altero_user_id`.
+11. **`doxo agreement <search>`** reports how far a **Search**'s second screener agrees with the first screen. It writes nothing and asks nothing.
+12. **`doxo check`** checks that the **Review**'s committed data agrees with itself, and its bibliography with that data. It exits 1 on a problem and 0 otherwise, so CI can run it. It writes nothing and asks nothing.
+
+`doxo bibliography`, `doxo sync` and `doxo check` work on the whole **Review**, so they take no **Search** name. Run `doxo sync --dry-run` first: it lists what it would create, change and attach, old and new value for each field, and writes nothing. After changing `included.jsonl`, run `doxo bibliography` and `doxo sync`, then update the counts in the search log.
+
+## Credentials
+
+doxo reads every key from an environment variable, under the names the stage list above gives. Not a field of `doxo.toml`, not a key file, not a word on the command line. Where you keep them is your own business: set them in your shell, in your secret store, or in CI secrets, and the run inherits them.
+
+The names are lower-case, one per service, and [docs/protocol.md](docs/protocol.md) says what each service needs and where to get a key: `openalex_api_key`, `semantic_scholar_api_key`, `core_api_key`, `unpaywall_email`, `crossref_mailto`, `serpapi_key`, `altero_api_url`, `altero_api_key`, `altero_user_id`.
+
+A stage missing a variable it needs stops before it opens a data file or asks a source anything. Its one line names every missing variable, so one run tells you everything to set. doxo never prints a key value, and writes none into a data file, so its output is safe to paste into a log or a review.
+
+Shadow libraries are never a source. A paywalled PDF comes from your own library login, downloaded by hand into `<search>/fulltext/inbox/` for `doxo inbox`.
+
+## Data traps
+
+`doxo <stage> --help` holds each stage's arguments and what it writes. These are the things it cannot say: what destroys data.
+
+- **Run a stage that rewrites a committed file on a scratch copy first, and read the diff.** The safe way is a copy of the whole **Review**, because a `search-*` folder beside a **Search** is taken for a **Search** of it. See [Several Searches in one Review](#several-searches-in-one-review).
+- **Work IDs are permanent.** `W####`, `S<round>-####`, `E-####` and `H-####` are never reused, and every **Search** of one **Review** shares the same set ([ADR 0002](docs/adr/0002-one-id-space-across-searches.md)). Screening files, seed lists, PDF names and library items refer to the bare ID, so renumbering one breaks all of them.
+- **These files are written by hand:** `search.toml`, `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl`, `manual.bib`, and every `search-log-<date>.md`.
+- **These files are stage output but also carry hand repairs:** `works.jsonl`, `snowball-*.jsonl`, `expand.jsonl`, `included.jsonl`. A repair is data, and a rerun must not lose it.
+- **`doxo search <search>` truncates** `<search>/records.jsonl` and `<search>/hits.tsv`. To rerun part of a **Search**, give the third argument, `source:query`, which appends. One pair is enough to settle a row that failed.
+- **A rerun of `doxo dedupe`, `doxo snowball` or `doxo expand` keeps every row and every ID.** A stored value wins, the run fills blanks and adds to `found_by` or `via`, and each value that differs is printed. To take the new value, edit the row. A value you blank is filled again.
+- **A rerun finds a row again by DOI, arXiv ID or source ID**, or by title where no identifier that both carry differs. A repair that leaves the row none of those gets the work a second ID on the next run. So does another version of a work that has identifiers of its own and only the title in common.
+- **Only a DOI, arXiv ID or source ID marks two rows as one, never a title.** `doxo dedupe` still takes the **Records** of one long title together as one **Work**, whatever else differs, unless identifiers find them earlier rows of their own.
+- `merged_into` on a row says that a **Work** is the same as the one under that earlier ID, in every **Search**. Both rows and both IDs stay, and the stages take them as one **Work**: a PDF may match the title and authors of either and is filed under the first ID, and where their screens differ `doxo add` takes `inc` over `unres` over `exc`. Delete the field and the next run that sees the same evidence sets it again. `doxo check` fails while the later row is included and the first is not, so settle the two rows' `status` by hand.
+- **`doxo access` looks up only the rows in `included.jsonl` with no route or `none found`**, so a route you set by hand survives. `doxo add` looks up only the rows it appends.
+- **`doxo add` reads every screen on each run and never changes a row.** To drop a **Work**, set its row's `status` to `exc` by hand and record `exc` in a screen. Recording `exc` alone leaves the row as it is, and deleting the row alone brings it back on the next run. Settling an `unres` row is the same: edit the row, not only the screen.
+- **`doxo sync` leaves a library item untouched only where every Search holding that Work excludes it**, so that item's `lit-status` line keeps its old value, and it never adds a **Work** that every **Search** holding it excludes.
+- **`doxo sync` overwrites the fields it manages, authors among creators included**, and its `--dry-run` lists them. It uploads a PDF only into an attachment carrying its own note, `Uploaded by lit_altero.py`, never by filename. An upload stopped before that note existed is reported and left alone: delete the empty attachment by hand to have the PDF sent. Test `doxo sync` against a throwaway collection, pointed at by `collection`, and delete it afterwards. Delete its items before the collection, because deleting a collection leaves its items in the library, and deleting a parent item deletes its attachments. Leave the tags, which the real items share.
+- **When a request still fails after retries**, some stages stop and some go on. `doxo dedupe`, `doxo snowball`, `doxo expand`, `doxo add`, `doxo access` and `doxo bibliography` stop and write nothing. `doxo search` goes on and puts `failed:<status or error>` in the `http` column of `hits.tsv`, so the **Records** kept for that row are partial and that `source:query` needs a rerun. `doxo versions` tries each download once, with no retry, goes on, and records the **Work** as `failed` in `versions.tsv` unless it found a copy or the row already read `found` or `rejected`. Rerun it to settle those works.
+
+## The Search definition
+
+`<search dir>/search.toml` holds what is particular to one **Search**. Copy an earlier one when you start a **Search**.
+
+| Key | What it is | Read by |
+| --- | --- | --- |
+| `[queries.<name>]` | One query family: `boolean`, `plain` and `arxiv` strings. `doxo expand` records the part of `<name>` before the first `_`, so give each family its own | `doxo search`, `doxo expand` (`plain`) |
+| `from_year` | The seed search asks for nothing published earlier | `doxo search` |
+| `[topic_rule]` | `topic`, `ai` and `role`: regular expressions, case ignored. A snowball candidate passes if its title and abstract match `topic`, and `ai` or `role` | `doxo snowball` |
+| `semantic_scholar_seeds` | IDs of seed **Works** that OpenAlex lacks, or `[]` | `doxo expand` |
+| `tag` | Tag on each library item of a **Work** this **Search** has and does not exclude. Items of a **Work** no other **Search** has are tagged only when created, so a later change does not retag them | `doxo sync` |
+| `log` | Path of the search log, named at the head of the bibliography with those of the other **Searches**. Keep it beside the **Search** folders: the head's paths to each `included.jsonl` are built from the log's folder | `doxo bibliography` |
+| `[agreement]` | How the second screener's sample was drawn. Add it once there is one | `doxo agreement` |
+
+A **Search** is any folder in the `searches` folder whose name starts with `search-`. Anything else there is not a **Search**, and no command takes a path.
+
+## Starting a new Search
+
+1. Make a `search-<date>` folder in the `searches` folder and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year`, the queries and `[topic_rule]`, set `semantic_scholar_seeds = []`, and delete `[agreement]`.
+2. Run `doxo search` and `doxo dedupe`, then screen by hand into `screening_decisions.txt`.
+3. Write the included IDs to `seeds-1.txt` and run `doxo snowball`. Put any seed it prints as unresolved in OpenAlex into `semantic_scholar_seeds`.
+4. Run `doxo add` **before** `doxo expand`: `doxo expand` reads `included.jsonl`, which only `doxo add` creates.
+5. Run `doxo expand`, screen, and run `doxo add` again.
+6. Go on from `doxo access`, then `doxo versions` and `doxo inbox` for the PDFs you download by hand. Finish with `doxo bibliography`, `doxo sync --dry-run`, `doxo sync`, and `doxo check`.
+
+## Several Searches in one Review
+
+The **Searches** of a **Review** are the `search-*` folders that sit side by side in the `searches` folder, and they share one set of **Work** IDs ([ADR 0002](docs/adr/0002-one-id-space-across-searches.md)). So a folder of that name beside them is taken for a **Search**: put a scratch copy elsewhere, and copy all the **Search** folders into it. A scratch copy of one folder alone numbers **Works** as if the others did not exist.
+
+- `doxo dedupe`, `doxo snowball` and `doxo expand` give a **Work** another **Search** holds, in any of its files, the ID and the stored values it has there, and put the row into this **Search**'s file for screening. A new **Work** takes the next number no **Search** has used. The other **Searches**' files are only read.
+- A title alone finds another **Search**'s **Work** only where it is long, or short with the same year and no DOI or arXiv ID on either side, and only where no family name or, with no authors to compare, no year within one tells the two apart. A **Work** this misses gets a second ID: set `merged_into` on its row.
+- A title screen or a seed list names such a **Work** by its whole ID, such as `E-0042`, which a bare number does not.
+- `hand.jsonl` is numbered by hand. Give a **Work** another **Search** holds that ID, and a new one an `H-####` that no **Search**'s files use.
+- Each **Search** has its own screens and its own `included.jsonl`. `doxo bibliography` and `doxo sync` read them all: a **Work** is included if any **Search** includes it, and its row comes from the earliest **Search** that does. To drop a **Work**, set `exc` in every **Shortlist** that has it. `doxo add` says when its screens and another **Search**'s **Shortlist** disagree on excluding a **Work**.
+- An access route that any **Search** records counts for the **Work** in every one, so `doxo add` and `doxo access` copy it instead of looking one up, and `doxo versions` and `doxo sync` judge by it. No stage writes to another **Search**'s files.
+- A PDF in one **Search**'s `fulltext/` serves them all.
+- `doxo bibliography` and `doxo sync` stop, writing nothing, if one ID names two different **Works**, and `doxo check` reports it. `doxo access` and `doxo add` stop too rather than take such a **Work**'s access route.
+
+## Shared modules
+
+The stages share the modules in `src/doxo/`. `src/doxo/review.py` finds and reads `doxo.toml`, and `src/doxo/search_name.py` owns the rule that a **Search** is named, not pathed. `src/doxo/work_identity.py` owns how titles, DOIs and arXiv IDs are normalised, and published or preprint, so compare through it. `src/doxo/kept_rows.py` owns what a rerun of `doxo dedupe`, `doxo snowball` or `doxo expand` does with the rows already there, and who gets which ID. `src/doxo/source_fetch.py` makes requests, owns retry and throttle, and tells "not found" from "failed", and `src/doxo/credentials.py` stops a stage missing a key before it asks. Every stage that asks a source uses those two; `doxo sync` talks to the library with requests of its own. `src/doxo/shortlist.py` owns `included.jsonl`, including which **Works** need a copy, which an excluded **Work** never does. `src/doxo/pdf_identity.py` is what decides whether a PDF is filed by `doxo versions` and `doxo inbox`. `src/doxo/check.py` parses the bibliography with its own code on purpose ([ADR 0001](docs/adr/0001-checker-reads-the-bibliography-itself.md)). `src/doxo/safe_write.py` replaces a file whole, so an interrupted write leaves the old one. `src/doxo/search_definition.py` reads `search.toml`.
+
+## Checks
+
+`bash scripts/check.sh` runs every offline check: the tests, the lint, and shellcheck over the repository scripts. CI runs it on each pull request.
+
+Enable the pre-commit hook once per clone with `git config core.hooksPath .githooks`. It scans staged content for credential values, then runs the checks on the staged tree. Its default path is this repository's own tooling, not something doxo reads.
+
+The files under `scripts/` are that tooling. No stage lives there: every stage is a `doxo` subcommand.

@@ -1,2 +1,6 @@
 docs/research/*/fulltext/
 __pycache__/
+# What `uv run` and `uv build` leave in the checkout: the environment and the wheels. The lock is
+# committed, because the package has a dependency to pin now. Install stays from git at a tag.
+.venv/
+dist/

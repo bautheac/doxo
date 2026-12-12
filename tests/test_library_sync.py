@@ -1,7 +1,15 @@
-"""lit_altero.py run whole against the in-memory library."""
-import contextlib, copy, hashlib, io, json, unittest, urllib.error
+"""`doxo sync` run whole against the in-memory library, dry and for real.
 
-from fake_network import Library, Response, SearchDir, run, work, write
+The collection is the one the **Review** config names, so every **Review** here is built with
+`collection="Test"`, and no test types a name on the command line.
+"""
+import copy, hashlib, importlib, json, os, sys, unittest, urllib.error
+from unittest import mock
+
+from fake_network import ENV, Library, Response, faked, offline, run_doxo, throwaway_review, work, write
+
+SEARCH = "search-under-test"
+COLLECTION = "Test"
 
 
 def pdf(wid):
@@ -12,11 +20,13 @@ def digest(wid):
     return hashlib.md5(pdf(wid).encode()).hexdigest()
 
 
-class Sync(SearchDir):
-    """A search folder, and a library whose collection "Test" is self.coll."""
+class Sync(unittest.TestCase):
+    """A throwaway Review with one Search, and a library whose collection "Test" is self.coll."""
 
     def setUp(self):
-        super().setUp()
+        """The stage takes no name: the Searches and the collection come from the Review's config."""
+        self.review = throwaway_review(self, SEARCH, collection=COLLECTION)
+        self.dir = self.review.search(SEARCH)
         (self.dir / "fulltext").mkdir()
         self.new_library()
 
@@ -25,7 +35,7 @@ class Sync(SearchDir):
         self.library = Library()
         for name in others:
             self.library.add_collection(name)
-        self.coll = self.library.add_collection("Test")
+        self.coll = self.library.add_collection(COLLECTION)
 
     def shortlist(self, *works):
         write(self.dir / "included.jsonl", works)
@@ -42,7 +52,18 @@ class Sync(SearchDir):
                                       "contentType": "application/pdf", **data})
 
     def sync(self, *options, serve=None):
-        return run("lit_altero.py", [str(self.dir), "Test", *options], serve or self.library)
+        return run_doxo(["sync", *options], self.review.root, serve or self.library).printed
+
+    def sync_stops(self, options, message):
+        """The stage exits with that whole message, leaves the library as it was, and prints no key."""
+        before = copy.deepcopy((self.library.collections, self.library.items))
+
+        printed, code = run_doxo(["sync", *options], self.review.root, self.library)
+
+        self.assertEqual((code, printed), (1, message + "\n"))
+        self.assertEqual((self.library.collections, self.library.items), before)
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed)
 
     def lit_ids(self):
         return sorted(d["extra"].splitlines()[0][8:] for d in self.library.items.values() if "extra" in d)
@@ -65,7 +86,7 @@ class Paging(Sync):
 
         self.sync()
 
-        self.assertEqual(list(self.library.collections.values()).count("Test"), 1)
+        self.assertEqual(list(self.library.collections.values()).count(COLLECTION), 1)
 
     def test_a_pdf_past_the_first_page_of_notes_is_not_attached_again(self):
         self.shortlist(work("W0001"))
@@ -88,7 +109,7 @@ class DryRun(Sync):
             self.pdf(wid)
         self.item("W0002")
         self.item("W0003")
-        # An upload of the script's that stopped halfway.
+        # An upload of the stage's own that stopped halfway.
         self.attachment(self.item("W0004"), filename="W0004.pdf", note="Uploaded by lit_altero.py")
 
     def test_nothing_is_written(self):
@@ -152,15 +173,16 @@ class DryRun(Sync):
         printed = self.sync("--dry-run")
 
         self.assertEqual((self.library.collections, self.library.items), ({}, {}))
-        self.assertIn('would create collection "Test"', printed)
+        self.assertIn(f'would create collection "{COLLECTION}"', printed)
         self.assertIn("would create W0001", printed)
 
     def test_a_mistyped_option_stops_the_run_before_anything_is_written(self):
         before = copy.deepcopy(self.library.items)
 
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            self.sync("--dryrun")
+        printed, code = run_doxo(["sync", "--dryrun"], self.review.root, self.library)
 
+        self.assertEqual(code, 2, printed)
+        self.assertIn("unrecognized arguments: --dryrun", printed)
         self.assertEqual(self.library.items, before)
 
 
@@ -270,7 +292,7 @@ class Writes(Sync):
         for theirs in ({"linkMode": "linked_file", "path": "/home/owner/paper.pdf"},
                        {"linkMode": "imported_file", "filename": "Lovelace - 2025.pdf", "md5": "abc"},
                        {"linkMode": "imported_url", "filename": "Lovelace - 2025.pdf"},
-                       # still on its way up, under the name the script would use
+                       # still on its way up, under the name the stage would use
                        {"linkMode": "imported_file", "filename": "W0001.pdf", "title": "Full Text PDF"}):
             with self.subTest(theirs):
                 self.new_library()
@@ -323,18 +345,14 @@ class Writes(Sync):
         self.assertIn("unknown lit-id W0009: item left as is", printed)
 
     def test_two_collections_of_the_name_stop_the_run_before_anything_is_written(self):
-        self.library.add_collection("Test")
+        self.library.add_collection(COLLECTION)
         self.shortlist(work("W0001", title="A better title"), work("W0002", access_route="none found"))
         self.item("W0001")
-        before = copy.deepcopy((self.library.collections, self.library.items))
+        stop = f'2 collections are named "{COLLECTION}" (C1, C2): rename all but one. Nothing written.'
 
-        for options in ((), ("--dry-run",)):
-            with self.subTest(options=options), self.assertRaises(SystemExit) as stopped:
-                self.sync(*options)
-            self.assertEqual(str(stopped.exception.code),
-                             '2 collections are named "Test" (C1, C2): rename all but one. Nothing written.')
-
-        self.assertEqual((self.library.collections, self.library.items), before)
+        for options in ([], ["--dry-run"]):
+            with self.subTest(options=options):
+                self.sync_stops(options, stop)
 
     def test_a_work_whose_item_is_not_created_is_named_with_the_pdf_left_out(self):
         self.shortlist(work("W0001", access_route="none found"), work("W0002", access_route="none found"))
@@ -365,6 +383,140 @@ class Writes(Sync):
             self.sync(serve=serve)
 
         self.assertEqual(self.library.items, before)
+
+
+class ConfiguredPlaces(unittest.TestCase):
+    """The paths doxo.toml names, as the sync meets them: one line, exit 1, the library untouched.
+
+    The sync reads the Searches and writes the library. It never opens the bibliography, so it is not the
+    stage that refuses over a bibliography path: `doxo check` says that one, and a sync of a Review whose
+    data is sound is not held up by a file it would not touch.
+    """
+
+    def test_a_searches_folder_that_is_not_there_stops_before_any_request(self):
+        review = throwaway_review(self, collection=COLLECTION)
+        review.searches.rmdir()
+        library = Library()
+        library.add_collection(COLLECTION)
+
+        printed, code = run_doxo(["sync", "--dry-run"], review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(printed.splitlines(), [f"{review.config} points searches at {review.searches}, "
+                                                "which is not a folder: make it, or fix the field"])
+        self.assertEqual((library.collections, library.items), ({"C1": COLLECTION}, {}))
+
+    def test_a_bibliography_that_could_never_be_written_is_left_to_the_stage_that_writes_it(self):
+        review = throwaway_review(self, SEARCH, collection=COLLECTION, bibliography="nope/library.bib")
+        write(review.search(SEARCH) / "included.jsonl", [work("W0001", access_route="none found")])
+        review.bibliography.parent.rmdir()
+        library = Library()
+
+        printed, code = run_doxo(["sync", "--dry-run"], review.root, library)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn(f'would create collection "{COLLECTION}"', printed)
+        self.assertIn("would create W0001", printed)
+
+
+class Command(unittest.TestCase):
+    """What `doxo sync` offers a researcher, and which collection it syncs."""
+
+    def shortlist(self, review, *works):
+        write(review.search(SEARCH) / "included.jsonl", list(works))
+
+    def test_help_names_dry_run_and_the_variables_and_takes_no_name(self):
+        printed, code = run_doxo(["sync", "--help"], serve=offline)
+
+        self.assertEqual(code, 0)
+        self.assertIn("usage: doxo sync [-h] [--dry-run]", printed)  # no <search>, no collection name
+        self.assertNotIn("<search>", printed)
+        for store in ("/srv", "homelab", "sops.yaml", "exec-env"):
+            self.assertNotIn(store, printed.lower())  # no secret store and no path, only the variables
+        # argparse wraps the description at its own width, so the sentences are read back unwrapped.
+        words = " ".join(printed.split())
+        self.assertIn("the collection comes from doxo.toml", words)
+        self.assertIn("--dry-run lists what would be created, changed and attached", words)
+        for variable in ("altero_api_url", "altero_api_key", "altero_user_id"):
+            self.assertIn(variable, words)
+        self.assertIn("never prints a key", words)
+
+    def test_a_collection_name_on_the_command_line_is_refused(self):
+        review = throwaway_review(self, SEARCH)
+        self.shortlist(review, work("W0001", access_route="none found"))
+        library = Library()
+
+        printed, code = run_doxo(["sync", "--dry-run", "Another Collection"], review.root, library)
+
+        self.assertEqual(code, 2, printed)
+        self.assertIn("unrecognized arguments: Another Collection", printed)
+        self.assertEqual((library.collections, library.items), ({}, {}))
+
+    def test_a_dry_run_syncs_the_collection_the_config_names_and_writes_nothing(self):
+        """Another name in the config, a collection of the old name in the library: only the config's counts."""
+        review = throwaway_review(self, SEARCH, collection="Digital Financial Analyst")
+        self.shortlist(review, work("W0001", access_route="none found"))
+        library = Library()
+        kept = library.add_collection(COLLECTION)
+        library.add_item({"itemType": "journalArticle", "title": "Not this one", "extra": "lit-id: W0001",
+                          "collections": [kept], "tags": []})
+        before = copy.deepcopy((library.collections, library.items))
+
+        printed, code = run_doxo(["sync", "--dry-run"], review.root, library)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn(f'would create collection "{review.collection}"', printed)
+        self.assertNotIn("reusing collection", printed)
+        self.assertEqual((library.collections, library.items), before)  # nothing written, nothing changed
+
+    def test_the_command_lists_the_stage_after_bibliography_and_above_agreement(self):
+        printed, code = run_doxo(["--help"], serve=offline)
+
+        self.assertEqual(code, 0)
+        # argparse wraps the list at its own width, so the line is read back unwrapped.
+        self.assertIn("sync the library collection the Review config names", " ".join(printed.split()))
+        listed = [line.split()[0] for line in printed.splitlines() if line.startswith("    ")]
+        self.assertIn("sync", listed)
+        self.assertLess(listed.index("bibliography"), listed.index("sync"))
+        self.assertLess(listed.index("sync"), listed.index("agreement"),
+                        "the stage rows go above agreement, in stage order")
+
+    def test_a_review_with_no_search_stops_before_it_asks_the_library_anything(self):
+        review = throwaway_review(self)
+        library = Library()
+        library.add_collection(review.collection)
+
+        printed, code = run_doxo(["sync", "--dry-run"], review.root, offline)  # offline: no request is answered
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("nothing to sync", printed)
+        self.assertIn(str(review.searches), printed)
+        self.assertIn(review.collection, printed)
+        self.assertEqual((library.collections, library.items), ({"C1": review.collection}, {}))
+
+    def test_a_review_missing_the_collection_field_names_the_field(self):
+        review = throwaway_review(self, SEARCH, collection=None)
+        self.shortlist(review, work("W0001", access_route="none found"))
+
+        printed, code = run_doxo(["sync", "--dry-run"], review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("lacks collection", printed)
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed)
+
+
+class ImportSaysNothing(unittest.TestCase):
+    """The stage takes its words in main(argv): importing the module neither reads nor asks."""
+
+    def test_the_module_imports_without_arguments_without_the_review_or_any_key(self):
+        """Nothing is stood in for but the offline world: the stage reads no key, opens no file and asks
+        nothing until main() runs, so a bare import must survive no credentials and no Review."""
+        with faked(offline), mock.patch.object(sys, "argv", ["doxo"]), \
+                mock.patch.dict(os.environ, {}, clear=True):
+            module = importlib.reload(importlib.import_module("doxo.sync"))
+
+        self.assertTrue(callable(module.main))
 
 
 if __name__ == "__main__":

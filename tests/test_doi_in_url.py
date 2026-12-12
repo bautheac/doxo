@@ -1,7 +1,7 @@
 """A DOI is sent whole: "#" and "?" in one must not cut the request short."""
 import unittest
 
-from fake_network import Response, SearchDir, run, write
+from fake_network import Response, run_doxo, throwaway_review, write
 
 DOI = "10.1/(a)<1>#b?c"
 SENT = "10.1/(a)%3C1%3E%23b%3Fc"
@@ -9,44 +9,55 @@ WORK = {"id": "W0001", "status": "inc", "code": "I1", "title": "A paper", "year"
         "authors": ["Ada Lovelace"], "doi": DOI, "arxiv": None}
 
 
-class DoiInUrl(SearchDir):
-    def asked(self, script, args, answer):
+class DoiInUrl(unittest.TestCase):
+    """Every stage that puts a DOI in a url, run as `doxo` on a throwaway Review."""
+
+    def asked(self, argv, cwd, answer):
+        """The urls `doxo` is asked for, run in the Review of `cwd`."""
         urls = []
 
         def serve(request):
             urls.append(request.url)
             return answer
 
-        run(script, args, serve)
+        run_doxo(argv, cwd, serve)
         return urls
 
     def test_open_copy_lookup(self):
-        write(self.dir / "included.jsonl", [WORK])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [WORK])
 
-        urls = self.asked("lit_access.py", [str(self.dir)],
-                          Response({"best_oa_location": {"url": "https://repo.example/a.pdf"}}))
+        urls = self.asked(["access", "search-2026-12-10"], review.root,
+                               Response({"best_oa_location": {"url": "https://repo.example/a.pdf"}}))
 
         self.assertEqual(urls, [f"https://api.unpaywall.org/v2/{SENT}"])
 
     def test_bibliography_export(self):
-        write(self.dir / "included.jsonl", [WORK])
+        review = throwaway_review(self, "search-2026-12-10")
+        write(review.search("search-2026-12-10") / "included.jsonl", [WORK])
 
-        urls = self.asked("lit_bibtex.py", [str(self.dir), str(self.dir / "out.bib")], Response("@misc{k, title={T}}"))
+        urls = self.asked(["bibliography"], review.root, Response("@misc{k, title={T}}"))
 
         self.assertEqual(urls, [f"https://api.crossref.org/works/{SENT}/transform/application/x-bibtex"])
 
     def test_versions_hunt(self):
-        write(self.dir / "included.jsonl", [{**WORK, "status": "unres"}])
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "included.jsonl", [{**WORK, "status": "unres"}])
 
-        urls = self.asked("lit_versions.py", [str(self.dir)], Response({}))
+        urls = self.asked(["versions", "search-2026-12-10"], review.root, Response({}))
 
         self.assertEqual(urls[0], f"https://api.openalex.org/works/doi:{SENT}")
 
     def test_snowball_seed(self):
-        write(self.dir / "works.jsonl", [WORK])
-        (self.dir / "seeds-1.txt").write_text("W0001\n")
+        review = throwaway_review(self, "search-2026-12-10")
+        search = review.search("search-2026-12-10")
+        write(search / "works.jsonl", [WORK])
+        (search / "seeds-1.txt").write_text("W0001\n")
 
-        urls = self.asked("lit_snowball.py", [str(self.dir), "1", str(self.dir / "seeds-1.txt")], Response(status=404))
+        urls = self.asked(["snowball", "search-2026-12-10", "1", str(search / "seeds-1.txt")], review.root,
+                               Response(status=404))
 
         self.assertEqual(urls, [f"https://api.openalex.org/works/doi:{SENT}"])
 

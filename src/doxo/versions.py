@@ -1,49 +1,44 @@
 """Find free copies of works that still lack full text, via other versions.
 
-Sources, in order, per work:
-  1. OpenAlex: every location's pdf_url.
-  2. Semantic Scholar: openAccessPdf.
-  3. Google Scholar (SerpAPI): the matching result's PDF link, then every
-     version in its cluster ("All N versions").
+`doxo versions <search>` writes `<search>/versions.tsv`, one row per work it hunted, and files every
+copy it can verify at `<search>/fulltext/<id>.pdf`. The sources, in order, per work: every location's
+pdf_url at OpenAlex, then Semantic Scholar's openAccessPdf, then Google Scholar (SerpAPI) -- the PDF
+link of the result matching the title and every version in its cluster ("All N versions"). A candidate
+is saved only if it is a PDF with the work's full title as one phrase near the top of page 1 or 2, plus
+an author name or the DOI on those pages; anything weaker is left for a manual download, which
+`doxo inbox` files. Shadow libraries are skipped.
 
-Where several rows are one work (merged_into), any of them may supply the title,
-authors and DOI below, and the PDF takes the first work's ID.
-
-Each candidate is downloaded and saved to <dir>/fulltext/<id>.pdf only if it is
-a PDF with the work's full title as one phrase near the top of page 1 or 2, plus
-an author name or the DOI on those pages. Anything weaker is left for a manual
-download (see lit_inbox.py). Shadow libraries are skipped.
-
-Writes <dir>/versions.tsv (one row per work). A work with no copy found is "failed",
-not "none", when a lookup or download that might have given one did not answer;
-what failed is printed, and the run goes on. A download the host refuses (403 and
-the like) counts as no copy there. Rows from earlier runs are kept: a work is only
-rewritten when it is searched again, and a "found" or "rejected" row is never
-replaced by "none" or "failed".
-
-Usage (keys come from SOPS, never printed):
-  sops exec-env /srv/repos/homelab/secrets/research.sops.yaml \
-    'uv run --with pypdf python3 scripts/lit_versions.py docs/research/search-2026-12-10'
+Asks with the openalex_api_key, semantic_scholar_api_key and serpapi_key variables, never prints a key,
+and stops before any request when one of them is missing. The failure behaviour is this stage's own, and
+is best-effort where most stages stop: a lookup or download that does not answer records the work as
+"failed", prints what failed and goes on, so rerunning the stage settles those works. Each download is
+tried once, with no retry. A download the host refuses
+(403 and the like) counts as no copy there. Rows from earlier runs are kept: a work is only rewritten
+when it is searched again, and a "found" or "rejected" row is never replaced by "none" or "failed".
+Where several rows are one work (merged_into), any of them may supply the title, authors and DOI,
+and the PDF takes the first work's ID.
 """
+import argparse
 import io
 import os
 import re
-import sys
 import urllib.parse
 import urllib.request
 
 from pypdf import PdfReader
 
-from shared import shortlist
-from shared.pdf_identity import mismatch
-from shared.safe_write import write_bytes, write_text
-from shared.source_fetch import Failed, Redirects, fetch, in_path, require
-from shared.work_identity import norm
+from doxo import credentials, search_name, shortlist
+from doxo.pdf_identity import mismatch
+from doxo.review import find
+from doxo.safe_write import write_bytes, write_text
+from doxo.source_fetch import Failed, Redirects, fetch, in_path, require
+from doxo.work_identity import norm
 
-D = sys.argv[1]
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
 BLOCK = re.compile(r"sci-hub|scihub|libgen|library\.lol|z-lib|zlibrary|booksc|annas-archive|albayanres", re.I)
 STOP = {"a", "an", "the", "of", "and", "or", "in", "on", "for", "to", "from", "by", "with", "do", "is", "at"}
+HEADER = "id\tresult\thost\tcandidates_tried\tscholar\turl"
+ASKS_WITH = ("openalex_api_key", "semantic_scholar_api_key", "serpapi_key")
 
 
 class Blocked(Exception):
@@ -160,10 +155,7 @@ def scholar_urls(w, failed):
     return urls, note
 
 
-HEADER = "id\tresult\thost\tcandidates_tried\tscholar\turl"
-
-
-def record(row):
+def record(D, row):
     """Merge one result into versions.tsv, keeping every other row."""
     path = os.path.join(D, "versions.tsv")
     rows = {}
@@ -178,16 +170,16 @@ def record(row):
     write_text(path, "\n".join([HEADER, *rows.values()]) + "\n")
 
 
-def main():
+def hunt(D):
     todo, described = shortlist.needing_copy(D), shortlist.descriptions(D)
     os.makedirs(shortlist.fulltext_dir(D), exist_ok=True)
     rows = []
     for w in todo:
         tried, note, got, failed = [], "", None, []
         cands = []
-        for find in (openalex_urls, s2_urls):
+        for urls_of in (openalex_urls, s2_urls):
             try:
-                cands += find(w)
+                cands += urls_of(w)
             except Failed as e:
                 failed.append(str(e))
         scholar_done = False
@@ -216,7 +208,7 @@ def main():
         host = urllib.parse.urlparse(got).netloc if got else "-"
         result = "found" if got else "failed" if failed else "none"
         rows.append((w["id"], result, host, len(tried), note, got or ""))
-        record(rows[-1])  # now, so a later failure cannot lose a saved PDF's source
+        record(D, rows[-1])  # now, so a later failure cannot lose a saved PDF's source
         print(*rows[-1][:5], sep="\t", flush=True)
         if result == "failed":
             print(f"{w['id']}: " + "; ".join(dict.fromkeys(failed)), flush=True)
@@ -224,4 +216,31 @@ def main():
     print(f"found {count('found')} of {len(rows)}; failed {count('failed')}")
 
 
-main()
+def main(argv):
+    """Hunt a free copy of every work of the Search named that lacks full text, in the Review of the
+    current folder."""
+    parser = argparse.ArgumentParser(
+        prog="doxo versions",
+        description="Find a free legal copy of each work of the Search that still lacks full text, and file "
+                    "each one it verifies at <search>/fulltext/<id>.pdf. Tries, in order: OpenAlex's locations, "
+                    "then Semantic Scholar's openAccessPdf, then Google Scholar (SerpAPI) -- the PDF link of the "
+                    "result matching the title, plus every version in its cluster. Saves a candidate only where "
+                    "it is a PDF with the work's full title as one phrase near the top of page 1 or 2, and an "
+                    "author name or the DOI on those pages; anything weaker is left for you to download by hand "
+                    "into <search>/fulltext/inbox for doxo inbox. Shadow libraries are skipped. Writes "
+                    "<search>/versions.tsv, one row per work. Rows of earlier runs are kept: a work is only "
+                    "rewritten when it is searched again, and a \"found\" or \"rejected\" row is never replaced "
+                    "by \"none\" or \"failed\". Where several rows are one work, any of them may supply the "
+                    "title, authors and DOI, and the PDF takes the first work's ID. Best-effort: a work with "
+                    "no copy found is \"failed\", not \"none\", when a lookup or download that might have given "
+                    "one did not answer -- what failed is printed and the run goes on, so rerun the stage to "
+                    "settle those works. Each download is "
+                    "tried once, with no retry; one the host refuses (403 and the like) counts as no copy there. "
+                    "Asks with the openalex_api_key, semantic_scholar_api_key and serpapi_key variables, "
+                    "never prints a key, and stops before any request when one of them is missing.",
+    )
+    search_name.add_argument(parser)
+    args = parser.parse_args(argv)
+    D = find().search(args.search)  # find() first: a bad format or name stops before any read
+    credentials.stop_if_missing(*ASKS_WITH)
+    hunt(D)

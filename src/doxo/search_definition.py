@@ -1,6 +1,6 @@
 """What is particular to one search, from <search dir>/search.toml.
 
-A stage reads it before it asks anything or writes anything. scripts/README.md
+A stage reads it before it asks anything or writes anything. README.md
 describes the keys.
 """
 import os
@@ -13,7 +13,7 @@ def read(search, *needed):
     """The definition. Exits, saying what is wrong, if there is none or it lacks a needed key."""
     path = os.path.join(search, "search.toml")
     if not os.path.exists(path):
-        sys.exit(f'no {path}: see "Starting a new search" in scripts/README.md')
+        sys.exit(f'no {path}: see "Starting a new Search" in README.md')
     with open(path, "rb") as f:
         try:
             definition = tomllib.load(f)

@@ -1,7 +1,7 @@
-"""Stages that read or write the shortlist, each run whole on a throwaway search folder."""
+"""Stages that read or write the shortlist, each run whole as `doxo` on a throwaway Review."""
 import json, unittest
 
-from fake_network import Library, Response, SearchDir, offline, run, work, write
+from fake_network import Library, Response, assert_stopped, offline, run_doxo, throwaway_review, work, write
 
 TITLES = {
     "W0001": "Analyst reports written by language models",
@@ -21,12 +21,16 @@ def pdf(wid):
     return f"%PDF\n{TITLES[wid]} Ada Lovelace"
 
 
-class WhichWorksNeedACopy(SearchDir):
+class WhichWorksNeedACopy(unittest.TestCase):
     """W0001 and W0002 need a copy. W0003 and W0004 are excluded, W0004 with its PDF
     held. W0005 has an open route. W0006 has no route but its PDF is held."""
 
+    SEARCH = "search-2026-12-10"
+
     def setUp(self):
-        super().setUp()
+        """Every stage here runs as `doxo`, so the shortlist and the held PDFs are a Review's own."""
+        self.review = throwaway_review(self, self.SEARCH, collection="Test")
+        self.dir = self.review.search(self.SEARCH)
         write(self.dir / "included.jsonl", [
             shortlisted("W0001", access_route="none found"),
             shortlisted("W0002", status="unres", access_route="Unpaywall (publisher)"),
@@ -44,16 +48,17 @@ class WhichWorksNeedACopy(SearchDir):
         def serve(request):
             return Response({"organic_results": []} if "serpapi" in request.url else {})
 
-        run("lit_versions.py", [str(self.dir)], serve)
+        run_doxo(["versions", self.SEARCH], self.review.root, serve)
 
         rows = (self.dir / "versions.tsv").read_text().splitlines()[1:]
         self.assertEqual([r.split("\t")[0] for r in rows], ["W0001", "W0002"])
 
     def test_inbox_files_only_works_that_need_a_copy(self):
+        """The stage files what the whole Review says still needs a copy, and leaves the rest."""
         for wid in ("W0001", "W0002", "W0003"):
             (self.fulltext / "inbox" / f"download-{wid}.pdf").write_text(pdf(wid))
 
-        printed = run("lit_inbox.py", [str(self.dir)], offline)
+        printed = run_doxo(["inbox", self.SEARCH], self.review.root, serve=offline).printed
 
         self.assertEqual(sorted(p.name for p in self.fulltext.glob("*.pdf")),
                          ["W0001.pdf", "W0002.pdf", "W0004.pdf", "W0006.pdf"])
@@ -63,7 +68,7 @@ class WhichWorksNeedACopy(SearchDir):
     def test_library_gets_no_excluded_work(self):
         library = Library()
 
-        run("lit_altero.py", [str(self.dir), "Test"], library)
+        run_doxo(["sync"], self.review.root, library)
 
         added = {d["extra"].split()[1]: d["tags"][1]["tag"] for d in library.items.values() if "extra" in d}
         self.assertEqual(added, {"W0001": "needs-fulltext", "W0002": "needs-abstract", "W0006": "needs-fulltext"})
@@ -74,7 +79,7 @@ class WhichWorksNeedACopy(SearchDir):
         library = Library(dict(item))
         library.add_collection("Test")
 
-        printed = run("lit_altero.py", [str(self.dir), "Test"], library)
+        printed = run_doxo(["sync"], self.review.root, library).printed
 
         self.assertEqual(library.items["K1"], item)
         self.assertEqual([d for d in library.items.values() if d.get("parentItem") == "K1"], [])
@@ -84,12 +89,21 @@ class WhichWorksNeedACopy(SearchDir):
         rows = [shortlisted("W0003", status="exc", access_route="none found"), shortlisted("W0004", status="exc")]
         write(self.dir / "included.jsonl", rows)
 
-        run("lit_access.py", [str(self.dir)], offline)
+        run_doxo(["access", self.SEARCH], self.review.root, serve=offline)
 
         self.assertEqual([json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()], rows)
 
 
-class Inbox(SearchDir):
+class Inbox(unittest.TestCase):
+    """`doxo inbox` on a throwaway Review: a file it cannot read is reported, the rest still filed."""
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+
     def test_files_it_cannot_read_are_reported_and_the_rest_still_filed(self):
         write(self.dir / "included.jsonl", [shortlisted("W0001", access_route="none found")])
         inbox = self.dir / "fulltext" / "inbox"
@@ -98,7 +112,7 @@ class Inbox(SearchDir):
         (inbox / "b-folder").mkdir()
         (inbox / "c-paper.pdf").write_text(pdf("W0001"))
 
-        printed = run("lit_inbox.py", [str(self.dir)], offline)
+        printed = run_doxo(["inbox", self.SEARCH], self.review.root, serve=offline).printed
 
         self.assertTrue((self.dir / "fulltext" / "W0001.pdf").exists())
         self.assertEqual(sorted(p.name for p in inbox.iterdir()), ["a-login-page.pdf", "b-folder"])
@@ -106,20 +120,35 @@ class Inbox(SearchDir):
         self.assertIn("b-folder\tunreadable (IsADirectoryError), left in inbox", printed)
 
 
-class FirstShortlist(SearchDir):
-    """A new search: merged works, one snowball round and their screens, no shortlist."""
+class FirstShortlist(unittest.TestCase):
+    """`doxo add` on a Review: a new Search with merged works, one snowball round and their screens."""
+
+    SEARCH = "search-2026-12-10"
 
     def setUp(self):
-        super().setUp()
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
         paper = {"title": "A paper", "year": 2025, "doi": None, "arxiv": "2501.00001", "authors": ["Ada Lovelace"]}
         write(self.dir / "works.jsonl", [{"id": f"W000{n}", **paper} for n in (1, 2, 3)])
         write(self.dir / "snowball-1.jsonl", [{"id": "S1-0001", **paper}])
         (self.dir / "screening_decisions.txt").write_text("# id decision code\n0001 inc I3\n0002 exc E2\n0003 inc I1\n")
         (self.dir / "screening-snowball-1.txt").write_text("S1-0001 inc I2\n")
 
+    def add(self):
+        return run_doxo(["add", self.SEARCH], self.review.root, offline)
+
     def added(self):
-        run("lit_add.py", [str(self.dir)], offline)
+        self.add()
         return [json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()]
+
+    def addition_stops(self, *named):
+        """The stage exits, leaves included.jsonl as it was and names what failed, without keys.
+
+        The file may not exist yet: this is the run that creates a new Search's first Shortlist.
+        """
+        assert_stopped(self, ["add", self.SEARCH], self.review.root, self.dir / "included.jsonl",
+                       offline, *named)
 
     def test_adding_works_creates_it_from_the_screens(self):
         rows = self.added()
@@ -142,15 +171,16 @@ class FirstShortlist(SearchDir):
     def test_an_include_without_a_code_stops_the_run(self):
         (self.dir / "screening-extra.txt").write_text("W0003 inc\n")
 
-        self.assert_stops("lit_add.py", [str(self.dir)], offline, self.dir / "included.jsonl", "W0003", "code")
+        self.addition_stops("W0003", "code")
 
     def test_recording_exc_alone_leaves_an_existing_row_as_it_was(self):
         before = self.added()
         (self.dir / "screening-extra.txt").write_text("W0003 exc E7\n")
 
-        with self.assertRaises(SystemExit):  # nothing to add
-            run("lit_add.py", [str(self.dir)], offline)
+        printed, code = self.add()  # nothing to add
 
+        self.assertEqual(code, 1, printed)
+        self.assertIn("nothing to add", printed)
         self.assertEqual([json.loads(l) for l in (self.dir / "included.jsonl").read_text().splitlines()], before)
 
     def test_an_unresolved_work_gets_a_row_to_be_chased(self):

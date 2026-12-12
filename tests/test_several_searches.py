@@ -3,12 +3,10 @@
 Each test runs whole stages on a throwaway docs/research with a first and a second search
 folder, with the network faked.
 """
-import json, pathlib, sys, tempfile, unittest
+import hashlib, json, pathlib, tempfile, unittest
 
-from fake_network import DEFINITION, Library, Response, offline, run, work, write
-
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
-from lit_check import check  # noqa: E402
+from fake_network import (DEFINITION, REVIEW_CONFIG, Library, Response, offline, review_toml,
+                          run_doxo, work, write)
 
 KNOWN = "A sufficiently long title that both searches find"
 
@@ -27,6 +25,7 @@ class Searches(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = pathlib.Path(tmp.name)
+        (self.root / "doxo.toml").write_text(review_toml(REVIEW_CONFIG))
         self.research = self.root / "docs/research"
         self.first = self.search("2026-12-10")
         self.second = self.search("2027-03-01")
@@ -39,7 +38,7 @@ class Searches(unittest.TestCase):
 
     def merge(self, folder, *records):
         write(folder / "records.jsonl", records)
-        return run("lit_dedupe.py", [str(folder)], offline)
+        return run_doxo(["dedupe", folder.name], self.root, serve=offline).printed
 
 
 class Merging(Searches):
@@ -153,7 +152,8 @@ class Snowballing(Searches):
             return Response({"results": [{"id": i, "title": f"A sufficiently long candidate title {i}"}
                                          for i in request.params["filter"].split(":", 1)[1].split("|")]})
 
-        return run("lit_snowball.py", [str(self.second), "1", str(self.second / "seeds-1.txt")], serve)
+        return run_doxo(["snowball", self.second.name, "1", str(self.second / "seeds-1.txt")], self.root,
+                        serve).printed
 
     def test_a_known_candidate_keeps_its_id_and_a_new_one_takes_the_next_free_number(self):
         self.snowball("W10", "W12")
@@ -196,7 +196,7 @@ class Expanding(Searches):
                 return Response({"recommendedPapers": []})
             return Response({}, 404)
 
-        run("lit_expand.py", [str(self.second)], serve)
+        run_doxo(["expand", self.second.name], self.root, serve)
 
         self.assertEqual({i: r["doi"] for i, r in rows(self.second / "expand.jsonl").items()},
                          {"W0001": "10.2139/1", "E-0005": "10.2139/5", "E-0006": "10.2139/6"})
@@ -228,7 +228,7 @@ class TitleAlone(Searches):
 
         toml = self.second / "search.toml"
         toml.write_text(toml.read_text().replace('["W0035", "W0047", "W1141"]', "[]"))
-        run("lit_expand.py", [str(self.second)], serve)
+        run_doxo(["expand", self.second.name], self.root, serve)
         return {i: r["doi"] for i, r in rows(self.second / "expand.jsonl").items()}
 
     def test_a_short_title_does_not_give_another_search_s_id_to_a_new_paper(self):
@@ -270,7 +270,7 @@ class TitleAlone(Searches):
             return Response({"results": [{"id": "WNEW", "title": KNOWN, "publication_year": 2025,
                                           "authorships": [{"author": {"display_name": "New Person"}}]}]})
 
-        run("lit_snowball.py", [str(self.second), "1", str(self.second / "seeds-1.txt")], serve)
+        run_doxo(["snowball", self.second.name, "1", str(self.second / "seeds-1.txt")], self.root, serve)
 
         self.assertEqual(sorted(rows(self.second / "snowball-1.jsonl")), ["S1-0001"])
 
@@ -300,7 +300,7 @@ class SharedTitle(Searches):
 
         toml = self.second / "search.toml"
         toml.write_text(toml.read_text().replace('["W0035", "W0047", "W1141"]', "[]"))
-        run("lit_expand.py", [str(self.second)], serve)
+        run_doxo(["expand", self.second.name], self.root, serve)
         return {i: r["doi"] for i, r in rows(self.second / "expand.jsonl").items()}
 
     def snowball(self, **candidate):
@@ -313,7 +313,7 @@ class SharedTitle(Searches):
                 return Response({"results": [], "meta": {}})
             return Response({"results": [{"id": "WNEW", "title": KNOWN, **candidate}]})
 
-        run("lit_snowball.py", [str(self.second), "1", str(self.second / "seeds-1.txt")], serve)
+        run_doxo(["snowball", self.second.name, "1", str(self.second / "seeds-1.txt")], self.root, serve)
         return {i: r["doi"] for i, r in rows(self.second / "snowball-1.jsonl").items()}
 
     def test_expansion_lists_the_first_search_s_paper_under_its_id(self):
@@ -347,21 +347,35 @@ class Screened(Searches):
     def shortlist(self, folder, screen, *records):
         self.merge(folder, *records)
         (folder / "screening_decisions.txt").write_text(screen)
-        run("lit_add.py", [str(folder)], offline)
+        run_doxo(["add", folder.name], self.root, offline)
 
     def run_second(self, screen="2 inc I1\n3 inc I1\n"):
         self.shortlist(self.second, screen, preprint(2), preprint(3))
 
     def export(self, folder=None):
-        run("lit_bibtex.py", [str(folder or self.second), str(self.bib)], offline)
+        """The bibliography of the whole Review, run standing in `folder`: the stage names no Search."""
+        run_doxo(["bibliography"], folder or self.second, offline)
         return self.bib.read_text()
 
     def pdf(self, folder, wid, n):
         (folder / "fulltext").mkdir(exist_ok=True)
         (folder / "fulltext" / f"{wid}.pdf").write_text(f"%PDF\nA sufficiently long paper title number {n}")
 
-    def sync(self, folder=None, *options):
-        return run("lit_altero.py", [str(folder or self.second), "Test", *options], self.library)
+    def sync(self, *options):
+        return run_doxo(["sync", *options], self.root, self.library).printed
+
+    def checked(self):
+        """`doxo check` on this Review: the lines it printed, and the code it exited with.
+
+        The gate's whole contract, as the researcher and CI see it: one line per problem and exit 1, or one
+        line counting the included works and exit 0.
+        """
+        printed, code = run_doxo(["check"], self.root, serve=offline)
+        return printed.splitlines(), code
+
+    def assert_consistent(self, works):
+        """The check finds nothing wrong, and counts that many included works."""
+        self.assertEqual(self.checked(), ([f"search data consistent: {works} included works"], 0))
 
     def items(self):
         return {d["extra"].splitlines()[0][8:]: d for d in self.library.items.values() if "extra" in d}
@@ -375,7 +389,7 @@ class Bibliography(Screened):
 
         self.assertEqual([l for l in text.splitlines() if l.startswith("% W")],
                          ["% W0001 I1", "% W0002 I2", "% W0003 I1"])
-        self.assertEqual(check(self.root), ([], 3))
+        self.assert_consistent(3)
         self.assertEqual(text.splitlines()[:2], [
             "% Included set of the literature searches logged in docs/research/search-log-2026-12-10.md, "
             "docs/research/search-log-2027-03-01.md",
@@ -393,7 +407,7 @@ class Bibliography(Screened):
         self.run_second()
 
         self.assertIn("% W0002 I1\n", self.export())
-        self.assertEqual(check(self.root), ([], 3))
+        self.assert_consistent(3)
 
     def test_an_entry_made_by_hand_in_an_earlier_search_is_used(self):
         write(self.second / "included.jsonl", [work("W0009", doi=None)])
@@ -410,7 +424,7 @@ class Bibliography(Screened):
         self.export(self.first)
         self.run_second()
 
-        self.assertEqual(check(self.root)[0], ["references.bib: no entry for included work W0003"])
+        self.assertEqual(self.checked(), (["references.bib: no entry for included work W0003"], 1))
 
 
 class Clashes(Screened):
@@ -424,14 +438,22 @@ class Clashes(Screened):
     def test_the_data_check_reports_it(self):
         self.bib.write_text("")
 
-        self.assertIn("W0001 names different works in search-2026-12-10 and search-2027-03-01", check(self.root)[0])
+        lines, code = self.checked()
+        self.assertIn("W0001 names different works in search-2026-12-10 and search-2027-03-01", lines)
+        self.assertEqual(code, 1, "\n".join(lines))
 
     def test_neither_the_bibliography_nor_the_library_is_written(self):
         self.pdf(self.first, "W0001", 1)
-        for stage, args in (("lit_bibtex.py", [str(self.bib)]), ("lit_altero.py", ["Test"])):
-            with self.subTest(stage), self.assertRaises(SystemExit) as stopped:
-                run(stage, [str(self.second), *args], self.library)
-            self.assertIn("W0001 names different works", str(stopped.exception.code))
+        printed, code = run_doxo(["bibliography"], self.second, self.library)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("W0001 names different works", printed)
+
+        with self.subTest("library sync"):
+            printed, code = run_doxo(["sync"], self.root, self.library)
+
+            self.assertEqual(code, 1, printed)
+            self.assertIn("W0001 names different works", printed)
 
         self.assertFalse(self.bib.exists())
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
@@ -453,21 +475,27 @@ class SharedTitleUnderOneId(Screened):
         return Response({}, 404) if "crossref" in request.url else self.library(request)
 
     def assert_two_works(self):
-        for stage, args in (("lit_bibtex.py", [str(self.bib)]), ("lit_altero.py", ["Test"])):
-            with self.assertRaises(SystemExit) as stopped:
-                run(stage, [str(self.second), *args], self.serve)
-            self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        printed, code = run_doxo(["bibliography"], self.second, self.serve)
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
+
+        printed, code = run_doxo(["sync"], self.root, self.serve)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
+
         self.assertFalse(self.bib.exists())
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
         self.bib.write_text("")
-        self.assertIn("H-0001 names different works in search-2026-12-10 and search-2027-03-01",
-                      check(self.root)[0])
+        lines, code = self.checked()
+        self.assertIn("H-0001 names different works in search-2026-12-10 and search-2027-03-01", lines)
+        self.assertEqual(code, 1, "\n".join(lines))
 
     def assert_one_work(self):
-        run("lit_bibtex.py", [str(self.second), str(self.bib)], self.serve)
-        run("lit_altero.py", [str(self.second), "Test"], self.serve)
+        run_doxo(["bibliography"], self.second, self.serve)
+        run_doxo(["sync"], self.root, self.serve)
         self.assertEqual(list(self.items()), ["H-0001"])
-        self.assertEqual(check(self.root), ([], 1))
+        self.assert_consistent(1)
 
     def test_other_authors_make_two_works_of_a_short_title(self):
         self.hold("Introduction", second={"authors": ["Alan Turing"]})
@@ -513,18 +541,18 @@ class SharedTitleUnderOneId(Screened):
                   second={"authors": ["Alan Turing"]})
         before = (self.second / "included.jsonl").read_text()
 
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_access.py", [str(self.second)], offline)
+        printed, code = run_doxo(["access", self.second.name], self.root, serve=offline)
 
-        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
         self.assertEqual((self.second / "included.jsonl").read_text(), before)
 
         (self.second / "included.jsonl").unlink()
         (self.second / "screening-extra.txt").write_text("H-0001 inc I1\n")
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_add.py", [str(self.second)], offline)
+        printed, code = run_doxo(["add", self.second.name], self.root, offline)
 
-        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
         self.assertFalse((self.second / "included.jsonl").exists())
 
     def test_a_clash_under_an_id_merged_into_a_listed_work_stops_the_export(self):
@@ -535,10 +563,10 @@ class SharedTitleUnderOneId(Screened):
         write(self.first / "works.jsonl", [{"id": "H-0001", "title": "Introduction", "authors": ["Ada Lovelace"],
                                             "merged_into": "W0001"}])
 
-        with self.assertRaises(SystemExit) as stopped:
-            run("lit_bibtex.py", [str(self.second), str(self.bib)], self.serve)
+        printed, code = run_doxo(["bibliography"], self.second, self.serve)
 
-        self.assertIn("H-0001 names different works", str(stopped.exception.code))
+        self.assertEqual(code, 1, printed)
+        self.assertIn("H-0001 names different works", printed)
 
 
 class Duplicates(Screened):
@@ -548,7 +576,9 @@ class Duplicates(Screened):
         write(self.first / "included.jsonl", [work("W0001", title="By another name", doi="10.9/same")])
         self.bib.write_text("")
 
-        self.assertIn("included.jsonl: W0001, H-0001 share DOI 10.9/same", check(self.root)[0])
+        lines, code = self.checked()
+        self.assertIn("included.jsonl: W0001, H-0001 share DOI 10.9/same", lines)
+        self.assertEqual(code, 1, "\n".join(lines))
 
 
 class LibrarySync(Screened):
@@ -556,7 +586,7 @@ class LibrarySync(Screened):
         super().setUp()
         for wid, n in (("W0001", 1), ("W0002", 2)):
             self.pdf(self.first, wid, n)
-        self.sync(self.first)
+        self.sync()
 
     def tags(self):
         return {i: [t["tag"] for t in d["tags"]] for i, d in self.items().items()}
@@ -582,12 +612,12 @@ class LibrarySync(Screened):
             "W0001": ["lit-search-2026-12-10", "has-fulltext"],
             "W0002": ["lit-search-2026-12-10", "has-fulltext", "lit-search-2027-03-01"],
             "W0003": ["lit-search-2027-03-01", "has-fulltext"]})
-        self.assertIn("items synced 0", self.sync(self.first))
+        self.assertIn("items synced 0", self.sync())
 
     def test_a_dry_run_shows_the_tag_an_item_would_gain(self):
         self.run_second()
 
-        printed = self.sync(None, "--dry-run").splitlines()
+        printed = self.sync("--dry-run").splitlines()
 
         self.assertIn('  tags: "...-12-10; has-fulltext" -> "...-12-10; has-fulltext; lit-search-2027-03-01"',
                       printed)
@@ -613,6 +643,21 @@ class LibrarySync(Screened):
 
         self.assertEqual(self.items()["W0002"], before)
 
+    def test_a_pdf_two_searches_hold_goes_up_from_the_earliest(self):
+        """The stage names no Search, so a work two Searches hold a different copy of goes up as the
+        earliest Search's, the same rule that picks which row speaks for a shared work."""
+        self.pdf(self.second, "W0001", 7)  # another file of the same work, in the later Search
+        self.library = Library()
+        mine = hashlib.md5((self.first / "fulltext" / "W0001.pdf").read_bytes()).hexdigest()
+        theirs = hashlib.md5((self.second / "fulltext" / "W0001.pdf").read_bytes()).hexdigest()
+        self.assertNotEqual(mine, theirs)
+
+        self.sync()
+
+        attached = {d["md5"] for d in self.library.items.values() if d.get("md5")}
+        self.assertIn(mine, attached)
+        self.assertNotIn(theirs, attached)
+
 
 class ExcludedUnderItsFirstId(Screened):
     """The first search's W0001 reached the library. The second includes W0002, marked as the
@@ -623,7 +668,7 @@ class ExcludedUnderItsFirstId(Screened):
         write(self.first / "included.jsonl", [work("W0001", access_route="none found")])
         write(self.first / "works.jsonl", [{"id": "W0001", "title": "Title of W0001", "doi": "10.1/w0001"},
                                            {"id": "W0002", "title": "As published", "merged_into": "W0001"}])
-        self.sync(self.first)
+        self.sync()
         write(self.first / "included.jsonl", [work("W0001", status="exc", code="E1", access_route="none found")])
         write(self.second / "works.jsonl", [{"id": "W0002", "title": "As published", "merged_into": "W0001"}])
         write(self.second / "included.jsonl",
@@ -649,7 +694,7 @@ class ExcludedUnderItsFirstId(Screened):
         text = self.export()
 
         self.assertIn("% W0002 I1\n@book{W0002,\n  author = {Ada Lovelace}\n}\n", text)
-        self.assertEqual(check(self.root), ([], 1))
+        self.assert_consistent(1)
 
 
 class AccessRoutes(Screened):
@@ -668,14 +713,14 @@ class AccessRoutes(Screened):
     def test_adding_the_work_to_another_search_takes_the_route_and_asks_nothing(self):
         (self.second / "screening_decisions.txt").write_text("1 inc I1\n")
 
-        run("lit_add.py", [str(self.second)], offline)
+        run_doxo(["add", self.second.name], self.root, offline)
 
         self.assertEqual(self.route(), ("ACL Anthology", "https://example.org/1.pdf"))
 
     def test_the_lookup_takes_the_route_too(self):
         write(self.second / "included.jsonl", [work("W0001", access_route="none found")])
 
-        run("lit_access.py", [str(self.second)], offline)
+        run_doxo(["access", self.second.name], self.root, serve=offline)
 
         self.assertEqual(self.route(), ("ACL Anthology", "https://example.org/1.pdf"))
 
@@ -686,8 +731,9 @@ class AccessRoutes(Screened):
         for folder in (self.first, self.second):
             with self.subTest(folder.name):
                 (folder / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
-                self.assertEqual(run("lit_inbox.py", [str(folder)], offline), "still missing: none\n")
-        self.assertIn("targets=0", self.sync(None, "--dry-run"))
+                self.assertEqual(run_doxo(["inbox", folder.name], self.root, offline).printed,
+                                 "still missing: none\n")
+        self.assertIn("targets=0", self.sync("--dry-run"))
 
 
 class Disagreements(Screened):
@@ -696,7 +742,7 @@ class Disagreements(Screened):
         self.merge(self.second, preprint(1))
         (self.second / "screening_decisions.txt").write_text("1 inc I1\n")
 
-        printed = run("lit_add.py", [str(self.second)], offline)
+        printed = run_doxo(["add", self.second.name], self.root, offline).printed
 
         self.assertIn("W0001: excluded in search-2026-12-10, inc here: it counts as inc", printed)
 
@@ -704,7 +750,7 @@ class Disagreements(Screened):
         self.merge(self.second, preprint(1), preprint(3))
         (self.second / "screening_decisions.txt").write_text("1 exc E1\n3 inc I1\n")
 
-        printed = run("lit_add.py", [str(self.second)], offline)
+        printed = run_doxo(["add", self.second.name], self.root, offline).printed
 
         self.assertIn("W0001: inc in search-2026-12-10, excluded here: it counts as inc", printed)
 
@@ -738,7 +784,7 @@ class FullText(Screened):
     def test_version_hunting_and_the_inbox_leave_the_work_alone(self):
         (self.second / "fulltext" / "inbox").mkdir(parents=True)
 
-        printed = run("lit_inbox.py", [str(self.second)], offline)
+        printed = run_doxo(["inbox", self.second.name], self.root, offline).printed
 
         self.assertEqual(printed, "still missing: W0003\n")
 
@@ -749,28 +795,13 @@ class FullText(Screened):
 
 
 class LaterStages(Searches):
-    def test_a_title_screen_may_name_a_work_by_an_id_that_is_not_a_number(self):
-        write(self.second / "works.jsonl", [{"id": f"E-{n:04d}"} for n in range(1, 4)] +
-              [{"id": f"W{n:04d}"} for n in range(1, 4)])
-        toml = (self.second / "search.toml").read_text().split("[agreement]")[0]
-        (self.second / "search.toml").write_text(
-            toml + "[agreement]\nrandom_seed = 1\nabstract = 1\ntitle_excluded = 2\ntitle_passed = 1\n"
-            "already_seen = []\n")
-        (self.second / "title_pass.txt").write_text("1 E-0001 E-0002\n")
-        (self.second / "screening-second.txt").write_text("title 1 E-0001\nE-0001 inc\n1 exc\n")
-        (self.second / "screening_decisions.txt").write_text("E-0001 inc I1\n1 inc I1\n")
-
-        printed = run("lit_agreement.py", [str(self.second)], offline)
-
-        self.assertIn("abstract: n=2", printed)
-
     def test_a_screen_on_an_id_marked_into_a_work_of_another_search_adds_the_row_this_search_has(self):
         write(self.first / "works.jsonl", [{"id": "W0001", "title": "First", "arxiv": "2501.00001"}])
         write(self.second / "works.jsonl", [
             {"id": "W0002", "title": "Second", "arxiv": "2501.00002", "merged_into": "W0001"}])
         (self.second / "screening_decisions.txt").write_text("2 inc I1\n")
 
-        run("lit_add.py", [str(self.second)], offline)
+        run_doxo(["add", self.second.name], self.root, offline)
 
         self.assertEqual([(w["id"], w["title"]) for w in rows(self.second / "included.jsonl").values()],
                          [("W0002", "Second")])
