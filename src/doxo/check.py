@@ -16,7 +16,8 @@ For every `search-*` folder of the Review and the bibliography the config names:
     in the same search while that one is not
   - no two included rows of one search, neither carrying merged_into, share a DOI, arXiv ID (an arXiv
     DOI counts as one) or source ID. A shared title alone is no reason: two works may have one
-  - over all searches, the DOIs and titles of included works are unique
+  - over all searches, the DOIs and titles of included works are unique. Two works may share a
+    title when a row names the other's ID in distinct_from; the list must hold IDs that have a record
   - an ID that two searches hold is one work: its rows share a DOI, arXiv ID or source ID, or
     a title with a family name in common (where one side names no author, years at most one
     apart). A title of 25 characters or fewer also needs the years, where both give any, to
@@ -180,6 +181,7 @@ def check(review):
     records = {s: [r for path in glob.glob(f"{glob.escape(s)}/*.jsonl") for r in rows(path) if "id" in r]
                for s in searches}
     into = {r["id"]: r["merged_into"] for s in searches for r in records[s] if r.get("merged_into")}
+    all_ids = {r["id"] for s in searches for r in records[s]}
     held = {}
     for search in searches:
         for r in records[search]:
@@ -211,8 +213,22 @@ def check(review):
 
     for doi, ids in repeated((w["id"], (w.get("doi") or "").lower()) for w in included.values()):
         problems.append(f"included.jsonl: {', '.join(ids)} share DOI {doi}")
+    apart = set()  # pairs of work IDs a hand mark says are different works
+    for search in searches:
+        for w in (rows(f"{search}/included.jsonl") if os.path.exists(f"{search}/included.jsonl") else []):
+            named = w.get("distinct_from", [])
+            if not isinstance(named, list) or not all(isinstance(i, str) for i in named):
+                problems.append(f"included.jsonl: {w['id']} distinct_from must be a list of IDs")
+                continue
+            for other in named:
+                if other not in all_ids:
+                    problems.append(f"included.jsonl: {w['id']} distinct_from names {other}, which has no record")
+                apart.add(frozenset((first(into, w["id"]), first(into, other))))
     for _, ids in repeated((w["id"], letters(w.get("title"))) for w in included.values()):
-        problems.append(f"included.jsonl: {', '.join(ids)} share a title")
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                if frozenset((first(into, a), first(into, b))) not in apart:
+                    problems.append(f"included.jsonl: {a}, {b} share a title")
     included = {w["id"]: w for w in included.values()}
 
     if not review.bibliography.is_file():

@@ -173,3 +173,77 @@ class SharedKeys(unittest.TestCase):
         lines, code = self.check({"id": "W0001", "title": "Introduction", "arxiv": "2601.00001"},
                                  {"id": "W0002", "title": "Introduction", "arxiv": "2601.00002"})
         self.assertNotIn("share arxiv", "\n".join(lines))
+
+
+class SharedTitles(unittest.TestCase):
+    """Two included works that share a title are refused unless a hand mark says they differ."""
+
+    def check(self, **searches):
+        review = throwaway_review(self, *searches)
+        for name, rows in searches.items():
+            write(review.search(name) / "included.jsonl", [
+                {"status": "inc", "code": "I1", "authors": ["Ada Lovelace"], **row} for row in rows])
+        review.bibliography.write_text("")
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+        return [l for l in printed.splitlines() if not l.startswith("references.bib")], code
+
+    def two(self, a=None, b=None):
+        return self.check(**{"search-x": [
+            {"id": "W0001", "title": "Introduction", **(a or {})},
+            {"id": "W0002", "title": "Introduction", **(b or {})}]})
+
+    def test_a_shared_title_is_refused(self):
+        lines, code = self.two()
+        self.assertEqual(code, 1, lines)
+        self.assertIn("included.jsonl: W0001, W0002 share a title", lines)
+
+    def test_a_mark_on_either_row_accepts_the_pair(self):
+        for a, b in [({"distinct_from": ["W0002"]}, None), (None, {"distinct_from": ["W0001"]})]:
+            lines, code = self.two(a, b)
+            self.assertNotIn("share a title", "\n".join(lines))
+
+    def test_a_mark_works_across_searches(self):
+        lines, code = self.check(**{
+            "search-x": [{"id": "W0001", "title": "Introduction", "distinct_from": ["W0002"]}],
+            "search-y": [{"id": "W0002", "title": "Introduction"}]})
+        self.assertNotIn("share a title", "\n".join(lines))
+
+    def test_a_group_of_three_needs_every_pair_marked(self):
+        rows = [{"id": "W0001", "title": "Introduction", "distinct_from": ["W0002", "W0003"]},
+                {"id": "W0002", "title": "Introduction"},
+                {"id": "W0003", "title": "Introduction"}]
+        lines, code = self.check(**{"search-x": rows})
+        self.assertEqual(code, 1, lines)
+        self.assertIn("included.jsonl: W0002, W0003 share a title", lines)
+        self.assertNotIn("included.jsonl: W0001, W0002 share a title", lines)
+        rows[1]["distinct_from"] = ["W0003"]
+        lines, code = self.check(**{"search-x": rows})
+        self.assertNotIn("share a title", "\n".join(lines))
+
+    def test_a_mark_does_not_clear_a_shared_key(self):
+        lines, code = self.two({"arxiv": "2601.00001", "distinct_from": ["W0002"]}, {"arxiv": "2601.00001"})
+        self.assertEqual(code, 1, lines)
+        self.assertIn("included.jsonl: W0001, W0002 share arxiv 2601.00001", lines)
+
+    def test_a_mark_that_is_not_a_list_of_ids_is_refused_and_clears_nothing(self):
+        for bad in ("W0002", [2], None):
+            lines, code = self.two({"distinct_from": bad})
+            self.assertEqual(code, 1, lines)
+            self.assertIn("included.jsonl: W0001 distinct_from must be a list of IDs", lines)
+            self.assertIn("included.jsonl: W0001, W0002 share a title", lines)
+
+    def test_a_mark_that_names_an_unknown_id_is_refused(self):
+        lines, code = self.two({"distinct_from": ["W0002", "W9999"]})
+        self.assertEqual(code, 1, lines)
+        self.assertIn("included.jsonl: W0001 distinct_from names W9999, which has no record", lines)
+
+    def test_a_mark_on_a_row_that_merged_into_an_earlier_id_still_accepts_the_pair(self):
+        review = throwaway_review(self, "search-x")
+        write(review.search("search-x") / "works.jsonl", [{"id": "W0001", "title": "Introduction"}])
+        write(review.search("search-x") / "included.jsonl", [
+            {"status": "inc", "code": "I1", "authors": ["Ada Lovelace"], "id": "W0002", "title": "Introduction",
+             "merged_into": "W0001", "distinct_from": ["W0003"]},
+            {"status": "inc", "code": "I1", "authors": ["Ada Lovelace"], "id": "W0003", "title": "Introduction"}])
+        review.bibliography.write_text("")
+        printed, _ = run_doxo(["check"], review.root, serve=offline)
+        self.assertNotIn("share a title", printed)
