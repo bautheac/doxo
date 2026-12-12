@@ -7,7 +7,9 @@ Searches, which is why the stage needs neither a Search named on the command lin
 
 An entry is a DOI through Crossref content negotiation, an arXiv-only work as @misc. A work with neither
 DOI nor arXiv ID takes its hand-made entry from a Search's manual.bib, the earliest that has one. An
-entry made under another ID of the same work (merged_into) serves it, under the key of the row exported.
+entry made under another ID of the same work (merged_into) serves it. An entry is keyed by the work's
+first ID (the ID merged_into leads to), whichever row speaks, the ID a library item's lit-id carries; its
+fields come from the speaking row.
 The head of the file names the "log" of each Search's search.toml, and each Search folder beside it.
 
 A request that still fails after retries stops the run before the bibliography is written, and so does
@@ -65,7 +67,7 @@ def hand_made(searches):
 
 
 def by_hand(manual, merged, wid):
-    """The entry made by hand for wid's work, keyed to wid, or None."""
+    """The entry made by hand for wid's work, keyed to wid (the work's first ID), or None."""
     if wid in manual:
         return manual[wid]
     first = first_of(merged, wid)
@@ -78,8 +80,10 @@ def entry_for(w, manual, merged, out):
     """The marker line and entry of one included work, or None: no identifier and nothing made by hand.
 
     Takes the work's row as the stage always has, and settles an arXiv DOI on it while it is here. A
-    request that still fails after retries stops the run inside, before `out` is written.
+    request that still fails after retries stops the run inside, before `out` is written. The entry is
+    keyed by the work's first ID, not the ID of the row that speaks.
     """
+    key = first_of(merged, w["id"])
     doi = w.get("doi")
     if arxiv_in_doi(doi):
         w["arxiv"], doi = w.get("arxiv") or arxiv_in_doi(doi), None
@@ -95,11 +99,11 @@ def entry_for(w, manual, merged, out):
     if not bib and (w.get("arxiv") or doi):
         authors = " and ".join(w.get("authors") or []) or "Unknown"
         url = f"https://arxiv.org/abs/{w['arxiv']}" if w.get("arxiv") else f"https://doi.org/{doi}"
-        bib = (f"@misc{{{w['id']},\n  title = {{{w['title']}}},\n  author = {{{authors}}},\n  year = {{{w.get('year') or ''}}},\n"
+        bib = (f"@misc{{{key},\n  title = {{{w['title']}}},\n  author = {{{authors}}},\n  year = {{{w.get('year') or ''}}},\n"
                + (f"  eprint = {{{w['arxiv']}}},\n  archivePrefix = {{arXiv}},\n" if w.get("arxiv") else f"  doi = {{{doi}}},\n")
                + f"  url = {{{url}}}\n}}")
-    if not bib and (entry := by_hand(manual, merged, w["id"])):
-        return f"% {w['id']} {w.get('code')}\n{entry}"  # already LaTeX-clean
+    if not bib and (entry := by_hand(manual, merged, key)):
+        return f"% {key} {w.get('code')}\n{entry}"  # already LaTeX-clean
     if not bib:
         return None
     bib = clean_fields(bib)
@@ -110,8 +114,8 @@ def entry_for(w, manual, merged, out):
     # Some Crossref records list an author twice (e.g. 10.18653/v1/2025.finnlp-2.18).
     bib = re.sub(r"(\bauthor\s*=\s*\{)(.*?)(\}\s*[,}\n])",
                  lambda m: m[1] + " and ".join(dict.fromkeys(m[2].split(" and "))) + m[3], bib, count=1)
-    bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{w['id'].replace('-', '_')},", bib, count=1)
-    return f"% {w['id']} {w.get('code')}\n{bib}"
+    bib = re.sub(r"^@(\w+)\{[^,]*,", lambda m: f"@{m.group(1)}{{{key.replace('-', '_')},", bib, count=1)
+    return f"% {key} {w.get('code')}\n{bib}"
 
 
 def export(search, out):
@@ -151,8 +155,8 @@ def main(argv):
                     "the Review's searches folder, and a work is exported when any Search includes it, from the "
                     "earliest row that does. An entry is a DOI through Crossref content negotiation, an "
                     "arXiv-only work as @misc; a work with neither takes its entry from a Search's manual.bib, "
-                    "the earliest that has one, and an entry made under another ID of the same work serves it, "
-                    "under the key of the row exported. The head of the file names the \"log\" of each Search's "
+                    "the earliest that has one, and an entry made under another ID of the same work serves it. "
+                    "An entry is keyed by the work's first ID, whichever row speaks. The head of the file names the \"log\" of each Search's "
                     "search.toml and each Search folder. A request that still fails after retries stops the run "
                     "before the bibliography is written, and so does one ID naming two different works. Asks "
                     "with the crossref_mailto variable, never prints a key, and stops before any request "

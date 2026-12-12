@@ -693,8 +693,40 @@ class ExcludedUnderItsFirstId(Screened):
 
         text = self.export()
 
-        self.assertIn("% W0002 I1\n@book{W0002,\n  author = {Ada Lovelace}\n}\n", text)
+        self.assertIn("% W0001 I1\n@book{W0001,\n  author = {Ada Lovelace}\n}\n", text)
         self.assert_consistent(1)
+
+    def test_the_bibliography_keys_the_work_by_its_first_id_as_the_library_item_is(self):
+        write(self.second / "included.jsonl", [work("W0002", title="As published", doi=None, arxiv="2501.00001",
+                                                    access_route="none found")])
+        self.sync()
+
+        text = self.export()
+
+        self.assertEqual([l for l in text.splitlines() if l.startswith("% W")], ["% W0001 I1"])
+        self.assertIn("@misc{W0001,", text)
+        self.assertNotIn("W0002", text)
+        self.assertEqual(list(self.items()), ["W0001"])
+        self.assert_consistent(1)
+
+    def test_the_check_wants_the_first_id_as_the_key_not_the_speaking_rows(self):
+        write(self.second / "included.jsonl", [work("W0002", title="As published", doi=None, arxiv="2501.00001")])
+        self.export()
+        self.bib.write_text(self.bib.read_text().replace("W0001", "W0002"))
+
+        lines, code = self.checked()
+
+        self.assertEqual(code, 1, lines)
+        self.assertIn("references.bib: W0002 is not an included work", lines)
+        self.assertIn("references.bib: no entry for included work W0001", lines)
+
+    def test_an_item_created_after_the_merge_carries_the_first_id_too(self):
+        self.library = Library()
+
+        self.sync()
+
+        self.assertEqual(list(self.items()), ["W0001"])
+        self.assertEqual(self.items()["W0001"]["title"], "As published")
 
 
 class AccessRoutes(Screened):

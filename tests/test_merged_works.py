@@ -353,7 +353,7 @@ class Check(Merged):
                          (["references.bib: W0002 is not an included work"], 1))
 
     def test_a_later_row_without_a_first_still_counts(self):
-        self.assertEqual(self.checked(later(), marked=("W0002",)),
+        self.assertEqual(self.checked(later(), marked=("W0001",)),
                          (["search data consistent: 1 included works"], 0))
 
     def test_two_judgements_of_one_work_are_reported(self):
