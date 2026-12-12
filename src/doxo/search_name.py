@@ -3,6 +3,8 @@
 A stage that works on a single Search takes its folder name -- `doxo agreement search-2026-12-10` --
 and calls `doxo.review.Review.search` with it, which is this rule. Every stage that names one Search
 gets the same answer from it: what counts as a name, and what a refusal says. Nobody re-decides it.
+The same goes for the words the stage uses to ask for the name: `add_argument` is the one help text, so
+nine parsers cannot drift into nine ways of saying it.
 
 A name, never a path, because a path would make the same command mean different things depending on
 where the researcher stands, and would let doxo open a folder the **Review**'s config does not own.
@@ -18,6 +20,21 @@ import difflib, sys
 # What a Search folder is called, and an example of one for an error message to show the shape.
 PREFIX = "search-"
 EXAMPLE = PREFIX + "2026-12-10"
+
+
+def add_argument(parser):
+    """Declare the `<search>` argument, in the one wording every stage that names a Search uses.
+
+    Nine stages take a Search name, and each of them wrote the same two lines of help into its own parser.
+    The words are this module's rule, told to whoever types the word, so they live here with it: one copy,
+    and the example folder name is the one above rather than a tenth place it is spelled out.
+
+    The rendered text is what the stage tests read, so it stays as it was: argparse wraps the help at the
+    terminal's width, and `not a path` has to land on one line for `doxo <stage> --help` to show it.
+    """
+    parser.add_argument("search", metavar="<search>",
+                        help="name of the Search folder inside the Review's searches folder, "
+                             f"such as {EXAMPLE}; not a path")
 
 
 def names(searches):

@@ -17,7 +17,7 @@ under http, and the run goes on. Its records, if any, are partial.
 """
 import argparse, json, os
 
-from doxo import credentials, search_definition
+from doxo import credentials, search_definition, search_name
 from doxo.review import find
 from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
@@ -179,9 +179,7 @@ def main(argv):
                     "where it is set. A source:query rerun needs that source's key alone, and arXiv "
                     "needs none.",
     )
-    parser.add_argument("search", metavar="<search>",
-                        help="name of the Search folder inside the Review's searches folder, "
-                             "such as search-2026-12-10; not a path")
+    search_name.add_argument(parser)
     parser.add_argument("source_query", metavar="source:query", nargs="?",
                         help="rerun one source and query family and append its results, "
                              "such as openalex:Q1_llm_analyst_report; the whole Search runs without it")

@@ -27,7 +27,7 @@ import os
 
 from pypdf import PdfReader
 
-from doxo import shortlist
+from doxo import search_name, shortlist
 from doxo.pdf_identity import mismatch
 from doxo.review import find
 
@@ -50,9 +50,7 @@ def main(argv):
                     "then the works still missing. Asks no source: it reads no key and makes no request. One "
                     "ID naming two works stops the run before it files or removes anything.",
     )
-    parser.add_argument("search", metavar="<search>",
-                        help="name of the Search folder inside the Review's searches folder, "
-                             "such as search-2026-12-10; not a path")
+    search_name.add_argument(parser)
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
     INBOX = os.path.join(shortlist.fulltext_dir(D), "inbox")
