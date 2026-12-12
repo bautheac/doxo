@@ -243,6 +243,18 @@ class LibrarySync(Merged):
 
         self.assertEqual([d["extra"].splitlines()[0] for d in library.items.values()], ["lit-id: W0001"])
 
+    def test_a_work_listed_only_under_its_later_id_is_created_and_followed_under_the_first(self):
+        self.shortlist(later(access_route="none found"))
+        library = Library()
+
+        self.sync(library)
+        self.shortlist({**later(access_route="none found"), "title": "Retitled by the second run"})
+        printed = self.sync(library)
+
+        self.assertEqual([(d["extra"].splitlines()[0], d["title"]) for d in library.items.values()],
+                         [("lit-id: W0001", "Retitled by the second run")])
+        self.assertNotIn("unknown lit-id", printed)
+
     def test_a_work_the_library_holds_under_the_later_id_is_not_added_again(self):
         self.shortlist(first(access_route="none found"), later(access_route="none found"))
         library = self.item(Library(), "W0002")

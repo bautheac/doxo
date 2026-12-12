@@ -299,10 +299,12 @@ def items_followed(have, combined, merged):
         if w["id"] in combined.shared:
             # One item: under the speaking row's ID, else the first ID, else another of the work's.
             first = first_of(merged, w["id"])
-            mine = [i for i in have if i in combined.by_id and first_of(merged, i) == first]
+            mine = [i for i in have if first_of(merged, i) == first]
             lid = min(mine, key=lambda i: (i != w["id"], i != first, i), default=None)
         else:
-            lid = w["id"] if w["id"] in have else None
+            first = first_of(merged, w["id"])
+            # A first ID that no Shortlist holds is still the lit-id of the item made for the work.
+            lid = w["id"] if w["id"] in have else first if first not in combined.by_id and first in have else None
         if lid:
             followed[lid] = w
     return followed
@@ -318,7 +320,7 @@ class Change(NamedTuple):
 class New(NamedTuple):
     work: dict
     reason: str  # why it is a target
-    lid: str  # lit-id of its item: the work's first ID where a shortlist holds it, as the bibliography keys it
+    lid: str  # lit-id of its item: the work's first ID, as the bibliography keys it
 
 
 class Upload(NamedTuple):
@@ -368,10 +370,11 @@ def plan(altero, d, name, overwrite=False):
     followed = items_followed(have, combined, merged)
     changes, kept = [], []
     for lid, i in have.items():
-        if lid not in by_id:
+        rows = [by_id[lid]] if lid in by_id else [w for r, w in by_id.items() if first_of(merged, r) == lid]
+        if not rows:
             print(f"unknown lit-id {lid}: item left as is")
         elif lid not in followed:
-            print(f"{'excluded' if shortlist.excluded(by_id[lid]) else 'merged'} work {lid}: item left as is")
+            print(f"{'excluded' if shortlist.excluded(rows[0]) else 'merged'} work {lid}: item left as is")
         else:
             w = followed[lid]
             # A work that only one search has is not retagged: that tag may have been removed by hand.
@@ -387,8 +390,7 @@ def plan(altero, d, name, overwrite=False):
     for w, reason in targets:
         other = in_library.get(first_of(merged, w["id"]))
         if other is None:
-            first = first_of(merged, w["id"])
-            new.append(New(w, reason, first if first in by_id else w["id"]))
+            new.append(New(w, reason, first_of(merged, w["id"])))
         elif w["id"] not in have:
             print(f"{w['id']} not added: the library holds it as {other}")
 
