@@ -12,9 +12,24 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = ROOT / "/".join(["scripts", "check.sh"])  # the folder name is kept out of tests by test_docs
 
 
+OPERATORS = {"&&", "||", ";", "|", "&"}
+
+
 def commands(text):
-    """Each command line of a shell script as its words, comments and blank lines gone."""
-    return [shlex.split(line, comments=True) for line in text.splitlines() if line.split("#")[0].strip()]
+    """Each simple command of a shell script as its words, split at `&&`, `||`, `;` and `|` so a `cd`
+    first on a line cannot hide what follows it; comments and blank lines gone."""
+    found = []
+    for line in text.splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = []
+        for word in [*lexer, ";"]:
+            if word in OPERATORS:
+                found += [words] if words else []
+                words = []
+            else:
+                words.append(word)
+    return found
 
 
 def below_root(operand, folder=True):
@@ -51,6 +66,8 @@ class TheGateIsPathScoped(unittest.TestCase):
 
     def test_the_guard_catches_each_way_a_gate_goes_repo_wide(self):
         for broken in ("uvx ruff@0.17.7 check --no-cache --isolated --select E9,F .",
+                       'cd "$(dirname "$0")/.." && uvx ruff@0.17.7 check --select E9,F .',
+                       "cd src; yamllint .",
                        "uvx ruff@0.17.7 check --no-cache --isolated --select E9,F",
                        "uvx ruff@0.17.7 check --select E9,F src ./",
                        "uvx ruff@0.17.7 check --select E9,F nope",
@@ -68,7 +85,7 @@ class TheGateIsPathScoped(unittest.TestCase):
                        "yamllint ././",
                        "yamllint src/.."):
             with self.subTest(broken=broken):
-                self.assertNotEqual(whole_tree_words(shlex.split(broken)), [])
+                self.assertNotEqual([w for words in commands(broken) for w in whole_tree_words(words)], [])
 
 
 if __name__ == "__main__":
