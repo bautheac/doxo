@@ -134,19 +134,19 @@ class DryRun(Sync):
             '  DOI: "" -> "10.1/w0002"',
             '  creators: "" -> "Ada Lovelace"',
             '  date: "" -> "2025"',
-            '  extra: "lit-id: W0002" -> "lit-id: W0002\\nlit-status: inc I1"',
+            '  extra: "lit-id: W0002" -> "lit-id: W0002\\nlit-status: inc I1\\nlit-wrote: itemType:aeffb33..."',
             '  url: "" -> "https://doi.org/10.1/w0002"',
             "would change W0003:",
             '  DOI: "" -> "10.1/w0003"',
             '  creators: "" -> "Ada Lovelace"',
             '  date: "" -> "2025"',
-            '  extra: "lit-id: W0003" -> "lit-id: W0003\\nlit-status: inc I1"',
+            '  extra: "lit-id: W0003" -> "lit-id: W0003\\nlit-status: inc I1\\nlit-wrote: itemType:aeffb33..."',
             '  url: "" -> "https://doi.org/10.1/w0003"',
             "would change W0004:",
             '  DOI: "" -> "10.1/w0004"',
             '  creators: "" -> "Ada Lovelace"',
             '  date: "" -> "2025"',
-            '  extra: "lit-id: W0004" -> "lit-id: W0004\\nlit-status: inc I1"',
+            '  extra: "lit-id: W0004" -> "lit-id: W0004\\nlit-status: inc I1\\nlit-wrote: itemType:aeffb33..."',
             '  url: "" -> "https://doi.org/10.1/w0004"',
             "would create W0001 (needs-fulltext, journalArticle): Title of W0001",
             "would attach W0003.pdf to W0003",
@@ -161,7 +161,7 @@ class DryRun(Sync):
         self.shortlist(work("W0001", title="x" * 100 + " new"))
         self.item("W0001", title="x" * 100 + " old", abstractNote="A long abstract. " * 20)
 
-        printed = self.sync("--dry-run").splitlines()
+        printed = self.sync("--dry-run", "--overwrite").splitlines()
 
         self.assertIn('  abstractNote: "A long abstract. A long abstract. A long abstract. A long ab..." -> ""',
                       printed)
@@ -200,8 +200,9 @@ class Writes(Sync):
         self.assertEqual(item, {
             "itemType": "journalArticle", "title": "Title of W0001", "publicationTitle": "A journal",
             "creators": [{"creatorType": "author", "name": "Ada Lovelace"}], "date": "2025", "abstractNote": "",
-            "DOI": "10.1/w0001", "url": "https://doi.org/10.1/w0001", "extra": "lit-id: W0001\nlit-status: inc I1",
+            "DOI": "10.1/w0001", "url": "https://doi.org/10.1/w0001", "extra": item["extra"],
             "collections": [self.coll], "tags": [{"tag": "lit-search-2026-12-10"}, {"tag": "needs-fulltext"}]})
+        self.assertRegex(item["extra"], r"^lit-id: W0001\nlit-status: inc I1\nlit-wrote: itemType:\w{8} ")
         attachment, = self.children(key)
         self.assertEqual((attachment["filename"], attachment["md5"]),
                          ("W0001.pdf", digest("W0001")))
@@ -209,7 +210,7 @@ class Writes(Sync):
 
     def test_an_update_keeps_the_owner_s_tags_notes_collections_and_fields(self):
         self.shortlist(work("W0001", title="A better title"))
-        parent = self.item("W0001", tags=[{"tag": "read me"}], collections=[self.coll, "MINE"], rights="Mine",
+        parent = self.item("W0001", title="", tags=[{"tag": "read me"}], collections=[self.coll, "MINE"], rights="Mine",
                            extra="lit-id: W0001\nlit-status: unres\nMy own line")
         note = {"itemType": "note", "parentItem": parent, "note": "My thoughts", "tags": [{"tag": "idea"}]}
         key = self.library.add_item(dict(note))
@@ -218,9 +219,10 @@ class Writes(Sync):
 
         item = self.library.items[parent]
         self.assertEqual(
-            (item["title"], item["tags"], item["collections"], item["rights"], item["extra"]),
-            ("A better title", [{"tag": "read me"}], [self.coll, "MINE"], "Mine",
-             "lit-id: W0001\nlit-status: inc I1\nMy own line"))
+            (item["title"], item["tags"], item["collections"], item["rights"]),
+            ("A better title", [{"tag": "read me"}], [self.coll, "MINE"], "Mine"))
+        self.assertEqual(item["extra"].splitlines()[:2], ["lit-id: W0001", "lit-status: inc I1"])
+        self.assertEqual(item["extra"].splitlines()[-1], "My own line")
         self.assertEqual(self.library.items[key], note)
         self.assertIn("items synced 1", printed)
 
@@ -230,7 +232,7 @@ class Writes(Sync):
         translator = {"creatorType": "translator", "name": "Emmy Noether"}
         parent = self.item("W0001", creators=[editor, {"creatorType": "author", "name": "A. L."}, translator])
 
-        self.sync()
+        self.sync("--overwrite")
 
         self.assertEqual(self.library.items[parent]["creators"], [
             {"creatorType": "author", "name": "Ada Lovelace"}, {"creatorType": "author", "name": "Alan Turing"},
@@ -385,6 +387,172 @@ class Writes(Sync):
         self.assertEqual(self.library.items, before)
 
 
+class HandEdits(Sync):
+    """A field a person corrected in the library is kept, and reported, unless they ask for it back.
+
+    The record of what sync wrote is the `lit-wrote:` line of Extra: one short digest per managed field.
+    A field follows the shortlist while the library still holds what sync wrote, or holds nothing and was
+    never recorded. Otherwise someone changed it, and sync keeps their value.
+    """
+
+    def synced_once(self, **row):
+        """The library holds W0001 as a first sync made it."""
+        self.shortlist(work("W0001", access_route="none found", title="First title", **row))
+        self.sync()
+        (key, _), = ((k, d) for k, d in self.library.items.items() if "extra" in d)
+        return key
+
+    def edit(self, key, **fields):
+        self.library.items[key].update(fields)
+
+    def test_a_field_the_researcher_corrected_is_kept_and_reported(self):
+        key = self.synced_once()
+        self.edit(key, title="Tidied title")
+        self.shortlist(work("W0001", access_route="none found", title="Newer title"))
+
+        printed = self.sync()
+
+        self.assertEqual(self.library.items[key]["title"], "Tidied title")
+        self.assertIn('kept W0001 title: "Tidied title" -> "Newer title" (library value kept)', printed)
+
+    def test_a_hand_corrected_author_list_is_kept(self):
+        key = self.synced_once()
+        mine = [{"creatorType": "author", "name": "Ada K. Lovelace"}]
+        self.edit(key, creators=mine)
+        self.shortlist(work("W0001", access_route="none found", authors=["A. Lovelace"]))
+
+        self.sync()
+
+        self.assertEqual(self.library.items[key]["creators"], mine)
+
+    def test_a_field_nobody_touched_follows_the_shortlist(self):
+        key = self.synced_once()
+        self.shortlist(work("W0001", access_route="none found", title="Newer title"))
+
+        printed = self.sync()
+
+        self.assertEqual(self.library.items[key]["title"], "Newer title")
+        self.assertNotIn("kept", printed)
+
+    def test_the_other_fields_and_lit_status_still_follow_while_one_is_kept(self):
+        key = self.synced_once()
+        self.edit(key, title="Tidied title")
+        self.shortlist(work("W0001", access_route="none found", title="Newer title", year=2024, status="unres", code=""))
+
+        self.sync()
+
+        item = self.library.items[key]
+        self.assertEqual((item["title"], item["date"], item["extra"].splitlines()[1]),
+                         ("Tidied title", "2024", "lit-status: unres"))
+
+    def test_a_kept_field_is_reported_on_every_run_until_it_is_settled(self):
+        key = self.synced_once()
+        self.edit(key, title="Tidied title")
+        self.shortlist(work("W0001", access_route="none found", title="Newer title"))
+        self.sync()
+
+        printed = self.sync()
+
+        self.assertIn("kept W0001 title", printed)
+        self.assertIn("items synced 0", printed)
+
+    def test_a_library_value_that_agrees_with_the_shortlist_is_settled(self):
+        key = self.synced_once()
+        self.edit(key, title="Tidied title")
+        self.shortlist(work("W0001", access_route="none found", title="Tidied title"))
+        self.sync()
+        self.shortlist(work("W0001", access_route="none found", title="Newest title"))
+
+        self.sync()
+
+        self.assertEqual(self.library.items[key]["title"], "Newest title")
+
+    def test_an_item_sync_never_wrote_keeps_a_different_value_and_fills_an_empty_one(self):
+        self.shortlist(work("W0001", title="Theirs", year=2024))
+        key = self.item("W0001", title="Mine")
+
+        printed = self.sync()
+
+        item = self.library.items[key]
+        self.assertEqual((item["title"], item["date"]), ("Mine", "2024"))
+        self.assertIn('kept W0001 title: "Mine" -> "Theirs" (library value kept)', printed)
+
+    def test_an_item_type_the_researcher_changed_is_kept_with_its_own_venue_field(self):
+        key = self.synced_once(venue="A journal")
+        self.edit(key, itemType="conferencePaper", proceedingsTitle="A journal")
+        self.library.items[key].pop("publicationTitle", None)
+        self.shortlist(work("W0001", access_route="none found", title="First title", venue="Other journal"))
+
+        printed = self.sync()
+
+        item = self.library.items[key]
+        self.assertEqual((item["itemType"], item["proceedingsTitle"]), ("conferencePaper", "Other journal"))
+        self.assertIn("kept W0001 itemType", printed)
+
+    def test_a_kept_item_type_sync_never_writes_keeps_its_own_creators(self):
+        """Zotero refuses an `author` on a presentation, so adding the row's authors would lose the whole update."""
+        self.shortlist(work("W0001", authors=["A. Lovelace"], status="unres", code=""))
+        presenters = [{"creatorType": "presenter", "name": "A. Lovelace"}]
+        key = self.item("W0001", itemType="presentation", creators=presenters)
+
+        printed = self.sync()
+
+        item = self.library.items[key]
+        self.assertEqual((item["itemType"], item["creators"]), ("presentation", presenters))
+        self.assertEqual(item["extra"].splitlines()[1], "lit-status: unres")
+        self.assertIn("kept W0001 itemType", printed)
+
+    def test_a_kept_item_type_sync_never_writes_gets_none_of_the_row_s_fields(self):
+        """A patent has no `date` field: writing the row's year there would lose the whole update."""
+        self.shortlist(work("W0001", title="Theirs", year=2024, doi="10.1/x", status="unres", code=""))
+        key = self.item("W0001", itemType="patent", title="", issueDate="2023")
+
+        printed = self.sync()
+
+        item = self.library.items[key]
+        self.assertEqual({k: item.get(k) for k in ("itemType", "title", "date", "DOI", "url", "issueDate")},
+                         {"itemType": "patent", "title": "", "date": None, "DOI": None, "url": None, "issueDate": "2023"})
+        self.assertEqual(item["extra"].splitlines()[1], "lit-status: unres")
+        self.assertIn("kept W0001 itemType", printed)
+
+    def test_a_dry_run_lists_what_it_would_keep_and_writes_nothing(self):
+        key = self.synced_once()
+        self.edit(key, title="Tidied title")
+        self.shortlist(work("W0001", access_route="none found", title="Newer title"))
+        before = copy.deepcopy(self.library.items)
+
+        printed = self.sync("--dry-run")
+
+        self.assertIn('would keep W0001 title: "Tidied title" -> "Newer title" (library value kept)', printed)
+        self.assertEqual(self.library.items, before)
+
+    def test_overwrite_takes_the_shortlist_s_value_back(self):
+        key = self.synced_once()
+        self.edit(key, title="Tidied title")
+        self.shortlist(work("W0001", access_route="none found", title="Newer title"))
+
+        printed = self.sync("--overwrite")
+
+        self.assertEqual(self.library.items[key]["title"], "Newer title")
+        self.assertNotIn("kept", printed)
+
+    def test_the_researcher_s_own_extra_lines_survive_the_record(self):
+        key = self.synced_once()
+        self.edit(key, extra=self.library.items[key]["extra"] + "\nMy own line")
+        self.shortlist(work("W0001", access_route="none found", title="Newer title"))
+
+        self.sync()
+
+        self.assertTrue(self.library.items[key]["extra"].endswith("\nMy own line"))
+        self.assertEqual(self.library.items[key]["title"], "Newer title")
+
+    def test_help_says_a_corrected_field_is_kept_and_overwrite_takes_it_back(self):
+        words = " ".join(run_doxo(["sync", "--help"], serve=offline).printed.split())
+
+        self.assertIn("--overwrite", words)
+        self.assertIn("keeps a value the library holds that sync did not write", words)
+
+
 class Redirected(Sync):
     """A redirect the library answers is followed by urllib, headers and all.
 
@@ -469,7 +637,7 @@ class Command(unittest.TestCase):
         printed, code = run_doxo(["sync", "--help"], serve=offline)
 
         self.assertEqual(code, 0)
-        self.assertIn("usage: doxo sync [-h] [--dry-run]", printed)  # no <search>, no collection name
+        self.assertIn("usage: doxo sync [-h] [--overwrite] [--dry-run]", printed)  # no <search>, no collection name
         self.assertNotIn("<search>", printed)
         for store in ("/srv", "homelab", "sops.yaml", "exec-env"):
             self.assertNotIn(store, printed.lower())  # no secret store and no path, only the variables

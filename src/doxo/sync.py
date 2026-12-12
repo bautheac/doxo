@@ -24,7 +24,9 @@ is held in a Search's fulltext/, so that those PDFs reach Altero. Where Searches
 differently, "inc" wins over "unres" and that over "exc". A work excluded by every Search that has it is
 never added, and an item of a work every Search excludes is left untouched: no field changes and no PDF.
 Every other item is a target, and the fields this stage manages on it are brought in line with its
-Shortlist row: a value corrected in the library alone, an author's name among them, is replaced.
+Shortlist row, except a field a person corrected in the library: see docs/adr/0005. A value the library
+holds that this stage did not write is kept and reported as `kept`, and --overwrite takes the row's value
+back. What the stage wrote is recorded as digests in a `lit-wrote:` line of Extra.
 
 Idempotent: reuses the collection by name (and stops, writing nothing, if two have that name), skips
 works already in it (matched on the "lit-id:" line in each item's Extra field), and brings the fields it
@@ -129,7 +131,7 @@ def attach_pdf(altero, parent, path, key=None):
 
 CONFERENCE_DOI = ("10.1145/", "10.48448/", "10.18653/", "10.1609/aaai")
 VENUE_FIELD = {"journalArticle": "publicationTitle", "conferencePaper": "proceedingsTitle", "preprint": "repository"}
-MANAGED_EXTRA = ("lit-id:", "lit-status:", "arXiv:")
+MANAGED_EXTRA = ("lit-id:", "lit-status:", "arXiv:", "lit-wrote:")
 
 
 def item_type(w):
@@ -179,28 +181,92 @@ def managed(w):
     }
 
 
+PROSE = ("itemType", "title", "creators", "date", "DOI", "url", "abstractNote", "venue")
+
+
+def prose(data):
+    """The fields a person may correct, one comparable value each. Of the creators, only the authors."""
+    return {"itemType": data.get("itemType", ""), "title": data.get("title", ""),
+            "creators": [c for c in data.get("creators", []) if c.get("creatorType") == "author"],
+            "date": data.get("date", ""), "DOI": data.get("DOI", ""), "url": data.get("url", ""),
+            "abstractNote": data.get("abstractNote", ""), "venue": data.get(VENUE_FIELD.get(data.get("itemType")), "")}
+
+
+def fingerprint(value):
+    return hashlib.sha1(json.dumps(value, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def wrote_line(digests):
+    """The `lit-wrote:` line of Extra: a digest for each field this stage last wrote, so a value it
+    did not write is told from one it did."""
+    return "lit-wrote: " + " ".join(f"{f}:{digests[f]}" for f in PROSE if f in digests)
+
+
+def recorded(extra):
+    """field -> digest from the `lit-wrote:` line of an item's Extra; empty for an item without one."""
+    for line in (extra or "").splitlines():
+        if line.startswith("lit-wrote:"):
+            return dict(p.split(":", 1) for p in line.split()[1:] if ":" in p)
+    return {}
+
+
 def to_item(w, coll, tags, reason):
-    return {**managed(w), "collections": [coll],
-            "tags": [{"tag": t} for t in (*tags, reason)]}
+    item = managed(w)
+    item["extra"] += "\n" + wrote_line({f: fingerprint(v) for f, v in prose(item).items()})
+    return {**item, "collections": [coll], "tags": [{"tag": t} for t in (*tags, reason)]}
 
 
-def change(item, w, tags):
+class Kept(NamedTuple):
+    lid: str
+    field: str
+    held: object  # the library's value
+    wanted: object  # the shortlist row's
+
+
+def change(item, w, tags, overwrite=False):
     """(item data with the managed fields in line with the work's shortlist row and the tags it
-    lacks added, names of the fields that differ), or None if nothing differs."""
+    lacks added, names of the fields that differ, the fields kept as a person left them), or None
+    if nothing differs and nothing is kept.
+
+    A prose field follows the row while the library holds what this stage last wrote, or holds nothing
+    and was never recorded. Any other value is a person's: it stays, and is reported, unless `overwrite`.
+    lit-id, lit-status and arXiv are the stage's own and always follow."""
     data, want = item["data"], managed(w)
-    held = data.get("tags", [])
-    want["tags"] = held + [{"tag": t} for t in tags if t not in {h["tag"] for h in held}]
+    held, wanted, base = prose(data), prose(want), recorded(data.get("extra"))
+    take, kept, digests, kind = {}, [], {}, held["itemType"]
+    for f in PROSE:
+        if f != "itemType" and kind not in VENUE_FIELD:
+            continue  # a type sync never writes has fields of its own (a patent has no date): all of them are the person's
+        if held[f] == wanted[f]:
+            digests[f] = fingerprint(wanted[f])
+        elif overwrite or (f in base and fingerprint(held[f]) == base[f]) or (f not in base and held[f] in ("", [])):
+            take[f] = wanted[f]
+            digests[f] = fingerprint(wanted[f])
+        else:
+            kept.append(Kept(w["id"], f, held[f], wanted[f]))
+            if f in base:
+                digests[f] = base[f]
+        if f == "itemType":
+            kind = take.get("itemType", kind)
+    new = {k: v for k, v in data.items() if "itemType" not in take or k not in VENUE_FIELD.values()}
+    new.update({f: v for f, v in take.items() if f not in ("creators", "venue")})
+    if "creators" in take:
+        new["creators"] = with_authors(data.get("creators", []), take["creators"])
+    if kind in VENUE_FIELD:
+        venue = take.get("venue", held["venue"])
+        if venue:
+            new[VENUE_FIELD[kind]] = venue
+        else:
+            new.pop(VENUE_FIELD[kind], None)
+    held_tags = data.get("tags", [])
+    new["tags"] = held_tags + [{"tag": t} for t in tags if t not in {h["tag"] for h in held_tags}]
     user_extra = [l for l in (data.get("extra") or "").splitlines() if not l.startswith(MANAGED_EXTRA)]
-    want["extra"] = "\n".join([want["extra"]] + user_extra)
-    want["creators"] = with_authors(data.get("creators", []), want["creators"])
-    differ = [k for k, v in want.items() if data.get(k, [] if k in ("creators", "tags") else "") != v]
-    if not differ:
-        return None
-    # A type change must not carry the old type's venue field.
-    new = {k: v for k, v in data.items() if k not in VENUE_FIELD.values()}
-    new.update(want)
+    new["extra"] = "\n".join([want["extra"], wrote_line(digests)] + user_extra)
+    differ = [k for k, v in new.items() if data.get(k, [] if k in ("creators", "tags") else "") != v]
     differ += [k for k in VENUE_FIELD.values() if data.get(k) and k not in new]
-    return new, sorted(differ)
+    if not differ and not kept:
+        return None
+    return new, sorted(differ), kept
 
 
 def every(altero, path):
@@ -267,10 +333,11 @@ class Plan(NamedTuple):
     changes: list[Change]
     new: list[New]
     uploads: list[Upload]
+    kept: list[Kept]  # fields left as a person set them
     summary: str
 
 
-def plan(altero, d, name):
+def plan(altero, d, name, overwrite=False):
     """Read the shortlists of every search and the library and decide what to write. Writes nothing."""
     search_definition.read(d, "tag")  # stop now if this search has no definition
     combined = shortlist.across_searches(d)
@@ -296,7 +363,7 @@ def plan(altero, d, name):
 
     merged = merged_ids(d)
     followed = items_followed(have, combined, merged)
-    changes = []
+    changes, kept = [], []
     for lid, i in have.items():
         if lid not in by_id:
             print(f"unknown lit-id {lid}: item left as is")
@@ -306,8 +373,11 @@ def plan(altero, d, name):
             w = followed[lid]
             # A work that only one search has is not retagged: that tag may have been removed by hand.
             wanted = tags[w["id"]] if w["id"] in combined.shared else []
-            if changed := change(i, {**w, "id": lid}, wanted):
-                changes.append(Change(lid, i, *changed))
+            if changed := change(i, {**w, "id": lid}, wanted, overwrite):
+                data, fields, left = changed
+                kept += left
+                if fields:
+                    changes.append(Change(lid, i, data, fields))
 
     in_library = {first_of(merged, lid): lid for lid in have}
     new = []
@@ -337,7 +407,7 @@ def plan(altero, d, name):
         uploads.append(Upload(lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
     uploads += [Upload(w["id"], None, held[w["id"]], None) for w, _ in new if w["id"] in held]
 
-    return Plan(coll, tags, changes, new, uploads, f"targets={len(targets)} already={len(have)} new={len(new)}")
+    return Plan(coll, tags, changes, new, uploads, kept, f"targets={len(targets)} already={len(have)} new={len(new)}")
 
 
 def shown(field, value):
@@ -361,6 +431,11 @@ def old_and_new(old, new, width=60):
     return f"{cut(old)} -> {cut(new)}"
 
 
+def say_kept(todo, verb):
+    for lid, field, held, wanted in todo.kept:
+        print(f"{verb} {lid} {field}: {old_and_new(shown(field, held), shown(field, wanted))} (library value kept)")
+
+
 def preview(todo, name):
     if todo.collection is None:
         print(f'would create collection "{name}"')
@@ -368,6 +443,7 @@ def preview(todo, name):
         print(f"would change {lid}:")
         for f in fields:
             print(f"  {f}: {old_and_new(shown(f, item['data'].get(f, '')), shown(f, data.get(f, '')))}")
+    say_kept(todo, "would keep")
     for w, reason in todo.new:
         print(f"would create {w['id']} ({reason}, {item_type(w)}): {w.get('title') or ''}")
     for lid, _, pdf, resume in todo.uploads:
@@ -392,6 +468,7 @@ def send(altero, todo, name):
         except urllib.error.HTTPError as e:
             print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
     print("items synced", fixed)
+    say_kept(todo, "kept")
 
     created = {}  # lit-id -> key of its new item
     for i in range(0, len(todo.new), 50):
@@ -429,7 +506,8 @@ def main(argv):
                     "changed and attached, old and new value for each field it would change, and writes "
                     "nothing. A new item is tagged with the \"tag\" of each Search that has the work and does "
                     "not exclude it. The fields it manages on an existing item are brought in line with the "
-                    "row, keeping every other field and Extra line, every tag and every creator that is not "
+                    "row, except that it keeps a value the library holds that sync did not write (a field a person "
+                    "corrected), and says so, unless --overwrite takes the row's value back; it keeps every other field and Extra line, every tag and every creator that is not "
                     "an author. An item of a work every Search excludes is left untouched, so its lit-status "
                     "line keeps its old value. A PDF is uploaded only into an attachment carrying this stage's "
                     "own note, so an upload that stopped halfway is resumed rather than duplicated, and an "
@@ -438,6 +516,8 @@ def main(argv):
                     "altero_user_id variables, never prints a key, and stops before any request when one of "
                     "them is missing.",
     )
+    parser.add_argument("--overwrite", action="store_true",
+                        help="replace a field a person changed in the library with the shortlist's value")
     parser.add_argument("--dry-run", action="store_true", help="list what would be written, and write nothing")
     args = parser.parse_args(argv)  # the Searches and the collection come from doxo.toml, never the command line
     review = find()
@@ -455,7 +535,7 @@ def main(argv):
     # Any Search of the Review reads the same Review: the Searches are the config's, and so is the collection.
     # The one thing the anchor still decides is which file goes up when two Searches hold a different PDF of
     # one work under the same ID. The earliest holds it, as the earliest speaks for every shared row does.
-    todo = plan(altero, str(searches[0]), review.collection)
+    todo = plan(altero, str(searches[0]), review.collection, args.overwrite)
     if args.dry_run:
         preview(todo, review.collection)
     else:
