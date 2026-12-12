@@ -16,8 +16,8 @@ README states the stages as a numbered list, one line each, with the command in 
 Every text file of the tree is scanned for the owner's library host and for the two stage names that
 never existed here: nothing may repeat them, so they stay where they belong, in git history. The secret
 stores and the install route are checked over the docs and the package, because `scripts/secret_scan.py`
-and `.githooks/pre-commit` are this repository's own tooling, and the spec lets a hook keep a default
-path to the file it scans.
+and `.githooks/pre-commit` are this repository's own tooling, which names a store only through an
+environment variable, never a path (ADR 0004).
 
 `src/doxo/` is in the pointer check whole: a stop line is output, but it is still a pointer, and the
 last one that named the deleted file was corrected when the old layout went away. The tests are checked

@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 # Scan staged content for credential values, then run scripts/check.sh on the staged tree.
 # Enable once per clone: git config core.hooksPath .githooks
+# The credential store is yours to name: set DOXO_SECRETS_FILE to a sops-encrypted file of NAME: value lines
+# (ADR 0004). Unset, the scan is skipped with a notice, never passed.
 set -euo pipefail
 
-sops_file=${RESEARCH_SOPS_FILE:-/srv/repos/homelab/secrets/research.sops.yaml}
-sops exec-env "$sops_file" "python3 -B scripts/secret_scan.py '$sops_file'"
+secrets_file=${DOXO_SECRETS_FILE:-}
+if [ -z "$secrets_file" ]; then
+  echo "secret scan NOT RUN: DOXO_SECRETS_FILE is not set, so staged content was not checked for credential values." >&2
+elif [ ! -f "$secrets_file" ]; then
+  echo "secret scan cannot run: DOXO_SECRETS_FILE names '$secrets_file', which is not a file." >&2
+  exit 2
+else
+  sops exec-env "$secrets_file" "python3 -B scripts/secret_scan.py '$secrets_file'"
+fi
 
 tree=$(mktemp -d)
 trap 'rm -rf "$tree"' EXIT
