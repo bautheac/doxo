@@ -9,7 +9,7 @@ its Search with `doxo.review`'s rule before it reads a file or asks a source.
 import shutil, tempfile, unittest
 from unittest import mock
 
-from fake_network import offline, run_doxo, throwaway_review, write
+from fake_network import Response, offline, run_doxo, throwaway_review, write
 
 NAME = "search-a"
 RECORD = {"source": "openalex", "query": "Q1", "title": "Analyst reports written by large language models",
@@ -111,6 +111,86 @@ class SearchFolderPathIsReadAsAPath(unittest.TestCase):
         self.assertEqual(code, 0, printed)
         self.assertIn("records 1 -> works 1", printed)
         self.assertNotIn(NEIGHBOUR["title"], (search / "works.jsonl").read_text())
+
+
+class WrittenBytes(unittest.TestCase):
+    """What the stage leaves behind, byte for byte, for one Search and these records.
+
+    Every line printed and every byte written that `git show 0d0ef17:scripts/lit_dedupe.py` left for this
+    Search and these answers, which is how it was checked: that script, run with the package as it stood at
+    that revision, wrote this `works.jsonl` and printed this transcript, byte for byte, and so does
+    `doxo dedupe`. The script is gone; what it wrote is the contract.
+
+    The row shapes the stage owns, in one run: a work two sources found, merged on a DOI that one of them
+    gave as a URL in capitals, and so keeping the longer abstract and the first source's fields; an arXiv
+    work whose title, abstract, year and authors all come from the arXiv API, whose abstract says it was
+    withdrawn and so is flagged `withdrawn?`; an arXiv work known only by a DOI that repeats its arXiv ID; a
+    work found by a source's own `retracted` flag; and two works of one short title that stay two. The
+    records are read from two files, `records.jsonl` and `records2.jsonl`.
+    """
+
+    FEED = ('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2501.00001v2</id>'
+            "<title>  Beta   agents\n for filings </title>"
+            "<summary>This paper was withdrawn   by the\n authors.</summary>"
+            "<published>2025-01-02T03:04:05Z</published>"
+            "<author><name>Grace Hopper</name></author><author><name>Ada Lovelace</name></author></entry></feed>")
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        write(self.dir / "records.jsonl", [
+            {"source": "openalex", "query": "Q1", "rank": 1, "title": "Alpha models for beta", "year": 2024,
+             "doi": "10.1/alpha", "arxiv": None, "openalex": "W101", "venue": "Journal of Alphabets",
+             "type": "article", "authors": ["Ada Lovelace", "Grace Hopper"], "abstract": "Alpha models of beta",
+             "cited_by": 4, "retracted": False},
+            {"source": "semanticscholar", "query": "Q2", "rank": 3, "title": "Alpha Models for Beta",
+             "year": 2024, "doi": "https://doi.org/10.1/ALPHA", "arxiv": None, "s2": "p1", "venue": None,
+             "type": "JournalArticle", "authors": [], "abstract": "Alpha models of beta, in a longer abstract",
+             "cited_by": 9},
+            {"source": "web", "query": "Q3", "arxiv": "2501.00001", "title": None},
+            {"source": "openalex", "query": "Q1", "rank": 2, "title": "Gamma without identifiers", "year": 2022,
+             "doi": None, "arxiv": None, "retracted": True, "abstract": "", "authors": ["Ada Lovelace"]},
+            {"source": "core", "query": "Q2", "rank": 1, "title": "Gamma Without Identifiers", "year": 2022,
+             "doi": None, "arxiv": None, "core": 55, "venue": "Core Press", "abstract": "kept   as  written",
+             "authors": ["Ada Lovelace", ""], "cited_by": 1},
+        ])
+        write(self.dir / "records2.jsonl", [
+            {"source": "arxiv", "query": "Q2", "rank": 1, "title": "Delta from arXiv", "year": 2025,
+             "doi": "10.48550/arXiv.2502.00002", "arxiv": None, "venue": "arXiv", "type": "preprint",
+             "authors": ["Grace Hopper"], "abstract": "a long abstract", "cited_by": None},
+        ])
+
+    def serve(self, request):
+        """arXiv is asked once, for the one work that lacks its metadata."""
+        if request.url == "https://export.arxiv.org/api/query":
+            self.assertEqual(request.params, {"id_list": "2501.00001", "max_results": "50"})
+            return Response(self.FEED)
+        raise AssertionError(f"unexpected request to {request.url}")
+
+    def test_the_rows_and_the_transcript_are_the_old_script_s(self):
+        printed, code = run_doxo(["dedupe", NAME], self.review.root, self.serve)
+
+        self.assertEqual((code, printed), (0, "records 6 -> works 5, new 5; flagged retracted/withdrawn 2\n"))
+        self.assertEqual((self.dir / "works.jsonl").read_text(), """\
+{"title": "Alpha models for beta", "year": 2024, "doi": "10.1/alpha", "arxiv": null, "openalex": \
+"W101", "s2": "p1", "venue": "Journal of Alphabets", "type": "article", "authors": ["Ada Lovelace", \
+"Grace Hopper"], "abstract": "Alpha models of beta, in a longer abstract", "cited_by": 4, "retracted": \
+null, "found_by": ["openalex:Q1", "semanticscholar:Q2"], "n_records": 2, "id": "W0001"}
+{"title": "Beta agents for filings", "year": 2025, "doi": null, "arxiv": "2501.00001", "openalex": \
+null, "s2": null, "venue": null, "type": null, "authors": ["Grace Hopper", "Ada Lovelace"], "abstract": \
+"This paper was withdrawn by the authors.", "cited_by": null, "retracted": "withdrawn?", "found_by": \
+["web:Q3"], "n_records": 1, "id": "W0002"}
+{"title": "Delta from arXiv", "year": 2025, "doi": null, "arxiv": "2502.00002", "openalex": null, "s2": \
+null, "venue": "arXiv", "type": "preprint", "authors": ["Grace Hopper"], "abstract": "a long abstract", \
+"cited_by": null, "retracted": null, "found_by": ["arxiv:Q2"], "n_records": 1, "id": "W0003"}
+{"title": "Gamma Without Identifiers", "year": 2022, "doi": null, "arxiv": null, "openalex": null, \
+"s2": null, "venue": "Core Press", "type": null, "authors": ["Ada Lovelace", ""], "abstract": "kept   \
+as  written", "cited_by": 1, "retracted": null, "found_by": ["core:Q2"], "n_records": 1, "id": "W0004"}
+{"title": "Gamma without identifiers", "year": 2022, "doi": null, "arxiv": null, "openalex": null, \
+"s2": null, "venue": null, "type": null, "authors": ["Ada Lovelace"], "abstract": "", "cited_by": null, \
+"retracted": true, "found_by": ["openalex:Q1"], "n_records": 1, "id": "W0005"}
+""")
 
 
 if __name__ == "__main__":

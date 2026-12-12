@@ -214,5 +214,91 @@ class Add(Lookup):
         self.assertEqual((rows["W0003"]["access_route"], rows["W0003"]["code"]), ("none found", "I2"))
 
 
+class WrittenBytes(unittest.TestCase):
+    """What the stage leaves behind, byte for byte, for one Search and these answers.
+
+    Every line printed and every byte written that `git show 403136d:scripts/lit_access.py` left for this
+    Search and these answers, which is how it was checked: that script, run with the package as it stood at
+    that revision, rewrote `included.jsonl` and printed this transcript, byte for byte, and so does
+    `doxo access`. The script is gone; what it wrote is the contract.
+
+    Every row shape of the Shortlist in one run: a route and URL appended after the row's own fields, from
+    Unpaywall's PDF link, from an Unpaywall link that is an arXiv page ("arXiv (via Unpaywall)"), from the
+    arXiv ID the row has, from an arXiv ID found inside the DOI (which also fills `arxiv`), and from CORE by
+    an exact title; a work nobody has, with `oa_url` null, and an SSRN one that also gets `try_first`; a
+    row whose route was set by hand and one that was excluded, which come back as they were; and a row
+    marked "none found" that is asked again and found no better.
+    """
+
+    SEARCH = "search-2026-12-10"
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, self.SEARCH)
+        self.dir = self.review.search(self.SEARCH)
+        write(self.dir / "included.jsonl", [
+            work("W0001"), work("W0002"), work("W0003", arxiv="2501.00003"),
+            work("W0004", doi="10.48550/arXiv.2501.00004"), work("W0005"), work("W0006"),
+            work("W0007", doi="10.2139/ssrn.7777777"),
+            work("W0008", access_route="Unpaywall (publisher)", oa_url="https://publisher.example/w8.pdf"),
+            work("W0009", status="exc", code="E1"), work("W0010", doi=None, title="Only in CORE"),
+            work("W0011", access_route="none found", oa_url=None)])
+
+    def serve(self, request):
+        """Unpaywall knows two works, CORE knows two more, and nobody has the rest."""
+        url = request.url
+        if url.startswith("https://api.unpaywall.org/v2/"):
+            self.assertEqual(request.params, {"email": "SECRET-unpaywall_email"})
+            found = {"10.1/w0001": {"host_type": "repository", "url_for_pdf": "https://repo.example/w1.pdf",
+                                    "url": "https://repo.example/w1"},
+                     "10.1/w0002": {"host_type": "repository", "url": "https://arxiv.org/pdf/2501.00002"}}
+            return Response({"best_oa_location": found.get(url.rsplit("/v2/", 1)[1])})
+        if url.startswith("https://api.core.ac.uk/"):
+            self.assertEqual(request.headers.get("Authorization"), "Bearer SECRET-core_api_key")
+            if "Title of W0005" in request.params["q"]:  # the title matches without regard to case
+                return Response({"results": [{"title": "TITLE of w0005", "downloadUrl": "https://core.example/w5.pdf"}]})
+            if "Only in CORE" in request.params["q"]:
+                return Response({"results": [{"title": "Only in CORE", "downloadUrl": "https://core.example/only.pdf"}]})
+            return Response({"results": []})
+        raise AssertionError(f"unexpected request to {url}")
+
+    def test_the_rows_and_the_transcript_are_the_old_script_s(self):
+        printed, code = run_doxo(["access", self.SEARCH], self.review.root, self.serve)
+
+        self.assertEqual((code, printed), (0, "Counter({'arXiv': 3, 'none found': 3, 'Unpaywall': 2, 'CORE': 2})\n"))
+        self.assertEqual((self.dir / "included.jsonl").read_text(), """\
+{"id": "W0001", "status": "inc", "code": "I1", "title": "Title of W0001", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.1/w0001", "arxiv": null, "access_route": "Unpaywall (repository)", \
+"oa_url": "https://repo.example/w1.pdf"}
+{"id": "W0002", "status": "inc", "code": "I1", "title": "Title of W0002", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.1/w0002", "arxiv": null, "access_route": "arXiv (via Unpaywall)", \
+"oa_url": "https://arxiv.org/pdf/2501.00002"}
+{"id": "W0003", "status": "inc", "code": "I1", "title": "Title of W0003", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.1/w0003", "arxiv": "2501.00003", "access_route": "arXiv", "oa_url": \
+"https://arxiv.org/abs/2501.00003"}
+{"id": "W0004", "status": "inc", "code": "I1", "title": "Title of W0004", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.48550/arXiv.2501.00004", "arxiv": "2501.00004", "access_route": "arXiv", \
+"oa_url": "https://arxiv.org/abs/2501.00004"}
+{"id": "W0005", "status": "inc", "code": "I1", "title": "Title of W0005", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.1/w0005", "arxiv": null, "access_route": "CORE", "oa_url": \
+"https://core.example/w5.pdf"}
+{"id": "W0006", "status": "inc", "code": "I1", "title": "Title of W0006", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.1/w0006", "arxiv": null, "access_route": "none found", "oa_url": null}
+{"id": "W0007", "status": "inc", "code": "I1", "title": "Title of W0007", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.2139/ssrn.7777777", "arxiv": null, "try_first": "SSRN (free account): \
+https://doi.org/10.2139/ssrn.7777777", "access_route": "none found", "oa_url": null}
+{"id": "W0008", "status": "inc", "code": "I1", "title": "Title of W0008", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.1/w0008", "arxiv": null, "access_route": "Unpaywall (publisher)", \
+"oa_url": "https://publisher.example/w8.pdf"}
+{"id": "W0009", "status": "exc", "code": "E1", "title": "Title of W0009", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.1/w0009", "arxiv": null}
+{"id": "W0010", "status": "inc", "code": "I1", "title": "Only in CORE", "year": 2025, "authors": ["Ada \
+Lovelace"], "doi": null, "arxiv": null, "access_route": "CORE", "oa_url": \
+"https://core.example/only.pdf"}
+{"id": "W0011", "status": "inc", "code": "I1", "title": "Title of W0011", "year": 2025, "authors": \
+["Ada Lovelace"], "doi": "10.1/w0011", "arxiv": null, "access_route": "none found", "oa_url": null}
+""")
+
+
 if __name__ == "__main__":
     unittest.main()

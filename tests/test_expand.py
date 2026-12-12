@@ -132,5 +132,119 @@ class SearchFolderPathIsReadAsAPath(unittest.TestCase):
         self.assertEqual([r["title"] for r in rows], [NEIGHBOUR])
 
 
+def paper(pid, title, year=None, abstract=None, authors=(), venue=None, **ids):
+    """A paper as Semantic Scholar answers with it."""
+    return {"paperId": pid, "title": title, "year": year, "abstract": abstract,
+            "authors": [{"name": n} for n in authors], "venue": venue, "externalIds": ids}
+
+
+class WrittenBytes(unittest.TestCase):
+    """What the stage leaves behind, byte for byte, for one Search and these answers.
+
+    Every line printed and every byte written that `git show a8c6d74:scripts/lit_expand.py` left for this
+    Search and these answers, which is how it was checked: that script, run with the package as it stood at
+    that revision, wrote this `expand.jsonl` and printed this transcript, byte for byte, and so does
+    `doxo expand`. The script is gone; what it wrote is the contract.
+
+    The row shapes the stage owns, in one run: an SSRN row that eight query families found, with its
+    markup kept in the title and stripped from the abstract, its DOI lowercased and a part of the authors
+    given only by family name; an NBER row with no year, authors or abstract; a recommendation found for the
+    whole shortlist and again for one work, whose later, longer abstract and DOI replace the first; a
+    recommendation with nothing but a title; the references of a seed, over two pages; and a citation. Of
+    the seeds, one has nothing to cite, one has both, and one that Semantic Scholar does not know.
+    """
+
+    SEEDS = ("Analyst reports written by large language models",
+             "Earnings call transcripts read by language models",
+             "Forecasting disclosures with a financial language model")
+
+    def setUp(self):
+        """The stage takes a Search name, so it needs a Review to name a Search in."""
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        write(self.dir / "works.jsonl", [{"id": wid, "title": title, "doi": None, "arxiv": None}
+                                         for wid, title in zip(("W0035", "W0047", "W1141"), self.SEEDS)])
+        write(self.dir / "included.jsonl", [
+            work("W0035", title=self.SEEDS[0], doi="10.1/aaa"),
+            work("W0047", title=self.SEEDS[1], doi=None, arxiv="2401.00047"),
+            work("W1141", title=self.SEEDS[2], doi=None)])
+
+    def serve(self, request):
+        """Crossref, then Semantic Scholar: the answers that make every row shape above."""
+        url, params = request.url, request.params
+        if url.endswith("api.crossref.org/works"):
+            self.assertEqual((params["mailto"], params["rows"]), ("SECRET-crossref_mailto", "50"))
+            if params["filter"] == "prefix:10.2139":
+                return Response({"message": {"items": [
+                    {"title": ["Ledger  agents <i>for</i> auditors"], "DOI": "10.2139/SSRN.111",
+                     "issued": {"date-parts": [[2024, 3]]},
+                     "author": [{"given": "Ada", "family": "Lovelace"}, {"family": "Hopper"}],
+                     "abstract": "<jats:p>Agents &amp; audits.</jats:p>"}]}})
+            if params["query.bibliographic"].startswith("large language model analyst"):
+                return Response({"message": {"items": [
+                    {"title": ["Working paper on analysts"], "DOI": "10.3386/w999"},
+                    {"title": [], "DOI": "10.3386/w998", "issued": {"date-parts": [[None]]}}]}})
+            return Response({"message": {"items": []}})
+        if url.endswith("/paper/batch"):
+            self.assertEqual(json.loads(request.body), {"ids": ["DOI:10.1/aaa", "ARXIV:2401.00047"]})
+            return Response([{"paperId": "p35"}, {"paperId": "p47"}])
+        if url.endswith("/recommendations/v1/papers/"):
+            self.assertEqual(json.loads(request.body), {"positivePaperIds": ["p35", "p47"]})
+            return Response({"recommendedPapers": [
+                paper("r1", "Recommended filings reader", 2025, "short", ["Grace Hopper"], "WEF",
+                      DOI="10.1/REC1", ArXiv="2503.00001"),
+                paper("r2", self.SEEDS[0], DOI="10.1/aaa")]})
+        if "/forpaper/" in url:
+            if url.endswith("p35"):
+                return Response({"recommendedPapers": [
+                    paper("r1", "Recommended filings reader", 2025, "a longer abstract than before",
+                          DOI="10.1/rec1"),
+                    paper("r3", "Third recommendation")]})
+            return Response({}, 404)
+        if url.endswith("/search/match"):
+            return Response({}, 404)
+        if url.endswith("/p47/references"):
+            if params["offset"] == "0":
+                return Response({"data": [{"citedPaper": paper("c1", "Cited by the seed", 2019, DOI="10.1/c1")},
+                                          {"citedPaper": paper("c0", None)}], "next": 2})
+            return Response({"data": [{"citedPaper": paper("c2", "Cited second page")}]})
+        if url.endswith("/p47/citations"):
+            return Response({"data": [{"citingPaper": paper("d1", "Citing the seed", 2026, None,
+                                                            ["Ada Lovelace"], ArXiv="2601.00001")}]})
+        if url.endswith(("/p35/references", "/p35/citations")):
+            return Response({"data": []})
+        raise AssertionError(f"unexpected request to {url}")
+
+    def test_the_rows_and_the_transcript_are_the_old_script_s(self):
+        printed, code = run_doxo(["expand", NAME], self.review.root, self.serve)
+
+        self.assertEqual((code, printed), (0, "included 3, known to Semantic Scholar 2\n"
+                                           "W0035 references: 0\n"
+                                           "W0035 citations: 0\n"
+                                           "W0047 references: 2\n"
+                                           "W0047 citations: 1\n"
+                                           "W1141: not in Semantic Scholar\n"
+                                           "records by route {'ssrn': 8, 'nber': 2, 's2rec': 4, 'references': 2, 'citations': 1} | added 7 | rows 7\n"))
+        self.assertEqual((self.dir / "expand.jsonl").read_text(), """\
+{"id": "E-0001", "title": "Ledger  agents <i>for</i> auditors", "doi": "10.2139/ssrn.111", "year": \
+2024, "authors": ["Ada Lovelace", "Hopper"], "abstract": "Agents &amp; audits.", "venue": "SSRN", \
+"arxiv": null, "via": ["ssrn:Q1", "ssrn:Q2", "ssrn:Q3", "ssrn:Q4", "ssrn:Q5", "ssrn:Q6", "ssrn:Q7", \
+"ssrn:Q8"]}
+{"id": "E-0002", "title": "Working paper on analysts", "doi": "10.3386/w999", "year": null, "authors": \
+[], "abstract": "", "venue": "NBER", "arxiv": null, "via": ["nber:Q1"]}
+{"id": "E-0003", "title": "Recommended filings reader", "year": 2025, "abstract": "a longer abstract \
+than before", "authors": ["Grace Hopper"], "venue": "WEF", "doi": "10.1/rec1", "arxiv": "2503.00001", \
+"s2": "r1", "via": ["s2rec:all", "s2rec:W0035"]}
+{"id": "E-0004", "title": "Third recommendation", "year": null, "abstract": "", "authors": [], "venue": \
+null, "doi": null, "arxiv": null, "s2": "r3", "via": ["s2rec:W0035"]}
+{"id": "E-0005", "title": "Cited by the seed", "year": 2019, "abstract": "", "authors": [], "venue": \
+null, "doi": "10.1/c1", "arxiv": null, "s2": "c1", "via": ["references:W0047"]}
+{"id": "E-0006", "title": "Cited second page", "year": null, "abstract": "", "authors": [], "venue": \
+null, "doi": null, "arxiv": null, "s2": "c2", "via": ["references:W0047"]}
+{"id": "E-0007", "title": "Citing the seed", "year": 2026, "abstract": "", "authors": ["Ada Lovelace"], \
+"venue": null, "doi": null, "arxiv": "2601.00001", "s2": "d1", "via": ["citations:W0047"]}
+""")
+
+
 if __name__ == "__main__":
     unittest.main()

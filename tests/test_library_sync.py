@@ -714,6 +714,154 @@ class Command(unittest.TestCase):
             self.assertNotIn(secret, printed)
 
 
+class WrittenBytes(Sync):
+    """What a real run sends the library, byte for byte, for one Review and this library.
+
+    There is no old script to cite: `doxo sync` changed on purpose in #49 (ADR 0005), so a hand-corrected
+    field is kept and the `lit-wrote:` line records what the stage wrote. The source of these bytes is the
+    code at this commit, read in `src/doxo/sync.py`, and nothing older. The other tests of the write
+    path read the library back as dicts, which say nothing of the key order, the separators or the raw body
+    of what was sent.
+
+    Each write is pinned as the request that carried it: method, path, the version the PUT names, and the
+    body as it left, in order. The shapes: a new item for each reason (a journal article that needs its full
+    text, an arXiv preprint that is unresolved, a conference paper), each with its Extra and its `lit-wrote:`
+    line; a PUT that fills the empty fields of an item, and one that fills what is empty while keeping a
+    title a person corrected, which the transcript then says; a PDF attached to an existing item, an upload
+    that stopped halfway and is resumed, and a PDF attached to a new item; an excluded work and an unknown
+    lit-id, both left alone.
+    """
+
+    def pdf(self, wid):
+        super().pdf(wid)
+        os.utime(self.dir / "fulltext" / f"{wid}.pdf", (1_700_000_000, 1_700_000_000))  # the form carries mtime
+
+    def written(self, library, *options):
+        """The transcript of one run and the write requests the library saw, with each body as sent."""
+        sent = []
+
+        def serve(request):
+            if request.method != "GET":
+                headers = {k.lower(): v for k, v in request.headers.items()}
+                path = request.url.split(f"/users/{ENV['altero_user_id']}", 1)[-1]
+                sent.append((request.method, path, headers.get("if-unmodified-since-version"),
+                             request.body.decode()))
+            return library(request)
+
+        return run_doxo(["sync", *options], self.review.root, serve).printed, sent
+
+    def test_what_a_run_sends_and_prints_is_what_the_code_wrote(self):
+        self.shortlist(
+            work("W0001", access_route="none found", venue="A journal", abstract="About W0001."),
+            work("W0002", status="unres", code="U1", doi=None, arxiv="2501.00002", venue="arXiv"),
+            work("W0003"), work("W0004", title="A better title"), work("W0005", status="exc", code="E1"),
+            work("W0006", doi="10.1145/3000001", venue="Proceedings of the Workshop", access_route="none found"),
+            work("W0007"))
+        for wid in ("W0001", "W0003", "W0007"):
+            self.pdf(wid)
+        self.item("W0003")
+        self.item("W0004", title="Title of W0004, as the owner corrected it")
+        self.item("W0005")
+        self.item("W0999")
+        self.attachment(self.item("W0007"), filename="W0007.pdf", note="Uploaded by lit_altero.py")
+
+        printed, sent = self.written(self.library)
+
+        self.assertEqual(printed, ('reusing collection C1\n'
+                     'excluded work W0005: item left as is\n'
+                     'unknown lit-id W0999: item left as is\n'
+                     'items synced 3\n'
+                     'kept W0004 title: "Title of W0004, as the owner corrected it" -> "A better title" (library value kept)\n'
+                     'posted 3 items\n'
+                     'targets=5 already=5 new=3\n'
+                     'pdfs attached 3\n'))
+        self.assertEqual(sent, [
+            ('PUT', '/items/K1', '1',
+             '{"itemType": "journalArticle", "title": "Title of W0003", '
+             '"extra": "lit-id: W0003\\nlit-status: inc I1\\nlit-wrote: itemType:aeffb331 title:f3fe4c67 creators:8f0e60cd date:ca013911 DOI:cd6d7bf0 url:ceb52e29 abstractNote:dd29ecf5 venue:dd29ecf5", '
+             '"collections": ["C1"], "tags": [], "key": "K1", "version": 1, "date": "2025", '
+             '"DOI": "10.1/w0003", "url": "https://doi.org/10.1/w0003", '
+             '"creators": [{"creatorType": "author", "name": "Ada Lovelace"}]}'),
+            ('PUT', '/items/K2', '2',
+             '{"itemType": "journalArticle", "title": "Title of W0004, as the owner corrected it", '
+             '"extra": "lit-id: W0004\\nlit-status: inc I1\\nlit-wrote: itemType:aeffb331 creators:8f0e60cd date:ca013911 DOI:f39eed85 url:1d033359 abstractNote:dd29ecf5 venue:dd29ecf5", '
+             '"collections": ["C1"], "tags": [], "key": "K2", "version": 2, "date": "2025", '
+             '"DOI": "10.1/w0004", "url": "https://doi.org/10.1/w0004", '
+             '"creators": [{"creatorType": "author", "name": "Ada Lovelace"}]}'),
+            ('PUT', '/items/K5', '5',
+             '{"itemType": "journalArticle", "title": "Title of W0007", '
+             '"extra": "lit-id: W0007\\nlit-status: inc I1\\nlit-wrote: itemType:aeffb331 title:a0a032e3 creators:8f0e60cd date:ca013911 DOI:896c94ba url:9cc69ebf abstractNote:dd29ecf5 venue:dd29ecf5", '
+             '"collections": ["C1"], "tags": [], "key": "K5", "version": 5, "date": "2025", '
+             '"DOI": "10.1/w0007", "url": "https://doi.org/10.1/w0007", '
+             '"creators": [{"creatorType": "author", "name": "Ada Lovelace"}]}'),
+            ('POST', '/items', None,
+             '[{"itemType": "journalArticle", "title": "Title of W0001", '
+             '"creators": [{"creatorType": "author", "name": "Ada Lovelace"}], "date": "2025", '
+             '"DOI": "10.1/w0001", "url": "https://doi.org/10.1/w0001", '
+             '"abstractNote": "About W0001.", '
+             '"extra": "lit-id: W0001\\nlit-status: inc I1\\nlit-wrote: itemType:aeffb331 title:c581c23c creators:8f0e60cd date:ca013911 DOI:cd6c0bb1 url:fef3b6f2 abstractNote:61d1564d venue:17581f15", '
+             '"publicationTitle": "A journal", "collections": ["C1"], '
+             '"tags": [{"tag": "lit-search-2026-12-10"}, {"tag": "needs-fulltext"}]}, '
+             '{"itemType": "preprint", "title": "Title of W0002", '
+             '"creators": [{"creatorType": "author", "name": "Ada Lovelace"}], "date": "2025", '
+             '"DOI": "", "url": "https://arxiv.org/abs/2501.00002", "abstractNote": "", '
+             '"extra": "lit-id: W0002\\nlit-status: unres U1\\nlit-wrote: itemType:b65178b1 title:e295a9a9 creators:8f0e60cd date:ca013911 DOI:dd29ecf5 url:34ba1050 abstractNote:dd29ecf5 venue:dd29ecf5", '
+             '"repository": "", "collections": ["C1"], "tags": [{"tag": "lit-search-2026-12-10"}, '
+             '{"tag": "needs-abstract"}]}, {"itemType": "conferencePaper", "title": "Title of W0006", '
+             '"creators": [{"creatorType": "author", "name": "Ada Lovelace"}], "date": "2025", '
+             '"DOI": "10.1145/3000001", "url": "https://doi.org/10.1145/3000001", "abstractNote": "", '
+             '"extra": "lit-id: W0006\\nlit-status: inc I1\\nlit-wrote: itemType:b85d78d2 title:300da0ba creators:8f0e60cd date:ca013911 DOI:c75e6667 url:7bfdd575 abstractNote:dd29ecf5 venue:d3d56ec9", '
+             '"proceedingsTitle": "Proceedings of the Workshop", "collections": ["C1"], '
+             '"tags": [{"tag": "lit-search-2026-12-10"}, {"tag": "needs-fulltext"}]}]'),
+            ('POST', '/items', None,
+             '[{"itemType": "attachment", "parentItem": "K1", "linkMode": "imported_file", '
+             '"title": "Full Text PDF", "contentType": "application/pdf", "filename": "W0003.pdf", '
+             '"note": "Uploaded by lit_altero.py", "tags": [], "relations": {}}]'),
+            ('POST', '/items/K10/file', None,
+             'md5=b612a2faa0cf36fc0af00ec5da431198&filename=W0003.pdf&filesize=19&mtime=1700000000000'),
+            ('POST', 'https://files.example/upload/U1', None,
+             '<%PDF\nTitle of W0003>'),
+            ('POST', '/items/K10/file', None,
+             'upload=U1'),
+            ('POST', '/items/K6/file', None,
+             'md5=8ff0e04ef3cb221cd73f02515e436784&filename=W0007.pdf&filesize=19&mtime=1700000000000'),
+            ('POST', 'https://files.example/upload/U1', None,
+             '<%PDF\nTitle of W0007>'),
+            ('POST', '/items/K6/file', None,
+             'upload=U1'),
+            ('POST', '/items', None,
+             '[{"itemType": "attachment", "parentItem": "K7", "linkMode": "imported_file", '
+             '"title": "Full Text PDF", "contentType": "application/pdf", "filename": "W0001.pdf", '
+             '"note": "Uploaded by lit_altero.py", "tags": [], "relations": {}}]'),
+            ('POST', '/items/K11/file', None,
+             'md5=66c3e70270f856103c8716545973e187&filename=W0001.pdf&filesize=19&mtime=1700000000000'),
+            ('POST', 'https://files.example/upload/U1', None,
+             '<%PDF\nTitle of W0001>'),
+            ('POST', '/items/K11/file', None,
+             'upload=U1')])
+
+    def test_a_missing_collection_is_created_before_anything_is_put_in_it(self):
+        self.shortlist(work("W0001", access_route="none found"))
+
+        printed, sent = self.written(Library())
+
+        self.assertEqual(printed, ('created collection C1\n'
+                     'items synced 0\n'
+                     'posted 1 items\n'
+                     'targets=1 already=0 new=1\n'
+                     'pdfs attached 0\n'))
+        self.assertEqual(sent, [
+            ('POST', '/collections', None,
+             '[{"name": "Test"}]'),
+            ('POST', '/items', None,
+             '[{"itemType": "journalArticle", "title": "Title of W0001", '
+             '"creators": [{"creatorType": "author", "name": "Ada Lovelace"}], "date": "2025", '
+             '"DOI": "10.1/w0001", "url": "https://doi.org/10.1/w0001", "abstractNote": "", '
+             '"extra": "lit-id: W0001\\nlit-status: inc I1\\nlit-wrote: itemType:aeffb331 title:c581c23c creators:8f0e60cd date:ca013911 DOI:cd6c0bb1 url:fef3b6f2 abstractNote:dd29ecf5 venue:dd29ecf5", '
+             '"publicationTitle": "", "collections": ["C1"], '
+             '"tags": [{"tag": "lit-search-2026-12-10"}, {"tag": "needs-fulltext"}]}]')])
+
+
 class ImportSaysNothing(unittest.TestCase):
     """The stage takes its words in main(argv): importing the module neither reads nor asks."""
 
