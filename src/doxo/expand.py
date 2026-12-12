@@ -21,10 +21,11 @@ Any request that still fails after retries stops the run before anything is writ
 import argparse, glob, json, os, re
 
 from doxo import credentials, other_key, search_definition, search_name, shortlist
-from doxo.kept_rows import Kept, blank, first_work, merged_ids, sure_keys
+from doxo.kept_rows import Kept, blank, sure_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, require, stop_unwritten
 from doxo.work_identity import norm_doi, title_key, unversioned
+from doxo.work_ids import WorkIds
 
 FIELDS = "title,abstract,year,authors,externalIds,venue"
 ASKS_WITH = ("semantic_scholar_api_key", "crossref_mailto")
@@ -94,7 +95,7 @@ def main(argv):
     known = [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(D)}/*.jsonl"))
              if not p.endswith(("expand.jsonl", "included.jsonl")) for l in open(p)]
     included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
-    merged = merged_ids(D)
+    work_ids = WorkIds.of(D)
     by_id = {w["id"]: w for w in known if "id" in w}
     by_id.update({w["id"]: w for w in included})
     found = []  # (record, route)
@@ -130,7 +131,7 @@ def main(argv):
         found += [(from_s2(p), f"s2rec:{wid}") for p in (j or {}).get("recommendedPapers", [])]
 
     for wid in MISSING_SEEDS:
-        w = first_work(by_id, merged, wid)
+        w = by_id.get(work_ids.first(wid)) or by_id[wid]
         pid = resolved.get(w["id"])
         if not pid:
             j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", fetch, headers=S2,
