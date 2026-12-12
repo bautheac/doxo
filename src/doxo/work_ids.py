@@ -38,3 +38,10 @@ class WorkIds:
     def first(self, wid):
         """The ID wid was merged into, through any chain, or wid itself."""
         return self.marks.get(wid, wid)
+
+    def alias_among(self, candidates, wid):
+        """Among `candidates`, the ID that names wid's Work: wid, else its First ID, else the lowest of
+        them. None when none of them names it."""
+        first = self.first(wid)
+        return min((i for i in candidates if self.first(i) == first),
+                   key=lambda i: (i != wid, i != first, i), default=None)
