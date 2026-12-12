@@ -24,7 +24,7 @@ is held in a Search's fulltext/, so that those PDFs reach Altero. Where Searches
 differently, "inc" wins over "unres" and that over "exc". A work excluded by every Search that has it is
 never added, and an item of a work every Search excludes is left untouched: no field changes and no PDF.
 Every other item is a target, and the fields this stage manages on it are brought in line with its
-Shortlist row, except a field a person corrected in the library: see docs/adr/0004. A value the library
+Shortlist row, except a field a person corrected in the library: see docs/adr/0005. A value the library
 holds that this stage did not write is kept and reported as `kept`, and --overwrite takes the row's value
 back. What the stage wrote is recorded as digests in a `lit-wrote:` line of Extra.
 

@@ -12,4 +12,4 @@
 - **Only report the overwrite in `--dry-run`.** Cheapest, but a plain `doxo sync` still replaces the edit, and nothing stops a researcher who skips the dry run.
 - **Keep a separate state file of what sync wrote.** Survives a library reset, but a second place to lose or commit by mistake. The Extra line travels with the item.
 
-Needs the owner's confirmation: the default (keep, not overwrite) and the flag name were chosen without them.
+Confirmed by the owner on 2026-12-12: keep by default, and `--overwrite` as the flag.
