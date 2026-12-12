@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Reject attribution trailers: this repository's commits name no co-author, human or agent (#66).
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+
+if found=$(git interpret-trailers --parse "$1" | grep -i '^co-authored-by:'); then
+  echo "Commit rejected: this repository takes no Co-authored-by trailers. Remove these lines and commit again:" >&2
+  printf '  %s\n' "$found" >&2
+  echo "An agent harness that adds one on its own needs that setting off (Qwen Code: general.gitCoAuthor false)." >&2
+  exit 1
+fi
