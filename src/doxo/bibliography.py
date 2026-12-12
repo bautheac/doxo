@@ -119,6 +119,8 @@ def export(search, out):
     search_definition.read(search, "log")  # stop now if this search has no definition
     combined = shortlist.across_searches(search)
     works = [w for w in combined.works if shortlist.included(w)]
+    for line in shortlist.differences(search):
+        print(line)
     logs, shortlists = [], []
     for folder in combined.searches:
         log = search_definition.read(folder, "log")["log"]

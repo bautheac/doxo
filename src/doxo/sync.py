@@ -341,6 +341,8 @@ def plan(altero, d, name, overwrite=False):
     """Read the shortlists of every search and the library and decide what to write. Writes nothing."""
     search_definition.read(d, "tag")  # stop now if this search has no definition
     combined = shortlist.across_searches(d)
+    for line in shortlist.differences(d):
+        print(line)
     by_id, ones = combined.by_id, combined.works
     held = shortlist.copies(d, ones)
     tag_of = {s: search_definition.read(s, "tag")["tag"] for s in combined.searches}
