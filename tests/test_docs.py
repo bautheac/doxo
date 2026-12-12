@@ -287,7 +287,7 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         """The stages left the scripts folder for good. What is there now is this repository's own tooling,
         and a stage script put back there fails this check by name."""
         self.assertEqual(sorted(p.name for p in (ROOT / "scripts").iterdir()),
-                         ["check.sh", "pr-review.sh", "secret_scan.py"])
+                         ["check.sh", "pr-review.sh", "release-check.sh", "secret_scan.py"])
 
 
 class SyncSparesOnlyWhatItSays(unittest.TestCase):

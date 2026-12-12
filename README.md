@@ -153,6 +153,8 @@ The stages share the modules in `src/doxo/`. `src/doxo/review.py` finds and read
 
 `bash scripts/check.sh` runs every offline check: the tests, the lint, and shellcheck over the repository scripts. CI runs it on each pull request.
 
+`bash scripts/release-check.sh [tag]` stays out of that file because it asks GitHub, which every offline run should not have to survive. It checks the promise a pin rests on: the tag a research project names is readable from a machine holding no credentials for this repository, and it resolves to a commit `main` contains. CI runs it on each `v*` tag push; run it by hand before pushing a tag.
+
 Enable the pre-commit hook once per clone with `git config core.hooksPath .githooks`. It scans staged content for credential values, then runs the checks on the staged tree. Its default path is this repository's own tooling, not something doxo reads.
 
 The files under `scripts/` are that tooling. No stage lives there: every stage is a `doxo` subcommand.
