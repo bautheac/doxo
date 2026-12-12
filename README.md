@@ -11,12 +11,12 @@ doxo is a tool, not a research project. Each project holds its own **Search** da
 
 ## Install and pin
 
-Install doxo from its git repository, at a tag. It is not published on a package index, and a research project does not track a moving branch: the tag is what makes committed data reproducible. Python 3.11 or later and [uv](https://docs.astral.sh/uv/) are needed. The examples use `v0.1.0`, the version this package declares.
+Install doxo from its git repository, at a tag. It is not published on a package index, and a research project does not track a moving branch: the tag is what makes committed data reproducible. Python 3.11 or later and [uv](https://docs.astral.sh/uv/) are needed. The examples use `v0.1.1`, the version this package declares.
 
 On a machine, once:
 
 ```
-uv tool install "git+https://github.com/bautheac/doxo.git@v0.1.0"
+uv tool install "git+https://github.com/bautheac/doxo.git@v0.1.1"
 doxo --version
 ```
 
@@ -24,7 +24,7 @@ In a research project with an environment of its own, name the tag in its `pypro
 
 ```
 [project]
-dependencies = ["doxo @ git+https://github.com/bautheac/doxo.git@v0.1.0"]
+dependencies = ["doxo @ git+https://github.com/bautheac/doxo.git@v0.1.1"]
 ```
 
 Then `uv sync`, and run the command as `uv run doxo ...` from anywhere inside the project. Record the version in the search log, as `doxo --version` prints it. `git ls-remote --tags https://github.com/bautheac/doxo.git` lists the tags to choose between.

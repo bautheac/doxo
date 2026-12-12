@@ -1,14 +1,21 @@
 """The `doxo` command, run in-process the way a researcher runs it, with the network faked."""
 import importlib, os, sys, tomllib, unittest, urllib.request
 
-from fake_network import DEFINITION, REVIEW_CONFIG, faked, offline, run_doxo, throwaway_review
+from fake_network import DEFINITION, REVIEW_CONFIG, ROOT, faked, offline, run_doxo, throwaway_review
 
 
 class Version(unittest.TestCase):
     def test_version_prints_the_package_version(self):
+        """Against `pyproject.toml`, not a literal.
+
+        `doxo --version` is what a search log records as the version that produced committed data, so the
+        two must agree. A hard-coded number would make every release edit a test, and would pass on a day
+        when they had drifted apart -- which is the mistake worth catching.
+        """
+        declared = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
         printed, code = run_doxo(["--version"], serve=offline)
         self.assertEqual(code, 0)
-        self.assertEqual(printed.strip(), "doxo 0.1.0")
+        self.assertEqual(printed.strip(), f"doxo {declared}")
 
 
 class Help(unittest.TestCase):
