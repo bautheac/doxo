@@ -435,6 +435,9 @@ def main(argv):
     parser.add_argument("--dry-run", action="store_true", help="list what would be written, and write nothing")
     args = parser.parse_args(argv)  # the Searches and the collection come from doxo.toml, never the command line
     review = find()
+    # The searches folder is the one path this stage reads; it never opens the bibliography, so it does not
+    # refuse over a place it has no business writing.
+    review.stop_if_unusable("searches")
     credentials.stop_if_missing(*ASKS_WITH)
     searches = review.all_searches()
     if not searches:

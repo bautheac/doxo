@@ -10,7 +10,7 @@ different works.
 
 The stage asks Crossref for every DOI, so a run answers a `serve`; `offline` answers none of them.
 """
-import importlib, os, sys, unittest
+import importlib, os, shutil, sys, unittest
 from unittest import mock
 
 from fake_network import ENV, Response, faked, offline, run_doxo, throwaway_review, work, write
@@ -83,6 +83,35 @@ class Command(unittest.TestCase):
         self.assertIn("nothing to export", printed)
         self.assertIn(str(review.searches), printed)
         self.assertEqual(review.bibliography.read_text(), GOOD)
+
+    def test_a_bibliography_that_could_never_be_written_stops_before_any_request(self):
+        """The old run asked Crossref for every work, then died in the write with a traceback to show for it.
+
+        `offline` answers no request, so had the stage still gone exporting, the run would have failed on the
+        request instead of on this line. The config is what is wrong, and the field is named.
+        """
+        review = throwaway_review(self, NAME, bibliography="cited/library.bib")
+        write(review.search(NAME) / "included.jsonl", [work("W0001")])
+        review.bibliography.parent.rmdir()
+
+        printed, code = run_doxo(["bibliography"], review.root, serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(printed.splitlines(), [
+            f"{review.config} points bibliography at {review.bibliography}, which doxo cannot write: "
+            f"{review.bibliography.parent} is not a folder"])
+        self.assertFalse((review.root / "cited").exists())
+
+    def test_a_searches_folder_that_is_not_there_stops_before_any_request(self):
+        """A folder the config names that was never made is said as such, not as a Review holding no Search."""
+        review = throwaway_review(self, NAME)
+        shutil.rmtree(review.searches)
+
+        printed, code = run_doxo(["bibliography"], review.root, serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(printed.splitlines(), [f"{review.config} points searches at {review.searches}, "
+                                                "which is not a folder: make it, or fix the field"])
 
 
 class ImportSaysNothing(unittest.TestCase):

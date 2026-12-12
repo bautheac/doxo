@@ -7,7 +7,7 @@ can say, and anything else it printed or wrote is a failure.
 """
 import unittest
 
-from fake_network import offline, run_doxo, throwaway_review
+from fake_network import offline, run_doxo, throwaway_review, work, write
 
 
 def tree(root):
@@ -37,6 +37,52 @@ class Found(unittest.TestCase):
 
         self.assertEqual(code, 0)
         self.assertEqual(printed, "search data consistent: 0 included works\n")
+
+
+class Places(unittest.TestCase):
+    """A path the config names that doxo cannot use: one line naming the field, exit 1, nothing written.
+
+    Every field is present and text, so `read` has nothing to say about the file: what is wrong is the place
+    it points at. Proven through `doxo check`, the stage a researcher runs as a gate, because the case the
+    old code got wrong is the quiet one -- a searches folder that is not there leaves the checker with no
+    Search to read, and it reported a Review it had never looked at as consistent. A green gate that read
+    nothing is worse than a red one.
+
+    The bibliography is the opposite case, and the reason these are two rules: the file may be absent, since
+    a fresh Review has no bibliography until `doxo bibliography` first writes one. What may not be absent is
+    the folder it would be written into. That one is proved in tests/test_check.py.
+    """
+
+    def assert_stops(self, review, expected):
+        before = tree(review.root)
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(printed.splitlines(), [expected], "one line naming the problem, and only that")
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(tree(review.root), before, "a refused config writes nothing")
+
+    def test_a_searches_folder_that_is_not_there_is_named_instead_of_the_review_left_empty(self):
+        review = throwaway_review(self)
+        review.searches.rmdir()  # the folder doxo.toml names was never made
+
+        self.assert_stops(review, f"{review.config} points searches at {review.searches}, "
+                                  "which is not a folder: make it, or fix the field")
+
+    def test_a_bibliography_that_could_never_be_written_is_named(self):
+        review = throwaway_review(self, "search-a", bibliography="cited/library.bib")
+        write(review.search("search-a") / "included.jsonl", [work("W0001")])
+        review.bibliography.parent.rmdir()  # cited/ is gone, so nothing can write the file there
+
+        self.assert_stops(review, f"{review.config} points bibliography at {review.bibliography}, "
+                                  f"which doxo cannot write: {review.bibliography.parent} is not a folder")
+
+    def test_a_bibliography_that_is_a_folder_is_named(self):
+        review = throwaway_review(self, "search-a")
+        review.bibliography.mkdir()
+
+        self.assert_stops(review, f"{review.config} points bibliography at {review.bibliography}, "
+                                  "which is a folder, not a file: doxo writes the bibliography there")
 
 
 def unreadable_data(review):

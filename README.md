@@ -57,6 +57,7 @@ doxo reads the config and checks `format` before any stage opens a data file or 
 - A field missing, empty, or not the kind above: the line names the field.
 - A field doxo does not know: the line names it, so a misspelt field is never ignored.
 - `format` missing, or a value this doxo does not read: the line states the format found and the formats doxo reads. Pin a doxo that reads the stated format. There is no upgrade command, because there is no second format yet.
+- A path pointing at a place doxo cannot use: the line names the field and the place. The **Review**'s `searches` folder has to exist for anything to be read from it; the bibliography only has to sit somewhere doxo can write, because a **Review** that has not exported yet has no bibliography file, and `doxo check` says to run `doxo bibliography` when one is owed and missing.
 
 ## Stages
 
