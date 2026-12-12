@@ -460,13 +460,12 @@ class Clashes(Screened):
 
 
 class ClashUnderTheEndOfAMark(Screened):
-    """One ID for two different works, where that ID carries no `merged_into` of its own: it is only the
-    end of one, and no shortlist lists it, so it joins the IDs a clash is looked for under with the marks."""
+    """One ID naming two different works, where it carries no `merged_into` of its own and no Shortlist
+    holds it: only being the end of a mark puts it among the IDs `doxo bibliography` looks for a clash under."""
 
     def setUp(self):
         super().setUp()
-        # W0004 is merged into W0005, which each of the two searches numbers a different paper. W0005 is
-        # held by neither shortlist and marks nothing itself: only being a mark's target gets it asked.
+        # Search 1 marks W0004 into W0005; search 2 numbers a different paper with the ID W0005.
         write(self.first / "hand.jsonl", [
             {"id": "W0004", "title": KNOWN, "doi": "10.9/one", "authors": ["Ada Lovelace"],
              "merged_into": "W0005"},

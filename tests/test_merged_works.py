@@ -226,7 +226,7 @@ class SpeakingRow(Merged):
 
     def test_the_bibliography_takes_the_row_of_the_first_id_listed_last(self):
         self.shortlist(later(doi=None, arxiv="2501.00002"), first(doi=None, arxiv="2501.00001"))
-        # The stage takes no name: the folder Merged.setUp and this test filled it goes into a Review.
+        # The stage is given a Review and finds the Search itself, so the folder goes in before it runs.
         review = throwaway_review(self, self.dir.name)
         shutil.copytree(str(self.dir), str(review.search(self.dir.name)), dirs_exist_ok=True)
 
