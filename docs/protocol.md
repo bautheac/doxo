@@ -77,7 +77,7 @@ Apply the Stage 0 criteria. Give each record one decision: *include*, *exclude* 
 
 1. Look for a legal open-access copy, in this order: Unpaywall, CORE, arXiv, the authors' pages.
 2. If none exists, use institutional access through Claude in Chrome.
-3. Read the full text through alphaXiv (`get_paper_content`, `answer_pdf_queries`) or the `pdf` skill. Make the final include or exclude decision.
+3. Read the full text through alphaXiv (`get_paper_content`, `answer_pdf_queries`) or the `pdf` skill. A script that reads a downloaded PDF runs as `python3 -I`. Make the final include or exclude decision.
 4. Record what remained inaccessible. It goes in the limitations.
 
 **Output:** final included set, with full-text location and access route for each record.
