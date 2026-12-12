@@ -49,9 +49,10 @@ def whole_tree_words(words):
     found = [w for w in words if "**" in w or w == "*" or not w.startswith("-") and not below_root(w, folder=False)]
     if "find" in words:
         found.append("find")
-    ruff = [i for i, w in enumerate(words) if w.split("@")[0] == "ruff" and words[i + 1:i + 2] == ["check"]]
-    if ruff:  # behind any launcher or environment assignment; with no folder named, ruff takes the root
-        after = words[ruff[0] + 2:]
+    ruff = [i for i, w in enumerate(words) if w.split("@")[0] == "ruff"]
+    sub = [j for j in range(ruff[0] + 1, len(words)) if not words[j].startswith("-")][:1] if ruff else []
+    if sub and words[sub[0]] == "check":  # behind any launcher, environment assignment or global option
+        after = words[sub[0] + 1:]  # with no folder named, ruff takes the root
         folders = after[after.index("--select") + 2:] if "--select" in after else []
         if not folders or not all(below_root(f) for f in folders):
             found.append("ruff without named folders")
@@ -68,6 +69,8 @@ class TheGateIsPathScoped(unittest.TestCase):
         for broken in ("uvx ruff@0.17.7 check --no-cache --isolated --select E9,F .",
                        'cd "$(dirname "$0")/.." && uvx ruff@0.17.7 check --select E9,F .',
                        "cd src; yamllint .",
+                       "uvx ruff@0.17.7 --isolated check --select E9,F",
+                       "uvx ruff@0.17.7 --isolated check --select E9,F .",
                        "uvx ruff@0.17.7 check --no-cache --isolated --select E9,F",
                        "uvx ruff@0.17.7 check --select E9,F src ./",
                        "uvx ruff@0.17.7 check --select E9,F nope",
