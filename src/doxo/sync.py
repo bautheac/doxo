@@ -58,7 +58,6 @@ import urllib.request
 from typing import NamedTuple
 
 from doxo import credentials, search_definition, shortlist
-from doxo.kept_rows import first_of, merged_ids
 from doxo.review import find
 from doxo.source_fetch import Redirects
 from doxo.work_identity import norm_doi, published
@@ -367,11 +366,11 @@ def plan(altero, d, name, overwrite=False):
         print("reusing collection", coll)
     have = collection_items(altero, coll) if coll else {}
 
-    merged = merged_ids(d)
-    followed = items_followed(have, combined, WorkIds.of(d))
+    ids = WorkIds.of(d)
+    followed = items_followed(have, combined, ids)
     changes, kept = [], []
     for lid, i in have.items():
-        rows = [by_id[lid]] if lid in by_id else [w for r, w in by_id.items() if first_of(merged, r) == lid]
+        rows = [by_id[lid]] if lid in by_id else [w for r, w in by_id.items() if ids.first(r) == lid]
         if not rows:
             print(f"unknown lit-id {lid}: item left as is")
         elif lid not in followed:
@@ -386,12 +385,12 @@ def plan(altero, d, name, overwrite=False):
                 if fields:
                     changes.append(Change(lid, i, data, fields))
 
-    in_library = {first_of(merged, lid): lid for lid in have}
+    in_library = {ids.first(lid): lid for lid in have}
     new = []
     for w, reason in targets:
-        other = in_library.get(first_of(merged, w["id"]))
+        other = in_library.get(ids.first(w["id"]))
         if other is None:
-            new.append(New(w, reason, first_of(merged, w["id"])))
+            new.append(New(w, reason, ids.first(w["id"])))
         elif w["id"] not in have:
             print(f"{w['id']} not added: the library holds it as {other}")
 
