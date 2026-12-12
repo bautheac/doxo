@@ -153,6 +153,6 @@ The stages share the modules in `src/doxo/`. `src/doxo/review.py` finds and read
 
 `bash scripts/check.sh` runs every offline check: the lockfile against `pyproject.toml`, the tests, the lint, and shellcheck over the repository scripts. CI runs it on each pull request.
 
-Enable the pre-commit hook once per clone with `git config core.hooksPath .githooks`. It scans staged content for credential values, then runs the checks on the staged tree. Its default path is this repository's own tooling, not something doxo reads.
+Enable the hooks once per clone with `git config core.hooksPath .githooks`. The pre-commit hook scans staged content for credential values, then runs the checks on the staged tree. Its default path is this repository's own tooling, not something doxo reads. The commit-msg hook rejects a `Co-authored-by` trailer: commits here name no co-author, human or agent.
 
 The files under `scripts/` are that tooling. No stage lives there: every stage is a `doxo` subcommand.
