@@ -681,8 +681,8 @@ class ExcludedUnderItsFirstId(Screened):
 
         self.assertEqual(list(self.items()), ["W0001"])
         item = self.items()["W0001"]
-        self.assertEqual((item["title"], item["extra"], [t["tag"] for t in item["tags"]]), (
-            "As published", "lit-id: W0001\nlit-status: inc I1",
+        self.assertEqual((item["title"], item["extra"].splitlines()[:2], [t["tag"] for t in item["tags"]]), (
+            "As published", ["lit-id: W0001", "lit-status: inc I1"],
             ["lit-search-2026-12-10", "needs-fulltext", "lit-search-2027-03-01"]))
         self.assertEqual([d["filename"] for d in self.library.items.values() if d.get("md5")], ["W0002.pdf"])
         self.assertIn("items synced 0", self.sync())

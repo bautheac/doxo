@@ -26,8 +26,8 @@ process, and nothing runs a stage as a file again. `tests/fixtures/search.toml` 
 fixture data, not documentation, and its comments keep the old script names as part of that data.
 
 A promise a stage makes about data it spares is checked where the stage and the README make it. `doxo sync`
-overwrites the library fields it manages, so the sentence that says an item is left untouched has to name
-the exclusion that makes it true: see SyncSparesOnlyWhatItSays.
+overwrites the library fields it manages only where a person has not changed them, so the sentence that says
+an item is left untouched has to name the exclusion that makes it true: see SyncSparesOnlyWhatItSays.
 """
 import os, pathlib, re, unittest
 
