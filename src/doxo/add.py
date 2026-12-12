@@ -60,12 +60,13 @@ def main(argv):
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
     credentials.stop_if_missing(*ASKS_WITH)
+    here = glob.escape(D)  # the folder of a Review comes from its config, so it is a path first
 
     meta = {}
-    for path in [f"{D}/works.jsonl", *sorted(glob.glob(f"{D}/snowball-*.jsonl")), f"{D}/hand.jsonl", f"{D}/expand.jsonl"]:
+    for path in [f"{D}/works.jsonl", *sorted(glob.glob(f"{here}/snowball-*.jsonl")), f"{D}/hand.jsonl", f"{D}/expand.jsonl"]:
         meta.update({r["id"]: r for r in map(json.loads, lines(path))})
 
-    snowball = sorted(os.path.basename(p) for p in glob.glob(f"{D}/screening-snowball-*.txt"))
+    snowball = sorted(os.path.basename(p) for p in glob.glob(f"{here}/screening-snowball-*.txt"))
     decisions = {}  # work id -> (decision, code, file)
     for name in ("screening_decisions.txt", *snowball, *LATER):
         for line in lines(f"{D}/{name}"):

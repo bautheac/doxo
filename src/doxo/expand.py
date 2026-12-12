@@ -85,8 +85,8 @@ def main(argv):
     MISSING_SEEDS = DEFINITION["semantic_scholar_seeds"]
     # The plain string of each query family, under the family's name up to its first "_".
     QUERIES = [(qid.split("_")[0], q["plain"]) for qid, q in DEFINITION["queries"].items()]
-    known = [json.loads(l) for p in sorted(glob.glob(f"{D}/*.jsonl")) if not p.endswith(("expand.jsonl", "included.jsonl"))
-             for l in open(p)]
+    known = [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(D)}/*.jsonl"))
+             if not p.endswith(("expand.jsonl", "included.jsonl")) for l in open(p)]
     included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
     merged = merged_ids(D)
     by_id = {w["id"]: w for w in known if "id" in w}

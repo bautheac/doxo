@@ -14,6 +14,8 @@ from fake_network import ENV, Response, offline, run_doxo, throwaway_review, wor
 
 NAME = "search-2026-12-10"
 PAPER = {"title": "A paper", "year": 2025, "doi": None, "arxiv": "2501.00001", "authors": ["Ada Lovelace"]}
+SNOWBALL = {"id": "S1-0001", "title": "Another paper entirely", "year": 2024, "doi": None,
+            "arxiv": "2501.00099", "authors": ["Ada Lovelace"]}
 
 # What the add stage wrote for a new Search at the base commit: the two
 # included works and the snowball candidate, the excluded one absent, in the order the screens named
@@ -184,6 +186,45 @@ class AFailedLookupStopsTheRun(unittest.TestCase):
         self.assertIn("included.jsonl not written", printed)
         for secret in ENV.values():
             self.assertNotIn(secret, printed)
+
+
+class SearchFolderPathIsReadAsAPath(unittest.TestCase):
+    """The stage globs the Search's snowball files, and the Search's folder comes from `doxo.toml`.
+
+    Same trap as `doxo dedupe`: since #14 the folder reaches the stage as an absolute path, and both of this
+    stage's globs -- `snowball-*.jsonl` for the metadata and `screening-snowball-*.txt` for the decisions --
+    interpolated it unescaped. A `[` in any folder above the Search made both globs answer nothing, so the
+    snowball work vanished from the Shortlist the stage writes; a `*` took the metadata of the folder beside
+    it in its place.
+    """
+
+    def test_a_searches_folder_with_brackets_adds_the_snowball_work_it_screened(self):
+        review = throwaway_review(self, NAME, searches="papers[2026]")
+        search = review.search(NAME)
+        write(search / "works.jsonl", [{"id": "W0001", **PAPER}])
+        write(search / "snowball-1.jsonl", [SNOWBALL])
+        (search / "screening_decisions.txt").write_text("0001 inc I1\n")
+        (search / "screening-snowball-1.txt").write_text("S1-0001 inc I2\n")
+
+        printed, code = run_doxo(["add", NAME], review.root, serve=offline)
+
+        self.assertEqual((code, printed), (0, "added 2\n"))
+        self.assertIn("S1-0001", (search / "included.jsonl").read_text())
+
+    def test_a_searches_folder_with_a_star_does_not_take_the_metadata_of_the_folder_beside_it(self):
+        review = throwaway_review(self, NAME, searches="papers*")
+        search = review.search(NAME)
+        write(search / "snowball-1.jsonl", [SNOWBALL])
+        (search / "screening_decisions.txt").write_text("S1-0001 inc I2\n")
+        beside = review.searches.parent / "papers2" / NAME
+        beside.mkdir(parents=True)
+        write(beside / "snowball-1.jsonl", [{**SNOWBALL, "title": "A paper from the folder beside it"}])
+
+        printed, code = run_doxo(["add", NAME], review.root, serve=offline)
+
+        self.assertEqual((code, printed), (0, "added 1\n"))
+        rows = [json.loads(l) for l in (search / "included.jsonl").read_text().splitlines()]
+        self.assertEqual([r["title"] for r in rows], [SNOWBALL["title"]])
 
 
 if __name__ == "__main__":

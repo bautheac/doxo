@@ -83,7 +83,7 @@ def main(argv):
     search_name.add_argument(parser)
     args = parser.parse_args(argv)
     D = find().search(args.search)
-    recs = [json.loads(l) for p in sorted(glob.glob(f"{D}/records*.jsonl")) for l in open(p)]
+    recs = [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(D)}/records*.jsonl")) for l in open(p)]
 
     for i, r in enumerate(recs):
         r["_k"], r["_at"] = keys(r), i
