@@ -5,7 +5,7 @@ review share one set of work IDs (docs/adr/0002), so reading a search means read
 `search-*` folders beside it too.
 
 Reading is all this module does. It never writes a file, and it never decides which row of a
-work speaks for it: that is `doxo kept_rows`.
+work speaks for it: that is `doxo work_ids`.
 `doxo check` does not use this (docs/adr/0001).
 """
 import glob

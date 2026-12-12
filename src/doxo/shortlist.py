@@ -236,10 +236,10 @@ def new_copy_path(search, wid):
 def copies(search, works=None):
     """{ID of a row of works (one_per_work if none are given): the PDF held of its work, under
     that ID or one merged with it, in this search or else another}."""
-    ids, held = WorkIds.of(search), {}
+    work_ids, held = WorkIds.of(search), {}
     folders = [search, *(s for s in searches(search) if s != search)]
     for w in one_per_work(search) if works is None else works:
-        pdf = next((p for p in (pdf_path(s, i) for s in folders for i in ids.ids_of(w["id"]))
+        pdf = next((p for p in (pdf_path(s, i) for s in folders for i in work_ids.ids_of(w["id"]))
                     if os.path.exists(p)), None)
         if pdf:
             held[w["id"]] = pdf

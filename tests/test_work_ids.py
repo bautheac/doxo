@@ -133,6 +133,7 @@ class RowsGivenDirectly(unittest.TestCase):
 
         self.assertEqual([r["id"] for r in kept], ["W0003", "W0001"])
 
+
 class AliasAmong(unittest.TestCase):
     """Which of the IDs a caller already holds is the one that speaks for the Work.
 

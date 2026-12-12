@@ -289,7 +289,7 @@ def collection_items(altero, coll):
     return have
 
 
-def items_followed(have, combined, ids):
+def items_followed(have, combined, work_ids):
     """{lit-id of each item to bring in line: the shortlist row it follows}. The rest are left
     as they are: unknown, excluded, or a second item of a work."""
     followed = {}
@@ -298,11 +298,11 @@ def items_followed(have, combined, ids):
             continue
         if w["id"] in combined.shared:
             # One item: under the speaking row's ID, else the first ID, else another of the work's.
-            first = ids.first(w["id"])
-            mine = [i for i in have if ids.first(i) == first and (i in combined.by_id or i == first)]
-            lid = ids.alias_among(mine, w["id"])
+            first = work_ids.first(w["id"])
+            mine = [i for i in have if work_ids.first(i) == first and (i in combined.by_id or i == first)]
+            lid = work_ids.alias_among(mine, w["id"])
         else:
-            first = ids.first(w["id"])
+            first = work_ids.first(w["id"])
             # A first ID that no Shortlist holds is still the lit-id of the item made for the work.
             lid = w["id"] if w["id"] in have else first if first not in combined.by_id and first in have else None
         if lid:
@@ -366,11 +366,11 @@ def plan(altero, d, name, overwrite=False):
         print("reusing collection", coll)
     have = collection_items(altero, coll) if coll else {}
 
-    ids = WorkIds.of(d)
-    followed = items_followed(have, combined, ids)
+    work_ids = WorkIds.of(d)
+    followed = items_followed(have, combined, work_ids)
     changes, kept = [], []
     for lid, i in have.items():
-        rows = [by_id[lid]] if lid in by_id else [w for r, w in by_id.items() if ids.first(r) == lid]
+        rows = [by_id[lid]] if lid in by_id else [w for r, w in by_id.items() if work_ids.first(r) == lid]
         if not rows:
             print(f"unknown lit-id {lid}: item left as is")
         elif lid not in followed:
@@ -385,12 +385,12 @@ def plan(altero, d, name, overwrite=False):
                 if fields:
                     changes.append(Change(lid, i, data, fields))
 
-    in_library = {ids.first(lid): lid for lid in have}
+    in_library = {work_ids.first(lid): lid for lid in have}
     new = []
     for w, reason in targets:
-        other = in_library.get(ids.first(w["id"]))
+        other = in_library.get(work_ids.first(w["id"]))
         if other is None:
-            new.append(New(w, reason, ids.first(w["id"])))
+            new.append(New(w, reason, work_ids.first(w["id"])))
         elif w["id"] not in have:
             print(f"{w['id']} not added: the library holds it as {other}")
 
