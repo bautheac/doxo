@@ -16,6 +16,7 @@ from doxo.kept_rows import RANK, clash, first_of, merged_ids
 from doxo.safe_write import jsonl, write_jsonl, write_text
 from doxo.search_files import rows_with_ids, searches
 from doxo.work_identity import arxiv_in_doi, norm_doi
+from doxo.work_ids import WorkIds
 
 # What a new row takes from the work's record, in the order the fields are written.
 FROM_RECORD = ("title", "year", "doi", "arxiv", "openalex", "venue", "authors", "abstract", "retracted")
@@ -242,12 +243,11 @@ def new_copy_path(search, wid):
 def copies(search, works=None):
     """{ID of a row of works (one_per_work if none are given): the PDF held of its work, under
     that ID or one merged with it, in this search or else another}."""
-    merged, held = merged_ids(search), {}
+    ids, held = WorkIds.of(search), {}
     folders = [search, *(s for s in searches(search) if s != search)]
     for w in one_per_work(search) if works is None else works:
-        first = first_of(merged, w["id"])
-        ids = [w["id"], first, *(i for i, into in merged.items() if into == first)]
-        pdf = next((p for p in (pdf_path(s, i) for s in folders for i in ids) if os.path.exists(p)), None)
+        pdf = next((p for p in (pdf_path(s, i) for s in folders for i in ids.ids_of(w["id"]))
+                    if os.path.exists(p)), None)
         if pdf:
             held[w["id"]] = pdf
     return held

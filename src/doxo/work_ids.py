@@ -38,3 +38,11 @@ class WorkIds:
     def first(self, wid):
         """The ID wid was merged into, through any chain, or wid itself."""
         return self.marks.get(wid, wid)
+
+    def ids_of(self, wid):
+        """Every ID that names wid's Work, in the order to try them: wid, its First ID, then the other
+        IDs of that Work in the order their marks were read, none of them twice. The order decides
+        which copy of a Work a caller finds, so it is the reading order of the marks, never a sort."""
+        first = self.first(wid)
+        every = (wid, first, *(i for i, end in self.marks.items() if end == first))
+        return list(dict.fromkeys(every))
