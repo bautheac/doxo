@@ -133,6 +133,53 @@ class RowsGivenDirectly(unittest.TestCase):
 
         self.assertEqual([r["id"] for r in kept], ["W0003", "W0001"])
 
+class AliasAmong(unittest.TestCase):
+    """Which of the IDs a caller already holds is the one that speaks for the Work.
+
+    `doxo bibliography` asks it of the entries made by hand: a hand entry is keyed by whatever ID was
+    written down, so an entry made under a merged ID serves the Work, and one of them must be chosen.
+    A dict is passed there and a list here, since either yields its IDs when iterated.
+    """
+
+    def test_the_id_asked_for_names_the_work_when_it_is_among_the_candidates(self):
+        ids = WorkIds({"W0003": "W0001", "W0002": "W0001"})
+
+        self.assertEqual(ids.alias_among({"W0003": "@book{W0003}", "W0002": "@book{W0002}"}, "W0003"), "W0003")
+
+    def test_an_unmarked_id_is_used_when_it_is_the_work_itself(self):
+        """W0001 carries no mark, so it names its own Work and is taken over the marked one beside it."""
+        ids = WorkIds({"W0003": "W0001"})
+
+        self.assertEqual(ids.alias_among(["W0003", "W0001"], "W0001"), "W0001")
+
+    def test_the_first_id_names_the_work_when_the_id_asked_for_is_a_merged_one(self):
+        """W0001 and W0003 were both merged into W0002, which is held but W0003 is not: among the IDs
+        that name the Work, the First ID is taken over W0001 even though W0001 is the lower string.
+        """
+        ids = WorkIds({"W0001": "W0002", "W0003": "W0002"})
+
+        self.assertEqual(ids.alias_among(["W0001", "W0002"], "W0003"), "W0002")
+
+    def test_the_lowest_of_the_ids_names_the_work_when_neither_of_those_is_held(self):
+        """Neither W0001 nor W0009 is the Work's own ID: of the two that name it, the lower speaks, not
+        the one held first."""
+        ids = WorkIds({"W0009": "W0003", "W0001": "W0003"})
+
+        self.assertEqual(ids.alias_among(["W0009", "W0001"], "W0003"), "W0001")
+
+    def test_an_id_of_another_work_is_excluded_even_as_the_lower_string(self):
+        """W0002 names its own Work, so W0003 and W0005 answer for W0009's Work and W0002 is not chosen."""
+        ids = WorkIds({"W0003": "W0009", "W0005": "W0009"})
+
+        self.assertEqual(ids.alias_among(["W0002", "W0005", "W0003"], "W0009"), "W0003")
+
+    def test_nothing_names_the_work(self):
+        """Every ID held names some other Work, and an empty set of them answers the same way."""
+        ids = WorkIds({"W0003": "W0001", "W0006": "W0005"})
+
+        self.assertIsNone(ids.alias_among(["W0003", "W0006"], "W0002"))
+        self.assertIsNone(ids.alias_among([], "W0002"))
+
 
 class EveryIdOfTheWork(unittest.TestCase):
     """ids_of(wid) answers with every ID that names the Work of wid, in the order to try them."""

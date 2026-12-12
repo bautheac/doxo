@@ -56,3 +56,10 @@ class WorkIds:
         first = self.first(wid)
         every = (wid, first, *(i for i, end in self.marks.items() if end == first))
         return list(dict.fromkeys(every))
+
+    def alias_among(self, candidates, wid):
+        """Among `candidates`, the ID that names wid's Work: wid, else its First ID, else the lowest of
+        them. None when none of them names it."""
+        first = self.first(wid)
+        return min((i for i in candidates if self.first(i) == first),
+                   key=lambda i: (i != wid, i != first, i), default=None)
