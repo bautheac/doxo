@@ -1,8 +1,8 @@
 """The files a search holds its works in, and how to read them.
 
 A search writes one file of works per stage, in the order of STAGE_FILES. The searches of a
-review share one set of work IDs (docs/adr/0002), so reading a search means reading the
-`search-*` folders beside it too.
+review share one set of work IDs (docs/adr/0002), so reading a search means reading the other
+Searches in the same searches folder too: which folders those are is `doxo search_name`'s rule.
 
 Reading is all this module does. It never writes a file, and it never decides which row of a
 work speaks for it: that is `doxo work_ids`.
@@ -11,14 +11,23 @@ work speaks for it: that is `doxo work_ids`.
 import glob
 import json
 import os
+import pathlib
+
+from doxo import search_name
 
 
 def searches(search):
-    """This search folder and the search-* folders beside it, in order of their names."""
+    """This **Search** and the Searches beside it in the same searches folder, in order of their names.
+
+    Which folders are Searches is `doxo search_name`'s rule, the one a stage uses to find the folder a
+    name says, so a stage never reads a folder no command will agree to name (bautheac/doxo#113). The
+    given Search comes back as it was passed, because `doxo kept_rows` and `doxo shortlist` take it out
+    of the list by comparing it with `==`, and a normalised copy of it never matches.
+    """
     here = os.path.abspath(search)
-    beside = glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "search-*", ""))
-    others = [p.rstrip(os.sep) for p in beside if p.rstrip(os.sep) != here]
-    return sorted([search, *others], key=lambda p: os.path.basename(os.path.abspath(p)))
+    parent, own = os.path.dirname(here), os.path.basename(here)
+    beside = [os.path.join(parent, name) for name in search_name.names(pathlib.Path(parent)) if name != own]
+    return sorted([search, *beside], key=lambda p: os.path.basename(os.path.abspath(p)))
 
 
 # The files of works in one search, in the order of the stages that write them.
