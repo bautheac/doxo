@@ -26,9 +26,24 @@ STAGE_FILES = ("works", "snowball-", "hand", "expand")
 
 
 def file_order(path):
-    """Sort key of a search's files, in the order of the stages that write them."""
+    """Sort key of a search's files, in the order of the stages that write them.
+
+    The round of a snowball file sorts by its number, so round 2 is read before round 10. The key
+    stays a pair of stage and text: `doxo kept_rows` compares it against the `(0, "")` it builds for
+    the earliest, so the number is padded inside the key with the whole name behind it: two names of
+    one round (`snowball-1`, `snowball-01`) keep two keys, and a round that is not a number sorts by
+    its name, after the numbered ones.
+    """
     name = os.path.basename(path)
-    return next((i for i, s in enumerate(STAGE_FILES) if name.startswith(s)), len(STAGE_FILES)), name
+    for stage, prefix in enumerate(STAGE_FILES):
+        if not name.startswith(prefix):
+            continue
+        if prefix == "snowball-":
+            number = name[len(prefix):].split(".", 1)[0]
+            if number.isdecimal():
+                return stage, f"{int(number):09d}{name}"
+        return stage, name
+    return len(STAGE_FILES), name
 
 
 def rows_with_ids(search):
