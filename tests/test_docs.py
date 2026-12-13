@@ -293,8 +293,10 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         command offers, not running a stage past it.
 
         `doxo.sync` and `doxo.library` are exempt, and only they: the library adapter seam (bautheac/doxo#105)
-        is what lets `plan()` and the pure decision functions beside it be tested without HTTP, so a test of
-        those reads the module the adapter was deepened for. Every other stage stays behind the command.
+        is what lets `plan()` and the pure decision functions beside it be tested without HTTP. The guard reads
+        the module on each import line and no further, so the exemption is at module width rather than name
+        width: a test that reaches for the effectful parts of `doxo.sync` is outside the seam by convention,
+        not by this check. Every other stage stays behind the command.
         """
         inside_the_adapter = ("doxo.cli", "doxo.sync", "doxo.library")
         for path in sorted((ROOT / "tests").glob("*.py")):
