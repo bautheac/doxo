@@ -1,5 +1,7 @@
 # The secret scan names no store, and says so when it did not run
 
+> **Superseded in part.** The third behaviour below, unset means notice and go on, was replaced: an unset `DOXO_SECRETS_FILE` now fails the hook with exit 2, and the message names both fixes, setting `DOXO_SECRETS_FILE` to an encrypted file of credentials or setting `DOXO_SKIP_SECRET_SCAN=1` to skip the scan on purpose. A deliberate skip prints `secret scan SKIPPED on purpose` and goes on. A notice that scrolls past let an unscanned commit through unnoticed; a stranger is stopped once, with the way out in the message. The scan still names no store of its own, and a set but missing file still fails with exit 2. The "Fail when no store is configured" option below was rejected then and is taken now, with the explicit skip as the bypass.
+
 The pre-commit hook scans staged content for credential values, and used to default to the path one machine keeps them at. On any other machine that path does not exist, so the hook would fail every commit, or scan nothing and look clean. The first punishes a stranger who did nothing wrong; the second is worse, because a clean line that scanned nothing is a false claim.
 
 The scan stays, because it is a useful gate for anyone who keeps credentials in an encrypted file. The store is named by `DOXO_SECRETS_FILE`, with no default. The hook behaves in three ways:
