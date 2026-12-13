@@ -156,7 +156,7 @@ The stages share the modules in `src/doxo/`. `src/doxo/review.py` finds and read
 
 ## Checks
 
-`bash scripts/check.sh` runs every offline check: the lockfile against `pyproject.toml`, the tests, the lint, and shellcheck over the repository scripts. CI runs it on each pull request.
+`bash scripts/check.sh` runs every offline check: the lockfile against `pyproject.toml`, the tests, a mutation check (`scripts/mutation_check.py`: delete one branch of sync's `change()` or `upload_for()` at a time, and the test that names it must fail), the lint, and shellcheck over the repository scripts. CI runs it on each pull request.
 
 `bash scripts/release-check.sh [tag]` stays out of that file because it asks GitHub, which every offline run should not have to survive. It checks the promise a pin rests on: the tag a research project names is readable from a machine holding no credentials for this repository, and it resolves to a commit `main` contains. CI runs it on each `v*` tag push; run it by hand before pushing a tag.
 

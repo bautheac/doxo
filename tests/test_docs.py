@@ -29,6 +29,7 @@ A promise a stage makes about data it spares is checked where the stage and the 
 overwrites the library fields it manages only where a person has not changed them, so the sentence that says
 an item is left untouched has to name the exclusion that makes it true: see SyncSparesOnlyWhatItSays.
 """
+import ast
 import os, pathlib, re, tempfile, unittest
 
 from fake_network import ENV, offline, run_doxo
@@ -75,28 +76,32 @@ KEPT_ITEM = re.compile(r"\bitems?\b.*\buntouched\b|\buntouched\b.*\bitems?\b", r
 EXCLUSION = re.compile(r"every search|no search|exclud", re.I)
 
 
-INSIDE_THE_ADAPTER = ("doxo.cli", "doxo.sync", "doxo.library")
-EFFECTFUL = {"doxo.sync": {"main", "send", "preview"}}
+# What a test may import from the modules beside the `doxo` command: None is every name, a set is the
+# names refused. A bare `import <module>` is refused for every module but `doxo.cli`, since it hides
+# which names the test reaches.
+ADAPTER_SEAM = {"doxo.cli": None, "doxo.library": None,
+                "doxo.sync": {"main", "send", "preview"}}
 
 
-def refused_import(line):
-    """Why this line of a test reaches past the `doxo` command into a stage module, or None.
+def refused_imports(source):
+    """Why each import in this test source reaches past the `doxo` command into a stage module.
 
-    `doxo.cli`, `doxo.sync` and `doxo.library` may be imported by name; of those, the effectful names
-    of `doxo.sync` and the bare `import` form (which hides attribute access) are refused."""
-    named = re.match(r"\s*(from|import)\s+(doxo(?:\.\w+)*)(.*)", line)
-    if not named:
-        return None
-    form, module, rest = named.groups()
-    if module not in INSIDE_THE_ADAPTER:
-        return f"imports {module}"
-    if module == "doxo.cli":
-        return None
-    if form == "import":
-        return f"`import {module}` hides which names the test reaches"
-    names = set(re.findall(r"\w+", rest.replace("import", "", 1)))
-    bad = names & EFFECTFUL.get(module, set())
-    return f"imports {', '.join(sorted(bad))} from {module}" if bad else None
+    Read from the syntax tree, so a parenthesised list, a star, and `import os, doxo.sync` are seen as
+    plainly as a one-line import."""
+    why = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("doxo") and alias.name != "doxo.cli":
+                    why.append(f"imports {alias.name} whole")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").startswith("doxo"):
+            allowed = ADAPTER_SEAM.get(node.module, ())
+            names = {a.name for a in node.names}
+            if allowed == ():
+                why.append(f"imports {', '.join(sorted(names))} from {node.module}")
+            elif allowed and ("*" in names or names & allowed):
+                why.append(f"imports {', '.join(sorted(names & allowed or names))} from {node.module}")
+    return why
 
 
 def sentences(text):
@@ -325,24 +330,23 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         for path in sorted((ROOT / "tests").glob("*.py")):
             if path == OWN:  # this file names the modules it forbids, so it has to spell them out
                 continue
-            for line in path.read_text().splitlines():
-                why = refused_import(line)
-                if why:
-                    self.fail(f"{path.name}: {why}: run the stage with run_doxo instead")
+            for why in refused_imports(path.read_text()):
+                self.fail(f"{path.name}: {why}: run the stage with run_doxo instead")
 
     def test_the_import_guard_refuses_what_reaches_past_the_seam(self):
         refused = ("from doxo.sync import send", "from doxo.sync import KeptField, main",
-                   "from doxo.sync import (preview,", "import doxo.sync", "import doxo.library as lib",
-                   "from doxo.review import find", "from doxo import sync", "    import doxo.check")
+                   "from doxo.sync import (\n    KeptField,\n    preview,\n)", "from doxo.sync import *",
+                   "import doxo.sync", "import os, doxo.sync", "import doxo.library as lib",
+                   "from doxo.review import find", "from doxo import sync", "def f():\n    import doxo.check")
         allowed = ("from doxo.sync import KeptField, change, fingerprint, recorded, to_item",
                    "from doxo.library import MARKER", "from doxo.cli import STAGES", "import doxo.cli",
                    "import unittest")
-        for line in refused:
-            with self.subTest(line=line):
-                self.assertTrue(refused_import(line))
-        for line in allowed:
-            with self.subTest(line=line):
-                self.assertIsNone(refused_import(line))
+        for source in refused:
+            with self.subTest(source=source):
+                self.assertTrue(refused_imports(source))
+        for source in allowed:
+            with self.subTest(source=source):
+                self.assertEqual(refused_imports(source), [])
 
     def test_the_scripts_folder_holds_only_this_repository_s_tooling(self):
         """The stages left the scripts folder for good. What is there now is this repository's own tooling,
