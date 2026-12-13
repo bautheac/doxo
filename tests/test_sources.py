@@ -1,0 +1,69 @@
+"""`doxo.sources.semantic_scholar`: the base URL and the key of Semantic Scholar, in one place.
+
+It is a module the stages share, so these tests call it as a stage does, over the faked network.
+"""
+import importlib, os, unittest
+
+from fake_network import Response, faked
+
+sources = importlib.import_module("doxo.sources")
+source_fetch = importlib.import_module("doxo.source_fetch")
+
+
+def ask(*args, key=None, **kwargs):
+    """The request the call made, and what it returned. key=None leaves the variable unset."""
+    seen = []
+
+    def serve(request):
+        seen.append(request)
+        return Response({"paperId": "p1"})
+
+    with faked(serve):
+        os.environ.pop("semantic_scholar_api_key", None)
+        if key is not None:
+            os.environ["semantic_scholar_api_key"] = key
+        answer = sources.semantic_scholar(*args, **kwargs)
+    return seen[0], answer
+
+
+def header(request, name):
+    return {k.lower(): v for k, v in request.headers.items()}.get(name)
+
+
+class SemanticScholar(unittest.TestCase):
+    def test_the_request_goes_to_the_host_with_the_path_and_params(self):
+        request, answer = ask("graph/v1/paper/DOI:10.1/x", params={"fields": "externalIds"})
+
+        self.assertEqual(request.url, "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1/x")
+        self.assertEqual(request.params, {"fields": "externalIds"})
+        self.assertEqual(answer.json(), {"paperId": "p1"})
+
+    def test_a_key_that_is_set_goes_in_the_header(self):
+        request, _ = ask("graph/v1/paper/x", key="K")
+
+        self.assertEqual(header(request, "x-api-key"), "K")
+
+    def test_a_key_that_is_unset_or_empty_sends_no_header(self):
+        for key in (None, ""):
+            with self.subTest(key=key):
+                request, _ = ask("graph/v1/paper/x", key=key)
+                self.assertIsNone(header(request, "x-api-key"))
+
+    def test_the_body_and_other_headers_pass_through(self):
+        request, _ = ask("graph/v1/paper/batch", headers={"X-Other": "1"}, body={"ids": ["a"]})
+
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(request.body, b'{"ids": ["a"]}')
+        self.assertEqual(header(request, "x-other"), "1")
+
+    def test_require_turns_a_404_into_failed(self):
+        with faked(lambda r: Response("", status=404)), self.assertRaises(source_fetch.Failed):
+            sources.semantic_scholar("graph/v1/paper/x", request=source_fetch.require)
+
+    def test_fetch_answers_a_404_with_none(self):
+        with faked(lambda r: Response("", status=404)):
+            self.assertIsNone(sources.semantic_scholar("graph/v1/paper/x"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
 
 A row with a DOI and no arXiv ID, or the reverse, is not found in another file of its Search by
 a key it does not carry (`Kept.link_to_other_files`). Semantic Scholar knows both for a paper it
-holds. It answers a DOI or an arXiv ID alike, and needs no key: semantic_scholar_api_key is sent
+holds. It answers a DOI or an arXiv ID alike, and needs no key: `doxo.sources` sends its key
 where it is set, since the shared anonymous pool often answers 429. A paper it does not hold is no
 answer, and a request that still fails after retries stops the stage before it writes.
 
@@ -16,7 +16,8 @@ import json
 import os
 
 from doxo.kept_rows import sure_keys
-from doxo.source_fetch import fetch, in_path, stop_unwritten
+from doxo.source_fetch import in_path, stop_unwritten
+from doxo.sources import semantic_scholar
 
 FLAG = "--retry-not-held"
 
@@ -62,10 +63,8 @@ def of(key, written):
     stage leaves unwritten if the request fails."""
     kind, value = key.split(":", 1)
     ident = f"{'ARXIV' if kind == 'arxiv' else 'DOI'}:{value}"
-    token = os.environ.get("semantic_scholar_api_key")
     with stop_unwritten(written):
-        answer = fetch(f"https://api.semanticscholar.org/graph/v1/paper/{in_path(ident)}",
-                       params={"fields": "externalIds"}, headers={"x-api-key": token} if token else None)
+        answer = semantic_scholar(f"graph/v1/paper/{in_path(ident)}", params={"fields": "externalIds"})
         found = answer and answer.json()
     if not found:
         return []
