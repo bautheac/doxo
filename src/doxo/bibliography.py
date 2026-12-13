@@ -18,10 +18,10 @@ before any request when that variable is missing.
 """
 import argparse, html, os, re, sys
 
-from doxo import credentials, search_definition, shortlist
+from doxo import credentials, search_definition, shortlist, sources
 from doxo.review import find
 from doxo.safe_write import write_text
-from doxo.source_fetch import Failed, fetch, in_path, stop_unwritten
+from doxo.source_fetch import Failed, in_path, stop_unwritten
 from doxo.work_identity import arxiv_in_doi
 from doxo.work_ids import WorkIds
 
@@ -89,8 +89,7 @@ def entry_for(w, manual, work_ids, out):
     bib = None
     if doi:
         with stop_unwritten(out, on=w["id"]):
-            r = fetch(f"https://api.crossref.org/works/{in_path(doi)}/transform/application/x-bibtex",
-                      params={"mailto": os.environ["crossref_mailto"]})
+            r = sources.crossref(f"works/{in_path(doi)}/transform/application/x-bibtex")
             if r:
                 bib = r.text.strip()
                 if not bib.startswith("@"):

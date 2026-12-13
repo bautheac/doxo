@@ -13,7 +13,7 @@ PACKAGE = ROOT / "src/doxo"
 
 # The modules the stages share, under the name the package gives each.
 SHARED = ("source_fetch", "shortlist", "work_identity", "kept_rows", "search_files", "safe_write",
-          "open_copy", "pdf_identity", "search_definition", "work_ids")
+          "open_copy", "pdf_identity", "search_definition", "work_ids", "sources")
 
 
 def stage_modules():

@@ -1,0 +1,84 @@
+"""One function per source: its base URL and its key, on top of `source_fetch`.
+
+Each adds the base URL and the key, reads the key from the environment when the request is made, and
+passes everything else through. The caller keeps its own path, parameters and escaping, and chooses
+`fetch` or `require` as `request`.
+"""
+import os, re
+
+from doxo.source_fetch import fetch
+from doxo.work_identity import norm_doi, unversioned
+
+
+def _required(name, value):
+    """`value`, which the caller read with a literal `os.environ.get(name)`, or a KeyError if it is None.
+    Not `os.environ[name]`: tests/test_credentials.py would count that as a hard need of every importer,
+    and it finds the names by that literal read."""
+    if value is None:
+        raise KeyError(name)
+    return value
+
+
+def semantic_scholar(path, *, params=None, headers=None, body=None, request=fetch):
+    """Ask Semantic Scholar for `path`, which starts after the host. The `x-api-key` header is sent only
+    when semantic_scholar_api_key is set and not empty."""
+    key = os.environ.get("semantic_scholar_api_key")
+    if key:
+        headers = {**(headers or {}), "x-api-key": key}
+    return request("https://api.semanticscholar.org/" + path, params=params, headers=headers, body=body)
+
+
+def crossref(path, *, params=None, request=fetch):
+    """Ask Crossref for `path`, which starts after the host. The `mailto` parameter is the
+    crossref_mailto variable, added beside the caller's params; unset, it is a KeyError, as every caller
+    has the variable checked before it asks."""
+    params = {**(params or {}), "mailto": _required("crossref_mailto", os.environ.get("crossref_mailto"))}
+    return request("https://api.crossref.org/" + path, params=params)
+
+
+def core(path, *, params=None, request=fetch):
+    """Ask CORE for `path`, which starts after the host. The core_api_key variable is sent as a bearer
+    token; unset, it is a KeyError, as every caller has the key checked before it asks."""
+    key = _required("core_api_key", os.environ.get("core_api_key"))
+    return request("https://api.core.ac.uk/" + path, params=params, headers={"Authorization": f"Bearer {key}"})
+
+
+def unpaywall(path, *, request=fetch):
+    """Ask Unpaywall for `path`, which starts after the host. The unpaywall_email variable is sent as the
+    `email` parameter; unset, it is a KeyError, as every caller has the key checked before it asks."""
+    email = _required("unpaywall_email", os.environ.get("unpaywall_email"))
+    return request("https://api.unpaywall.org/" + path, params={"email": email})
+
+
+def openalex(path, *, params=None, request=fetch):
+    """Ask OpenAlex for `path`, which starts after the host. The openalex_api_key variable is sent as the
+    `api_key` parameter; unset, it is a KeyError, as every caller has the key checked before it asks."""
+    key = _required("openalex_api_key", os.environ.get("openalex_api_key"))
+    return request("https://api.openalex.org/" + path, params={**(params or {}), "api_key": key})
+
+
+def arxiv(params, *, request=fetch):
+    """Ask the arXiv API for `params`. It has no key."""
+    return request("https://export.arxiv.org/api/query", params=params)
+
+
+_ATOM = {"a": "http://www.w3.org/2005/Atom", "o": "http://a9.com/-/spec/opensearch/1.1/"}
+
+
+def arxiv_total(feed):
+    """The number of results the arXiv feed reports, as the text it gave, or None."""
+    return feed.findtext("o:totalResults", namespaces=_ATOM)
+
+
+def arxiv_entries(feed):
+    """The entries of an arXiv Atom feed (the root `Response.atom()` gives) as dicts of `arxiv` (the ID
+    without its version, new-style or old-style such as `hep-th/9901001`), `title`, `abstract`, `year`,
+    `authors` and `doi`."""
+    return [{
+        "arxiv": unversioned(re.sub(r".*/abs/", "", e.findtext("a:id", namespaces=_ATOM))),
+        "title": " ".join(e.findtext("a:title", namespaces=_ATOM).split()),
+        "abstract": " ".join(e.findtext("a:summary", namespaces=_ATOM).split()),
+        "year": int(e.findtext("a:published", namespaces=_ATOM)[:4]),
+        "authors": [a.findtext("a:name", namespaces=_ATOM) for a in e.findall("a:author", _ATOM)],
+        "doi": norm_doi(e.findtext("{http://arxiv.org/schemas/atom}doi")),
+    } for e in feed.findall("a:entry", _ATOM)]

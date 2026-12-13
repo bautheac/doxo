@@ -2,9 +2,8 @@
 
 Shared by the add and access stages.
 """
-import os
-
-from doxo.source_fetch import Failed, fetch, in_path
+from doxo import sources
+from doxo.source_fetch import Failed, in_path
 from doxo.work_identity import arxiv_in_doi, norm, norm_doi
 
 
@@ -16,15 +15,14 @@ def look_up(w):
     if w.get("arxiv"):
         route, url = "arXiv", f"https://arxiv.org/abs/{w['arxiv']}"
     elif w.get("doi"):
-        r = fetch(f"https://api.unpaywall.org/v2/{in_path(w['doi'])}", params={"email": os.environ["unpaywall_email"]})
+        r = sources.unpaywall(f"v2/{in_path(w['doi'])}")
         loc = r and r.json().get("best_oa_location")
         if loc:
             route, url = f"Unpaywall ({loc.get('host_type')})", loc.get("url_for_pdf") or loc.get("url")
             if "arxiv.org" in (url or ""):
                 route = "arXiv (via Unpaywall)"
     if route == "none found" and w.get("title"):
-        r = fetch("https://api.core.ac.uk/v3/search/works/", params={"q": f'title:"{w["title"][:200]}"', "limit": 1},
-                  headers={"Authorization": f"Bearer {os.environ['core_api_key']}"})
+        r = sources.core("v3/search/works/", params={"q": f'title:"{w["title"][:200]}"', "limit": 1})
         if r is None:  # a search with no hits still answers, so this is a fault
             raise Failed("CORE", 404)
         hits = r.json().get("results")

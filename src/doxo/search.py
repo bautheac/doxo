@@ -15,9 +15,9 @@ source:query rerun asks one source, so it needs that source's key alone, and arX
 A query that still fails after retries, on any page, has "failed:<status or error>"
 under http, and the run goes on. Its records, if any, are partial.
 """
-import argparse, json, os
+import argparse, json
 
-from doxo import credentials, search_definition, search_name
+from doxo import credentials, search_definition, search_name, sources
 from doxo.review import find
 from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
@@ -42,7 +42,7 @@ def inv_abstract(inv):
 
 def openalex(q, from_year):
     flt = f"from_publication_date:{from_year}-01-01"
-    params = {"per-page": PER_QUERY, "api_key": os.environ["openalex_api_key"]}
+    params = {"per-page": PER_QUERY}
     if q.startswith("title:"):
         # A title filter has no relevance ranking, so keep every hit (up to 400).
         params.update({"filter": f"{flt},title.search:{q[6:]}", "per-page": 200})
@@ -53,7 +53,7 @@ def openalex(q, from_year):
     code, total, results = 200, None, []
     try:
         for page in pages:
-            j = require("https://api.openalex.org/works", params={**params, **page}).json()
+            j = sources.openalex("works", params={**params, **page}, request=require).json()
             results += j["results"]
             total = j["meta"]["count"]
     except Failed as e:  # keep the pages that did answer, under a "failed" row
@@ -74,10 +74,10 @@ def openalex(q, from_year):
 
 
 def s2(q, from_year):
-    j = require("https://api.semanticscholar.org/graph/v1/paper/search", params={
+    j = sources.semantic_scholar("graph/v1/paper/search", request=require, params={
         "query": q, "limit": PER_QUERY, "year": f"{from_year}-",
         "fields": "title,year,externalIds,venue,authors,abstract,citationCount,publicationTypes",
-    }, headers={"x-api-key": os.environ.get("semantic_scholar_api_key", "")}).json()
+    }).json()
     total = j["total"]
     recs = []
     for p in j.get("data", []):  # left out when there are no hits
@@ -92,9 +92,9 @@ def s2(q, from_year):
 
 
 def core(q, from_year):
-    j = require("https://api.core.ac.uk/v3/search/works/", params={
+    j = sources.core("v3/search/works/", params={
         "q": f"({q}) AND yearPublished>={from_year}", "limit": PER_QUERY,
-    }, headers={"Authorization": f"Bearer {os.environ['core_api_key']}"}).json()
+    }, request=require).json()
     recs = []
     for w in j["results"]:
         ids = {i.get("type"): i.get("identifier") for i in (w.get("identifiers") or []) if isinstance(i, dict)}
@@ -109,25 +109,12 @@ def core(q, from_year):
 
 
 def arxiv(q, from_year):
-    root = require("https://export.arxiv.org/api/query", params={
-        "search_query": q, "max_results": PER_QUERY, "sortBy": "relevance",
-    }).atom()
-    ns = {"a": "http://www.w3.org/2005/Atom", "o": "http://a9.com/-/spec/opensearch/1.1/"}
-    total = root.findtext("o:totalResults", namespaces=ns)
-    recs = []
-    for e in root.findall("a:entry", ns):
-        aid = arxiv_from(e.findtext("a:id", namespaces=ns))
-        year = int(e.findtext("a:published", namespaces=ns)[:4])
-        if year < from_year:
-            continue
-        doi = e.find("{http://arxiv.org/schemas/atom}doi")
-        recs.append(dict(
-            title=" ".join(e.findtext("a:title", namespaces=ns).split()), year=year,
-            doi=norm_doi(doi.text if doi is not None else None), arxiv=aid, venue="arXiv", type="preprint",
-            authors=[a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)],
-            abstract=" ".join(e.findtext("a:summary", namespaces=ns).split()), cited_by=None,
-        ))
-    return 200, total, recs
+    feed = sources.arxiv({"search_query": q, "max_results": PER_QUERY, "sortBy": "relevance"}, request=require).atom()
+    recs = [dict(
+        title=e["title"], year=e["year"], doi=e["doi"], arxiv=e["arxiv"], venue="arXiv", type="preprint",
+        authors=e["authors"], abstract=e["abstract"], cited_by=None,
+    ) for e in sources.arxiv_entries(feed) if e["year"] >= from_year]
+    return 200, sources.arxiv_total(feed), recs
 
 
 SOURCES = {"openalex": (openalex, 0), "semanticscholar": (s2, 1), "core": (core, 0), "arxiv": (arxiv, 2)}
