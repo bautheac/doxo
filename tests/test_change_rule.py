@@ -110,6 +110,49 @@ class ChangeRule(unittest.TestCase):
     def test_an_item_in_line_with_the_row_and_nobody_s_correction_is_no_change(self):
         self.assertIsNone(change(held(row()), row(), [TAG, REASON]))
 
+    def test_a_field_already_equal_to_the_row_is_recorded_so_a_later_correction_is_kept(self):
+        data, fields, kept = change(never_recorded(), row(abstract="About the paper."), [TAG])
+
+        self.assertEqual(kept, [])
+        self.assertEqual(recorded(data["extra"])["title"], fingerprint("Title of W0001"))
+
+    def test_the_authors_follow_the_row_and_the_editors_the_item_holds_stay(self):
+        item = held(row())
+        item["data"]["creators"].append({"creatorType": "editor", "name": "Grace Hopper"})
+
+        data, fields, kept = change(item, row(authors=["Ada Lovelace", "Alan Turing"]), [TAG])
+
+        self.assertEqual([(c["creatorType"], c["name"]) for c in data["creators"]],
+                         [("author", "Ada Lovelace"), ("author", "Alan Turing"), ("editor", "Grace Hopper")])
+        self.assertEqual(fields, ["creators", "extra"])
+
+    def test_the_venue_follows_the_row_in_the_field_its_item_type_names(self):
+        data, fields, kept = change(held(row()), row(venue="Another Journal"), [TAG])
+
+        self.assertEqual(data["publicationTitle"], "Another Journal")
+        self.assertEqual(fields, ["extra", "publicationTitle"])
+
+    def test_a_row_with_no_venue_empties_the_venue_field_of_the_item(self):
+        data, fields, kept = change(held(row()), row(venue=""), [TAG])
+
+        self.assertNotIn("publicationTitle", data)
+        self.assertEqual(fields, ["extra", "publicationTitle"])
+
+    def test_a_new_item_type_moves_the_venue_to_the_field_of_the_type_it_becomes(self):
+        data, fields, kept = change(held(row()), row(venue="Proceedings of Test"), [TAG])
+
+        self.assertEqual(data["itemType"], "conferencePaper")
+        self.assertEqual(data["proceedingsTitle"], "Proceedings of Test")
+        self.assertNotIn("publicationTitle", data)
+
+    def test_a_line_of_extra_the_stage_does_not_own_stays(self):
+        item = held(row(title="First title"))
+        item["data"]["extra"] += "\nmy own note"
+
+        data, fields, kept = change(item, row(title="Newer title"), [TAG])
+
+        self.assertIn("my own note", data["extra"].splitlines())
+
     def test_tags_the_item_lacks_are_added_and_none_it_holds_is_removed(self):
         item = held(row())
         item["data"]["tags"].append({"tag": "hand-made"})
