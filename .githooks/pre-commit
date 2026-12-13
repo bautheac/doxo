@@ -2,12 +2,17 @@
 # Scan staged content for credential values, then run scripts/check.sh on the staged tree.
 # Enable once per clone: git config core.hooksPath .githooks
 # The credential store is yours to name: set DOXO_SECRETS_FILE to a sops-encrypted file of NAME: value lines
-# (ADR 0004). Unset, the scan is skipped with a notice, never passed.
+# (ADR 0004). Unset, the hook fails: set DOXO_SKIP_SECRET_SCAN=1 to skip the scan on purpose.
 set -euo pipefail
 
 secrets_file=${DOXO_SECRETS_FILE:-}
 if [ -z "$secrets_file" ]; then
-  echo "secret scan NOT RUN: DOXO_SECRETS_FILE is not set, so staged content was not checked for credential values." >&2
+  if [ "${DOXO_SKIP_SECRET_SCAN:-}" = 1 ]; then
+    echo "secret scan SKIPPED on purpose: DOXO_SKIP_SECRET_SCAN=1, so staged content was not checked for credential values." >&2
+  else
+    echo "secret scan cannot run: DOXO_SECRETS_FILE is not set. Either set DOXO_SECRETS_FILE to a sops-encrypted file of NAME: value lines, or set DOXO_SKIP_SECRET_SCAN=1 to skip the scan deliberately." >&2
+    exit 2
+  fi
 elif [ ! -f "$secrets_file" ]; then
   echo "secret scan cannot run: DOXO_SECRETS_FILE names '$secrets_file', which is not a file." >&2
   exit 2
