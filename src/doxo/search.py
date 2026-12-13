@@ -15,7 +15,7 @@ source:query rerun asks one source, so it needs that source's key alone, and arX
 A query that still fails after retries, on any page, has "failed:<status or error>"
 under http, and the run goes on. Its records, if any, are partial.
 """
-import argparse, json, os
+import argparse, json
 
 from doxo import credentials, search_definition, search_name, sources
 from doxo.review import find
@@ -93,9 +93,9 @@ def s2(q, from_year):
 
 
 def core(q, from_year):
-    j = require("https://api.core.ac.uk/v3/search/works/", params={
+    j = sources.core("v3/search/works/", params={
         "q": f"({q}) AND yearPublished>={from_year}", "limit": PER_QUERY,
-    }, headers={"Authorization": f"Bearer {os.environ['core_api_key']}"}).json()
+    }, request=require).json()
     recs = []
     for w in j["results"]:
         ids = {i.get("type"): i.get("identifier") for i in (w.get("identifiers") or []) if isinstance(i, dict)}

@@ -86,6 +86,48 @@ class Crossref(unittest.TestCase):
         self.assertEqual([r.params["mailto"] for r in seen], ["first@example.org", "second@example.org"])
 
 
+def ask_with(call, variable, value, path, **kwargs):
+    seen = []
+
+    def serve(request):
+        seen.append(request)
+        return Response({"results": []})
+
+    with faked(serve):
+        os.environ[variable] = value
+        call(path, **kwargs)
+    return seen[0]
+
+
+class Core(unittest.TestCase):
+    def test_the_request_goes_to_the_host_with_the_key_as_a_bearer_header(self):
+        request = ask_with(sources.core, "core_api_key", "K", "v3/search/works/", params={"q": "x"})
+
+        self.assertEqual(request.url, "https://api.core.ac.uk/v3/search/works/")
+        self.assertEqual(request.params, {"q": "x"})
+        self.assertEqual(header(request, "authorization"), "Bearer K")
+        self.assertNotIn("K", request.url)
+
+    def test_require_turns_a_404_into_failed(self):
+        os.environ["core_api_key"] = "K"
+        with faked(lambda r: Response("", status=404)), self.assertRaises(source_fetch.Failed):
+            sources.core("v3/search/works/", request=source_fetch.require)
+
+
+class Unpaywall(unittest.TestCase):
+    def test_the_request_goes_to_the_host_with_the_email_as_a_parameter(self):
+        request = ask_with(sources.unpaywall, "unpaywall_email", "me@x.org", "v2/10.1%2Fx")
+
+        self.assertEqual(request.url, "https://api.unpaywall.org/v2/10.1%2Fx")
+        self.assertEqual(request.params, {"email": "me@x.org"})
+        self.assertIsNone(header(request, "authorization"))
+
+    def test_fetch_answers_a_404_with_none(self):
+        os.environ["unpaywall_email"] = "me@x.org"
+        with faked(lambda r: Response("", status=404)):
+            self.assertIsNone(sources.unpaywall("v2/x"))
+
+
 class OpenAlex(unittest.TestCase):
     def ask(self, *args, **kwargs):
         seen = []
