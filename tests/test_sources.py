@@ -107,5 +107,36 @@ class Unpaywall(unittest.TestCase):
             self.assertIsNone(sources.unpaywall("v2/x"))
 
 
+class OpenAlex(unittest.TestCase):
+    def ask(self, *args, **kwargs):
+        seen = []
+
+        def serve(request):
+            seen.append(request)
+            return Response({"results": []})
+
+        with faked(serve):
+            os.environ["openalex_api_key"] = "k1"
+            answer = sources.openalex(*args, **kwargs)
+        return seen[0], answer
+
+    def test_the_key_goes_as_api_key_beside_the_callers_params_on_the_openalex_host(self):
+        request, answer = self.ask("works", params={"select": "id"})
+
+        self.assertEqual(request.url, "https://api.openalex.org/works")
+        self.assertEqual(request.params, {"select": "id", "api_key": "k1"})
+        self.assertEqual(answer.json(), {"results": []})
+
+    def test_no_params_still_sends_the_key(self):
+        request, _ = self.ask("works/W1")
+
+        self.assertEqual(request.params, {"api_key": "k1"})
+
+    def test_require_turns_a_404_into_failed(self):
+        os.environ["openalex_api_key"] = "k1"
+        with faked(lambda r: Response("", status=404)), self.assertRaises(source_fetch.Failed):
+            sources.openalex("works/W1", request=source_fetch.require)
+
+
 if __name__ == "__main__":
     unittest.main()
