@@ -347,7 +347,7 @@ def plan(library, d, name, overwrite=False):
         case, key = upload_for(library.pdf_attachments(i["key"]), pdf)
         if case == PDF_FOREIGN:
             print(f"{lid}: no PDF added, it has one this script did not make")
-        elif case != PDF_REGISTERED:
+        elif case in (PDF_NEW, PDF_RESUME):
             uploads.append(Upload(lid, i["key"], pdf, key))
     uploads += [Upload(lid, None, held[w["id"]], None) for w, _, lid in new if w["id"] in held]
 
