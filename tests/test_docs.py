@@ -79,7 +79,8 @@ EXCLUSION = re.compile(r"every search|no search|exclud", re.I)
 # What a test may import from the modules beside the `doxo` command: None is every name, a set is the
 # names refused. A bare `import <module>` is refused for every module but `doxo.cli`, since it hides
 # which names the test reaches.
-ADAPTER_SEAM = {"doxo.cli": None, "doxo.library": None,
+ADAPTER_SEAM = {"doxo.cli": None,
+                "doxo.library": {"raw", "every", "OPENER"},
                 "doxo.sync": {"main", "send", "preview"}}
 
 
@@ -336,10 +337,10 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
     def test_the_import_guard_refuses_what_reaches_past_the_seam(self):
         refused = ("from doxo.sync import send", "from doxo.sync import KeptField, main",
                    "from doxo.sync import (\n    KeptField,\n    preview,\n)", "from doxo.sync import *",
-                   "import doxo.sync", "import os, doxo.sync", "import doxo.library as lib",
+                   "from doxo.library import raw", "import doxo.sync", "import os, doxo.sync", "import doxo.library as lib",
                    "from doxo.review import find", "from doxo import sync", "def f():\n    import doxo.check")
         allowed = ("from doxo.sync import KeptField, change, fingerprint, recorded, to_item",
-                   "from doxo.library import MARKER", "from doxo.cli import STAGES", "import doxo.cli",
+                   "from doxo.library import MARKER, Library", "from doxo.cli import STAGES", "import doxo.cli",
                    "import unittest")
         for source in refused:
             with self.subTest(source=source):
