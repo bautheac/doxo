@@ -383,6 +383,27 @@ class Expand(unittest.TestCase):
         self.assertEqual({i: r["title"] for i, r in self.records().items()},
                          {"E-0001": "first", "E-0002": "second", "E-0003": "third", "E-0004": "fourth"})
 
+    def test_a_rerun_adds_no_row_for_a_work_only_the_records_hold(self):
+        """Twice over: what the **Records** taught the stage to suppress holds, so a rerun writes nothing.
+
+        `doxo dedupe` folds a group of records into one work row, which cannot carry every identifier of the
+        group, so a DOI can live in `records*.jsonl` alone. The stage asks `doxo dedupe` for it and unions that
+        answer with the one its own works rows give, both read through `Seen.of` (bautheac/doxo#138,
+        bautheac/doxo#140). Drop either union and the first run below writes a row, which is the failure this
+        test exists to catch: the Review would grow on every rerun of a stage that was promised not to.
+
+        Crossref answers with a title the record does not carry, so only its DOI can suppress the row. The
+        test therefore fails on a stage that stops asking the **Records**, not on one that stops reading titles.
+        """
+        write(self.dir / "records.jsonl", [record(7)])  # the DOI 10.1/7 lives in no works file
+
+        first = self.expand(("The same work, as Crossref spells its title", "10.1/7"))
+        second = self.expand(("The same work, as Crossref spells its title", "10.1/7"))
+
+        self.assertIn("added 0", first)
+        self.assertIn("added 0", second)
+        self.assertEqual(self.records(), {}, "a rerun of doxo expand wrote a row for a work the Records already held")
+
     def test_a_hand_repair_survives_and_the_differing_value_is_printed(self):
         self.expand(("A sufficiently long recorded title", "10.2139/1"))
         repaired = {**self.records()["E-0001"], "title": "The title as the author gives it", "abstract": "Short."}
