@@ -75,6 +75,30 @@ KEPT_ITEM = re.compile(r"\bitems?\b.*\buntouched\b|\buntouched\b.*\bitems?\b", r
 EXCLUSION = re.compile(r"every search|no search|exclud", re.I)
 
 
+INSIDE_THE_ADAPTER = ("doxo.cli", "doxo.sync", "doxo.library")
+EFFECTFUL = {"doxo.sync": {"main", "send", "preview"}}
+
+
+def refused_import(line):
+    """Why this line of a test reaches past the `doxo` command into a stage module, or None.
+
+    `doxo.cli`, `doxo.sync` and `doxo.library` may be imported by name; of those, the effectful names
+    of `doxo.sync` and the bare `import` form (which hides attribute access) are refused."""
+    named = re.match(r"\s*(from|import)\s+(doxo(?:\.\w+)*)(.*)", line)
+    if not named:
+        return None
+    form, module, rest = named.groups()
+    if module not in INSIDE_THE_ADAPTER:
+        return f"imports {module}"
+    if module == "doxo.cli":
+        return None
+    if form == "import":
+        return f"`import {module}` hides which names the test reaches"
+    names = set(re.findall(r"\w+", rest.replace("import", "", 1)))
+    bad = names & EFFECTFUL.get(module, set())
+    return f"imports {', '.join(sorted(bad))} from {module}" if bad else None
+
+
 def sentences(text):
     """The text, cut into its sentences. Docs and docstrings wrap, so a sentence is read back flat.
 
@@ -292,27 +316,39 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         import `doxo.cli` for the stage list (tests/test_shared_modules.py does), which is reading what the
         command offers, not running a stage past it.
 
-        `doxo.sync` and `doxo.library` are exempt, and only they: the library adapter seam (bautheac/doxo#105)
-        is what lets `plan()` and the pure decision functions beside it be tested without HTTP. The guard reads
-        the module on each import line and no further, so the exemption is at module width rather than name
-        width: a test that reaches for the effectful parts of `doxo.sync` is outside the seam by convention,
-        not by this check. Every other stage stays behind the command.
+        `doxo.sync` and `doxo.library` are exempt for their pure names only: the library adapter seam
+        (bautheac/doxo#105) is what lets `plan()` and the decision functions beside it be tested without
+        HTTP. A test that needs the real write path uses `run_doxo` with `fake_network`. So `main`, `send`
+        and `preview` of `doxo.sync` are refused by name, and so is a bare `import doxo.sync`, after which
+        `doxo.sync.send(...)` would be invisible to a line match. Every other stage stays behind the command.
         """
-        inside_the_adapter = ("doxo.cli", "doxo.sync", "doxo.library")
         for path in sorted((ROOT / "tests").glob("*.py")):
             if path == OWN:  # this file names the modules it forbids, so it has to spell them out
                 continue
             for line in path.read_text().splitlines():
-                named = re.match(r"\s*(?:from|import)\s+(doxo(?:\.\w+)*)", line)
-                if not named or named.group(1) in inside_the_adapter:
-                    continue
-                self.fail(f"{path.name} imports {named.group(1)}: run the stage with run_doxo instead")
+                why = refused_import(line)
+                if why:
+                    self.fail(f"{path.name}: {why}: run the stage with run_doxo instead")
+
+    def test_the_import_guard_refuses_what_reaches_past_the_seam(self):
+        refused = ("from doxo.sync import send", "from doxo.sync import KeptField, main",
+                   "from doxo.sync import (preview,", "import doxo.sync", "import doxo.library as lib",
+                   "from doxo.review import find", "from doxo import sync", "    import doxo.check")
+        allowed = ("from doxo.sync import KeptField, change, fingerprint, recorded, to_item",
+                   "from doxo.library import MARKER", "from doxo.cli import STAGES", "import doxo.cli",
+                   "import unittest")
+        for line in refused:
+            with self.subTest(line=line):
+                self.assertTrue(refused_import(line))
+        for line in allowed:
+            with self.subTest(line=line):
+                self.assertIsNone(refused_import(line))
 
     def test_the_scripts_folder_holds_only_this_repository_s_tooling(self):
         """The stages left the scripts folder for good. What is there now is this repository's own tooling,
         and a stage script put back there fails this check by name."""
         self.assertEqual(sorted(p.name for p in (ROOT / "scripts").iterdir()),
-                         ["check.sh", "pr-review.sh", "release-check.sh", "secret_scan.py"])
+                         ["check.sh", "mutation_check.py", "pr-review.sh", "release-check.sh", "secret_scan.py"])
 
 
 class TestsCiteOnlyWhatAReaderCanOpen(unittest.TestCase):
