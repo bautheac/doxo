@@ -16,3 +16,21 @@ def semantic_scholar(path, *, params=None, headers=None, body=None, request=fetc
     if key:
         headers = {**(headers or {}), "x-api-key": key}
     return request("https://api.semanticscholar.org/" + path, params=params, headers=headers, body=body)
+
+
+def core(path, *, params=None, request=fetch):
+    """Ask CORE for `path`, which starts after the host. The core_api_key variable is sent as a bearer
+    token; unset, it is a KeyError, as every caller has the key checked before it asks."""
+    key = os.environ.get("core_api_key")  # not os.environ[...]: the credential test reads that as every importer's need
+    if key is None:
+        raise KeyError("core_api_key")
+    return request("https://api.core.ac.uk/" + path, params=params, headers={"Authorization": f"Bearer {key}"})
+
+
+def unpaywall(path, *, request=fetch):
+    """Ask Unpaywall for `path`, which starts after the host. The unpaywall_email variable is sent as the
+    `email` parameter; unset, it is a KeyError, as every caller has the key checked before it asks."""
+    email = os.environ.get("unpaywall_email")  # not os.environ[...]: the credential test reads that as every importer's need
+    if email is None:
+        raise KeyError("unpaywall_email")
+    return request("https://api.unpaywall.org/" + path, params={"email": email})

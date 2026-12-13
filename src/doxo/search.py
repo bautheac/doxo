@@ -17,7 +17,7 @@ under http, and the run goes on. Its records, if any, are partial.
 """
 import argparse, json, os
 
-from doxo import credentials, search_definition, search_name
+from doxo import credentials, search_definition, search_name, sources
 from doxo.review import find
 from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
@@ -92,9 +92,9 @@ def s2(q, from_year):
 
 
 def core(q, from_year):
-    j = require("https://api.core.ac.uk/v3/search/works/", params={
+    j = sources.core("v3/search/works/", params={
         "q": f"({q}) AND yearPublished>={from_year}", "limit": PER_QUERY,
-    }, headers={"Authorization": f"Bearer {os.environ['core_api_key']}"}).json()
+    }, request=require).json()
     recs = []
     for w in j["results"]:
         ids = {i.get("type"): i.get("identifier") for i in (w.get("identifiers") or []) if isinstance(i, dict)}
