@@ -34,6 +34,7 @@ from doxo.pdf_identity import mismatch
 from doxo.review import find
 from doxo.safe_write import write_bytes, write_text
 from doxo.source_fetch import Failed, Redirects, TooLarge, fetch, in_path, require
+from doxo.sources import semantic_scholar
 from doxo.work_identity import norm
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
@@ -116,8 +117,8 @@ def s2_urls(w):
     ident = f"DOI:{w['doi']}" if w.get("doi") else None
     if not ident:
         return []
-    r = lookup(f"https://api.semanticscholar.org/graph/v1/paper/{urllib.parse.quote(ident)}",
-               params={"fields": "openAccessPdf"}, headers={"x-api-key": os.environ["semantic_scholar_api_key"]})
+    r = semantic_scholar(f"graph/v1/paper/{urllib.parse.quote(ident)}", params={"fields": "openAccessPdf"})
+    r = r.json() if r else {}
     pdf = (r.get("openAccessPdf") or {}).get("url")
     return [pdf] if pdf else []
 
