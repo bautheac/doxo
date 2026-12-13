@@ -1,4 +1,7 @@
-"""Prove the unit tests of sync's decisions bite: remove one branch at a time, and the test that names that
+"""STOPGAP: do not extend or copy this script. It stands in until shem's `mutator` gate (zero surviving
+mutants in changed code, see /srv/repos/shem README) is installed here with `uvx shem install`.
+
+Prove the unit tests of sync's decisions bite: remove one branch at a time, and the test that names that
 branch must fail (bautheac/doxo#137).
 
 Each mutation edits a copy of the source in a scratch directory, never the working tree, and runs one test
