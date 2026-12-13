@@ -34,7 +34,6 @@ from doxo.pdf_identity import mismatch
 from doxo.review import find
 from doxo.safe_write import write_bytes, write_text
 from doxo.source_fetch import Failed, Redirects, TooLarge, fetch, in_path, require
-from doxo.sources import semantic_scholar
 from doxo.work_identity import norm
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
@@ -59,12 +58,6 @@ class BlockRedirect(Redirects):
 
 
 OPENER = urllib.request.build_opener(BlockRedirect)
-
-
-def lookup(url, **request):
-    """The JSON answer, or {} if the source does not have the work."""
-    r = fetch(url, **request)
-    return r.json() if r else {}
 
 
 def words(s):
@@ -117,7 +110,7 @@ def s2_urls(w):
     ident = f"DOI:{w['doi']}" if w.get("doi") else None
     if not ident:
         return []
-    r = semantic_scholar(f"graph/v1/paper/{urllib.parse.quote(ident)}", params={"fields": "openAccessPdf"})
+    r = sources.semantic_scholar(f"graph/v1/paper/{urllib.parse.quote(ident)}", params={"fields": "openAccessPdf"})
     r = r.json() if r else {}
     pdf = (r.get("openAccessPdf") or {}).get("url")
     return [pdf] if pdf else []

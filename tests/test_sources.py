@@ -85,6 +85,14 @@ class Crossref(unittest.TestCase):
 
         self.assertEqual([r.params["mailto"] for r in seen], ["first@example.org", "second@example.org"])
 
+    def test_an_unset_mailto_is_a_key_error_before_any_request(self):
+        seen = []
+        with faked(lambda r: seen.append(r) or Response("")), self.assertRaises(KeyError):
+            os.environ.pop("crossref_mailto", None)
+            sources.crossref("works")
+
+        self.assertEqual(seen, [])
+
 
 def ask_with(call, variable, value, path, **kwargs):
     seen = []

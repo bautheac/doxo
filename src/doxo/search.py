@@ -20,7 +20,6 @@ import argparse, json
 from doxo import credentials, search_definition, search_name, sources
 from doxo.review import find
 from doxo.source_fetch import Failed, require
-from doxo.sources import semantic_scholar
 from doxo.work_identity import arxiv_from, norm_doi
 
 PER_QUERY = 50
@@ -75,7 +74,7 @@ def openalex(q, from_year):
 
 
 def s2(q, from_year):
-    j = semantic_scholar("graph/v1/paper/search", request=require, params={
+    j = sources.semantic_scholar("graph/v1/paper/search", request=require, params={
         "query": q, "limit": PER_QUERY, "year": f"{from_year}-",
         "fields": "title,year,externalIds,venue,authors,abstract,citationCount,publicationTypes",
     }).json()

@@ -89,8 +89,8 @@ def main(argv):
         return lambda path, **kw: sources.semantic_scholar(path, request=request, **kw)
 
     def get(url, request=require, **kw):
-        """The JSON answer. request=fetch where Semantic Scholar may not know the
-        paper: that gives None."""
+        """The JSON answer of `request(url, **kw)`: `require` by default, which stops on a failure. With
+        `fetch`, a paper Semantic Scholar does not know gives None."""
         with stop_unwritten(f"{D}/expand.jsonl"):
             r = request(url, **kw)
             return r and r.json()
