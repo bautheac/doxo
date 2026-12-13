@@ -42,10 +42,10 @@ own lit-id. A new item takes the work's first ID as its lit-id, the key the bibl
 reported and left untouched.
 
 Asks the library with the altero_api_url, altero_api_key and altero_user_id variables, never prints a
-key, and stops before any request when one of them is missing. It talks to the library with its own
-requests, not the shared source fetcher, but it borrows that module's redirect handler: urllib sends a
-request's headers on to whatever host a redirect names, and `Zotero-API-Key` is not one of the handful it
-drops by itself.
+key, and stops before any request when one of them is missing. The requests are made by `doxo.library`,
+with an opener of its own rather than the shared source fetcher's, borrowing that module's redirect
+handler: urllib sends a request's headers on to whatever host a redirect names, and `Zotero-API-Key` is not
+one of the handful it drops by itself.
 """
 import argparse
 import hashlib
@@ -53,80 +53,15 @@ import json
 import os
 import sys
 import urllib.error
-import urllib.parse
-import urllib.request
 from typing import NamedTuple
 
 from doxo import credentials, search_definition, shortlist
+from doxo.library import Altero, Library, MARKER
 from doxo.review import find
-from doxo.source_fetch import Redirects
 from doxo.work_identity import norm_doi, published
 from doxo.work_ids import WorkIds
 
 ASKS_WITH = ("altero_api_url", "altero_api_key", "altero_user_id")
-
-# The stage's own requests bypass source_fetch, so it asks for that module's redirect policy itself.
-OPENER = urllib.request.build_opener(Redirects)
-
-
-class Altero(NamedTuple):
-    """The library this run talks to: where it is, and who is asking. Read in main, never at import."""
-
-    base: str
-    key: str
-    user: str
-
-    def call(self, method, path, body=None, extra=None):
-        req = urllib.request.Request(
-            f"{self.base}/users/{self.user}{path}",
-            data=None if body is None else json.dumps(body).encode(),
-            headers={"Zotero-API-Key": self.key, "Zotero-API-Version": "3", "Content-Type": "application/json",
-                     **(extra or {})},
-            method=method,
-        )
-        with OPENER.open(req, timeout=60) as r:
-            return json.loads(r.read() or b"null")
-
-
-def raw(method, url, body, headers):
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    with OPENER.open(req, timeout=120) as r:
-        return r.read()
-
-
-# Kept by the server on every attachment item this script makes. A filename proves nothing.
-MARKER = "Uploaded by lit_altero.py"
-
-
-def attach_pdf(altero, parent, path, key=None):
-    """Zotero file-upload flow: attachment item, upload authorization, upload, register.
-
-    With key, resumes an attachment item whose file never arrived.
-    """
-    blob = open(path, "rb").read()
-    fname = os.path.basename(path)
-    if key is None:
-        res = altero.call("POST", "/items", [{
-            "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
-            "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
-            "note": MARKER, "tags": [], "relations": {},
-        }])
-        if res.get("failed"):
-            raise RuntimeError(json.dumps(res["failed"]))
-        key = res["successful"]["0"]["key"]
-    form = urllib.parse.urlencode({
-        "md5": hashlib.md5(blob).hexdigest(), "filename": fname,
-        "filesize": len(blob), "mtime": int(os.path.getmtime(path) * 1000),
-    }).encode()
-    hdr = {"Zotero-API-Key": altero.key, "Zotero-API-Version": "3", "If-None-Match": "*",
-           "Content-Type": "application/x-www-form-urlencoded"}
-    url = f"{altero.base}/users/{altero.user}/items/{key}/file"
-    auth = json.loads(raw("POST", url, form, hdr))
-    if auth.get("exists"):
-        return
-    body = auth["prefix"].encode("latin-1") + blob + auth["suffix"].encode("latin-1")
-    raw("POST", auth["url"], body, {"Content-Type": auth["contentType"]})
-    raw("POST", url, urllib.parse.urlencode({"upload": auth["uploadKey"]}).encode(), hdr)
 
 
 CONFERENCE_DOI = ("10.1145/", "10.48448/", "10.18653/", "10.1609/aaai")
@@ -216,7 +151,7 @@ def to_item(w, coll, tags, reason):
     return {**item, "collections": [coll], "tags": [{"tag": t} for t in (*tags, reason)]}
 
 
-class Kept(NamedTuple):
+class KeptField(NamedTuple):
     lid: str
     field: str
     held: object  # the library's value
@@ -243,7 +178,7 @@ def change(item, w, tags, overwrite=False):
             take[f] = wanted[f]
             digests[f] = fingerprint(wanted[f])
         else:
-            kept.append(Kept(w["id"], f, held[f], wanted[f]))
+            kept.append(KeptField(w["id"], f, held[f], wanted[f]))
             if f in base:
                 digests[f] = base[f]
         if f == "itemType":
@@ -267,26 +202,6 @@ def change(item, w, tags, overwrite=False):
     if not differ and not kept:
         return None
     return new, sorted(differ), kept
-
-
-def every(altero, path):
-    """All of a listing. The server gives it a page at a time."""
-    rows = []
-    while True:
-        page = altero.call("GET", f"{path}?limit=100&start={len(rows)}")
-        if not page:
-            return rows
-        rows += page
-
-
-def collection_items(altero, coll):
-    """Map lit-id to item for every top-level item in the collection."""
-    have = {}
-    for i in every(altero, f"/collections/{coll}/items/top"):
-        for line in (i["data"].get("extra") or "").splitlines():
-            if line.startswith("lit-id: "):
-                have[line[8:].strip()] = i
-    return have
 
 
 def items_followed(have, combined, work_ids):
@@ -336,11 +251,41 @@ class Plan(NamedTuple):
     changes: list[Change]
     new: list[New]
     uploads: list[Upload]
-    kept: list[Kept]  # fields left as a person set them
+    kept: list[KeptField]  # fields left as a person set them
     summary: str
 
 
-def plan(altero, d, name, overwrite=False):
+# What `upload_for` decides about the PDF a Search holds for an item the library already has.
+PDF_REGISTERED = "registered"
+PDF_FOREIGN = "foreign"
+PDF_RESUME = "resume"
+PDF_NEW = "new"
+
+
+def upload_for(attachments, pdf):
+    """What to do about the PDF a Search holds for an item the library already has: (case, key).
+
+    `attachments` are that item's PDF attachments, as `Library.pdf_attachments` gives them, and `pdf` the
+    file a Search holds. The case is one of the four above: `PDF_REGISTERED` and `PDF_FOREIGN` add nothing,
+    and only a foreign one is said out loud; `PDF_RESUME` carries the key of our own attachment whose upload
+    stopped, and `PDF_NEW` says the item has no PDF attachment of any kind. The key is None in every case
+    but that one.
+
+    A pure function of its two arguments, so the rule is a value a test can call: it has no `lid` to print.
+    """
+    # The server sets md5 only once the file is registered.
+    if any(k.get("md5") for k in attachments):
+        return PDF_REGISTERED, None
+    # Without it, one this script made is an upload that stopped halfway. Any other is the
+    # user's: it is not touched, and the item gets no second PDF.
+    if any(MARKER not in (k.get("note") or "") or k.get("filename") != os.path.basename(pdf) for k in attachments):
+        return PDF_FOREIGN, None
+    if attachments:
+        return PDF_RESUME, attachments[0]["key"]
+    return PDF_NEW, None
+
+
+def plan(library, d, name, overwrite=False):
     """Read the shortlists of every search and the library and decide what to write. Writes nothing."""
     search_definition.read(d, "tag")  # stop now if this search has no definition
     combined = shortlist.across_searches(d)
@@ -357,14 +302,14 @@ def plan(altero, d, name, overwrite=False):
         elif not shortlist.excluded(w) and w["id"] in held:
             targets.append((w, "has-fulltext"))
 
-    named = [c["key"] for c in every(altero, "/collections") if c["data"]["name"] == name]
+    named = library.collections_named(name)
     if len(named) > 1:
         sys.exit(f'{len(named)} collections are named "{name}" ({", ".join(named)}): '
                  "rename all but one. Nothing written.")
     coll = named[0] if named else None
     if coll:
         print("reusing collection", coll)
-    have = collection_items(altero, coll) if coll else {}
+    have = library.items_in(coll) if coll else {}
 
     work_ids = WorkIds.of(d)
     followed = items_followed(have, combined, work_ids)
@@ -399,18 +344,11 @@ def plan(altero, d, name, overwrite=False):
         pdf = held.get(followed[lid]["id"]) if lid in followed else None
         if not pdf:
             continue
-        # A web link is not a PDF, whatever it points at.
-        pdfs = [k["data"] for k in every(altero, f"/items/{i['key']}/children")
-                if k["data"].get("contentType") == "application/pdf" and k["data"].get("linkMode") != "linked_url"]
-        # The server sets md5 only once the file is registered.
-        if any(k.get("md5") for k in pdfs):
-            continue
-        # Without it, one this script made is an upload that stopped halfway. Any other is the
-        # user's: it is not touched, and the item gets no second PDF.
-        if any(MARKER not in (k.get("note") or "") or k.get("filename") != os.path.basename(pdf) for k in pdfs):
+        case, key = upload_for(library.pdf_attachments(i["key"]), pdf)
+        if case == PDF_FOREIGN:
             print(f"{lid}: no PDF added, it has one this script did not make")
-            continue
-        uploads.append(Upload(lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
+        elif case in (PDF_NEW, PDF_RESUME):
+            uploads.append(Upload(lid, i["key"], pdf, key))
     uploads += [Upload(lid, None, held[w["id"]], None) for w, _, lid in new if w["id"] in held]
 
     return Plan(coll, tags, changes, new, uploads, kept, f"targets={len(targets)} already={len(have)} new={len(new)}")
@@ -458,18 +396,16 @@ def preview(todo, name):
     print("dry run: nothing written")
 
 
-def send(altero, todo, name):
+def send(library, todo, name):
     coll = todo.collection
     if coll is None:
-        res = altero.call("POST", "/collections", [{"name": name}])
-        coll = res["successful"]["0"]["key"]
+        coll = library.create_collection(name)
         print("created collection", coll)
 
     fixed = 0
     for lid, item, data, _ in todo.changes:
         try:
-            altero.call("PUT", f"/items/{item['key']}", data,
-                        {"If-Unmodified-Since-Version": str(item["version"])})
+            library.update_item(item, data)
             fixed += 1
         except urllib.error.HTTPError as e:
             print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
@@ -479,8 +415,8 @@ def send(altero, todo, name):
     created = {}  # lit-id -> key of its new item
     for i in range(0, len(todo.new), 50):
         batch = todo.new[i : i + 50]
-        res = altero.call("POST", "/items",
-                          [to_item({**w, "id": lid}, coll, todo.tags[w["id"]], reason) for w, reason, lid in batch])
+        res = library.create_items(
+            [to_item({**w, "id": lid}, coll, todo.tags[w["id"]], reason) for w, reason, lid in batch])
         for n, why in res.get("failed", {}).items():
             lid = batch[int(n)].lid
             left_out = "".join(f"; {os.path.basename(u.pdf)} not attached" for u in todo.uploads if u.lid == lid)
@@ -494,7 +430,7 @@ def send(altero, todo, name):
     for lid, parent, pdf, resume in todo.uploads:
         parent = parent or created.get(lid)
         if parent:
-            attach_pdf(altero, parent, pdf, resume)
+            library.attach_pdf(parent, pdf, resume)
             attached += 1
     print("pdfs attached", attached)
 
@@ -536,13 +472,13 @@ def main(argv):
         sys.exit(f"no Search in {review.searches}: nothing to sync, so {review.collection} was left untouched")
     # Named in the guard above, so a Review doxo cannot read stops on its config and a missing key is
     # said before any folder is listed or any request sent.
-    altero = Altero(os.environ["altero_api_url"].rstrip("/"), os.environ["altero_api_key"],
-                    os.environ["altero_user_id"])
+    library = Library(Altero(os.environ["altero_api_url"].rstrip("/"), os.environ["altero_api_key"],
+                             os.environ["altero_user_id"]))
     # Any Search of the Review reads the same Review: the Searches are the config's, and so is the collection.
     # The one thing the anchor still decides is which file goes up when two Searches hold a different PDF of
     # one work under the same ID. The earliest holds it, as the earliest speaks for every shared row does.
-    todo = plan(altero, str(searches[0]), review.collection, args.overwrite)
+    todo = plan(library, str(searches[0]), review.collection, args.overwrite)
     if args.dry_run:
         preview(todo, review.collection)
     else:
-        send(altero, todo, review.collection)
+        send(library, todo, review.collection)
