@@ -309,17 +309,19 @@ class OneIdInTwoFiles(unittest.TestCase):
 
 
 class RecordsFileTeachesTheStageWhatItKnows(unittest.TestCase):
-    """A work held only in the records file is still a work the stage knows.
+    """A work held only in the Records is still a work the stage knows, and is not written again.
 
-    `doxo dedupe` folds a group of records into one work row, and one row cannot hold the titles and
-    the DOIs of all of them: a record whose identifier no works file repeats is ordinary. The stage
-    today reads `records*.jsonl` and `lookups.jsonl` with its works, so such a record is known, and
-    a source that returns it again is not written as a new row (bautheac/doxo#113).
+    `doxo dedupe` folds a group of records into one work row, and one row cannot hold the titles and the
+    DOIs of all of them: a record whose identifier no works file repeats is ordinary. So the stage asks
+    `doxo dedupe` what its **Records** carry and unions that with the keys of the works rows it read,
+    both read through `dedupe.Seen.of` (bautheac/doxo#113, the accessor of bautheac/doxo#140, the order
+    settled in bautheac/doxo#138). Values and not rows: a **Record** thereby suppresses a new row without
+    ever entering the map of work IDs the seeds are looked up in.
 
-    Pinned as what the stage does today, not as the target: the one reader of the works files leaves
-    these rows unread, and which files `doxo expand` is to read is the open question in
-    bautheac/doxo#138. Neither file's rows carry an ID, so the seeds the stage looks up by ID are
-    not affected either way.
+    Guards, one per claim: this test for a single run, `test_a_rerun_adds_no_row_for_a_work_only_the_records_hold`
+    for the rerun a researcher gets by running the stage again, and tests/test_dedupe.py for the
+    `records*.jsonl` glob staying `doxo dedupe`'s alone. `lookups.jsonl` reaches no key set: its rows are
+    `{asked, found}` lookup answers, which name no work, and the stage reads that file only as its cache.
     """
 
     def setUp(self):

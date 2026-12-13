@@ -110,8 +110,10 @@ class WorksFilesOrderedForReading(unittest.TestCase):
 
     `search_files` is a module the stages share, not a stage: no `doxo` command runs it. What
     bautheac/doxo#113 fixed is this sort key, and every reader that takes its files from `search_files`
-    reads in the order it gives. `doxo expand` sorts the names of its own glob instead, which is what
-    `tests/test_expand.py` pins while bautheac/doxo#138 leaves that order open.
+    reads in the order it gives. `doxo expand` is one of them and globs nothing of its own, so a stage
+    about to write a file reads the earlier stages' ahead of it; `tests/test_expand.py` pins that the
+    latest of those rows is the one that speaks for an ID two files hold (the order settled in
+    bautheac/doxo#138, landed by bautheac/doxo#116).
     """
 
     def test_a_snowball_round_sorts_by_number_so_round_2_precedes_round_10(self):

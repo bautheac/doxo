@@ -6,8 +6,9 @@ runs the command on a throwaway **Review** with the network faked. What is here 
 stage ticket adds: its arguments, its help, its place in `doxo --help`, the fact that it chooses
 its Search with `doxo.review`'s rule before it reads a file or asks a source, and the answer the
 module gives a stage that asks what its **Records** have already seen. The last is `seen_in_records`,
-reached through `importlib` and tested as a unit, because no `doxo` command runs it on its own: the
-stage that will call it is another ticket (bautheac/doxo#140).
+reached through `importlib` and tested as a unit because no `doxo` command answers with it alone:
+`doxo expand` calls it partway through a run (that caller landed by bautheac/doxo#116), so what a
+command makes of the answer is tests/test_expand.py's, and what the answer is belongs here.
 """
 import ast, importlib, shutil, tempfile, unittest
 from unittest import mock
@@ -201,12 +202,13 @@ as  written", "cited_by": 1, "retracted": null, "found_by": ["core:Q2"], "n_reco
 class RecordsAnswerWhatIsAlreadySeen(unittest.TestCase):
     """`dedupe.seen_in_records`: what the Records of a Search say a stage has already seen.
 
-    `doxo expand` decides which candidates are new from the DOIs, arXiv IDs and titles of every row it
-    reads, and `doxo dedupe` folds a group of records into one work row, which cannot hold all of their
+    `doxo expand` decides which candidates are new from the DOIs, arXiv IDs and titles of the works it
+    read, and `doxo dedupe` folds a group of records into one work row, which cannot hold all of their
     identifiers (bautheac/doxo#138). So a DOI or a title can live in `records*.jsonl` alone and still
-    keep a paper out of `expand.jsonl`. `seen_in_records` is how a stage learns it without globs: no
-    command runs the accessor on its own, which is why it is tested as a unit here, the way
-    tests/test_work_ids.py tests the module no command runs (bautheac/doxo#140).
+    keep a paper out of `expand.jsonl`, and the accessor is how the stage learns it without globbing
+    this module's file (bautheac/doxo#140, the caller landed by bautheac/doxo#116). It is tested as a
+    unit because no `doxo` command answers with it alone, which is why tests/test_work_ids.py reaches
+    its module through `importlib` too.
     """
 
     def test_the_three_files_of_one_search_are_answered_as_normalised_keys(self):
@@ -215,7 +217,7 @@ class RecordsAnswerWhatIsAlreadySeen(unittest.TestCase):
         write(search / "records.jsonl", [
             {"source": "openalex", "query": "Q1", "rank": 1, "doi": "https://doi.org/10.1/AAA",
              "title": "Analyst Reports Written by LARGE LANGUAGE models", "arxiv": None},
-            {"source": "web", "query": "Q3", "rank": 9},  # a hit that brought no identifier at all
+            {"source": "web", "query": "Q3", "rank": 9},  # a Record that carries no identifier at all
         ])
         write(search / "records2.jsonl", [
             {"source": "arxiv", "query": "Q2", "rank": 1, "doi": "10.48550/arXiv.2502.00002",
