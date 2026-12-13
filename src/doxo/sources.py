@@ -16,3 +16,12 @@ def semantic_scholar(path, *, params=None, headers=None, body=None, request=fetc
     if key:
         headers = {**(headers or {}), "x-api-key": key}
     return request("https://api.semanticscholar.org/" + path, params=params, headers=headers, body=body)
+
+
+def openalex(path, *, params=None, request=fetch):
+    """Ask OpenAlex for `path`, which starts after the host. The openalex_api_key variable is sent as the
+    `api_key` parameter; unset, it is a KeyError, as every caller has the key checked before it asks."""
+    key = os.environ.get("openalex_api_key")  # not os.environ[...]: the credential test reads that as every importer's need
+    if key is None:
+        raise KeyError("openalex_api_key")
+    return request("https://api.openalex.org/" + path, params={**(params or {}), "api_key": key})

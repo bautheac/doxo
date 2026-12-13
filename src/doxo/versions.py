@@ -29,7 +29,7 @@ import urllib.request
 
 from pypdf import PdfReader
 
-from doxo import credentials, search_name, shortlist
+from doxo import credentials, search_name, shortlist, sources
 from doxo.pdf_identity import mismatch
 from doxo.review import find
 from doxo.safe_write import write_bytes, write_text
@@ -101,14 +101,14 @@ def fetch_pdf(url, rows):
 
 
 def openalex_urls(w):
-    key = os.environ["openalex_api_key"]
     if w.get("openalex"):
         path = f"works/{w['openalex']}"
     elif w.get("doi"):
         path = f"works/doi:{in_path(w['doi'])}"
     else:
         return []
-    r = lookup(f"https://api.openalex.org/{path}", params={"select": "locations", "api_key": key})
+    r = sources.openalex(path, params={"select": "locations"})
+    r = r.json() if r else {}
     return [l["pdf_url"] for l in r.get("locations") or [] if l.get("pdf_url")]
 
 
