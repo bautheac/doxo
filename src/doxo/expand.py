@@ -21,7 +21,7 @@ A rerun keeps every earlier row, its ID (E-####) and its stored values, as src/d
 describes, and prints where the sources differ from them.
 Any request that still fails after retries stops the run before anything is written.
 """
-import argparse, os, re
+import argparse, re
 
 from doxo import credentials, dedupe, other_key, search_definition, search_name, search_files, shortlist, sources
 from doxo.kept_rows import Kept, blank, sure_keys
@@ -110,9 +110,8 @@ def main(argv):
 
     for name, prefix in (("ssrn", "10.2139"), ("nber", "10.3386")):
         for q, text in QUERIES:
-            j = get("https://api.crossref.org/works", params={
-                "query.bibliographic": text, "filter": f"prefix:{prefix}", "rows": 50,
-                "mailto": os.environ["crossref_mailto"]})
+            j = get("works", lambda path, **kw: sources.crossref(path, request=require, **kw),
+                    params={"query.bibliographic": text, "filter": f"prefix:{prefix}", "rows": 50})
             for i in j["message"]["items"]:
                 found.append((dict(
                     title=" ".join(i.get("title") or []), doi=norm_doi(i["DOI"]),

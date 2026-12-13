@@ -65,5 +65,26 @@ class SemanticScholar(unittest.TestCase):
             self.assertIsNone(sources.semantic_scholar("graph/v1/paper/x"))
 
 
+class Crossref(unittest.TestCase):
+    def test_the_host_and_the_mailto_beside_the_callers_params(self):
+        seen = []
+        with faked(lambda r: seen.append(r) or Response({"message": {}})):
+            os.environ["crossref_mailto"] = "me@example.org"
+            sources.crossref("works", params={"filter": "prefix:10.2139"})
+
+        self.assertEqual(seen[0].url, "https://api.crossref.org/works")
+        self.assertEqual(seen[0].params, {"filter": "prefix:10.2139", "mailto": "me@example.org"})
+
+    def test_the_mailto_is_read_when_the_request_is_made(self):
+        seen = []
+        with faked(lambda r: seen.append(r) or Response("")):
+            os.environ["crossref_mailto"] = "first@example.org"
+            sources.crossref("works/10.1%2Fx/transform/application/x-bibtex")
+            os.environ["crossref_mailto"] = "second@example.org"
+            sources.crossref("works")
+
+        self.assertEqual([r.params["mailto"] for r in seen], ["first@example.org", "second@example.org"])
+
+
 if __name__ == "__main__":
     unittest.main()

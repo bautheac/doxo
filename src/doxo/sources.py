@@ -16,3 +16,13 @@ def semantic_scholar(path, *, params=None, headers=None, body=None, request=fetc
     if key:
         headers = {**(headers or {}), "x-api-key": key}
     return request("https://api.semanticscholar.org/" + path, params=params, headers=headers, body=body)
+
+
+def crossref(path, *, params=None, request=fetch):
+    """Ask Crossref for `path`, which starts after the host. The `mailto` parameter is the
+    crossref_mailto variable, added beside the caller's params when it is set; the stages that ask
+    Crossref stop before any request when it is not."""
+    mailto = os.environ.get("crossref_mailto")
+    if mailto:
+        params = {**(params or {}), "mailto": mailto}
+    return request("https://api.crossref.org/" + path, params=params)
