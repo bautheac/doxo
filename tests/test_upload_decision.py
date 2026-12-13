@@ -11,7 +11,8 @@ made and a test names the one field that decided its outcome.
 """
 import unittest
 
-from doxo.sync import MARKER, PDF_FOREIGN, PDF_NEW, PDF_REGISTERED, PDF_RESUME, upload_for
+from doxo.library import MARKER
+from doxo.sync import PDF_FOREIGN, PDF_NEW, PDF_REGISTERED, PDF_RESUME, upload_for
 
 PDF = "fulltext/W0001.pdf"
 
