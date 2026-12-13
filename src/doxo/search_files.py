@@ -1,7 +1,7 @@
-"""The files a search holds its works in, and how to read them.
+"""The files a **Search** holds its works in, and how to read them.
 
-A search writes one file of works per stage, in the order of STAGE_FILES. The searches of a
-review share one set of work IDs (docs/adr/0002), so reading a search means reading the other
+A Search writes one file of works per stage, in the order of STAGE_FILES. The Searches of a
+Review share one set of work IDs (docs/adr/0002), so reading a Search means reading the other
 Searches in the same searches folder too: which folders those are is `doxo search_name`'s rule.
 
 Reading is all this module does. It never writes a file, and it never decides which row of a
@@ -30,18 +30,19 @@ def searches(search):
     return sorted([search, *beside], key=lambda p: os.path.basename(os.path.abspath(p)))
 
 
-# The files of works in one search, in the order of the stages that write them.
+# The files of works in one Search, in the order of the stages that write them.
 STAGE_FILES = ("works", "snowball-", "hand", "expand")
 
 
 def file_order(path):
-    """Sort key of a search's files, in the order of the stages that write them.
+    """Sort key of a **Search**'s files, in the order of the stages that write them.
 
-    The round of a snowball file sorts by its number, so round 2 is read before round 10. The key
-    stays a pair of stage and text: `doxo kept_rows` compares it against the `(0, "")` it builds for
-    the earliest, so the number is padded inside the key with the whole name behind it: two names of
-    one round (`snowball-1`, `snowball-01`) keep two keys, and a round that is not a number sorts by
-    its name, after the numbered ones.
+    A snowball file sorts by its round's number while that number fits the nine digits the key pads it
+    to, so round 2 is read before round 10; a round of ten digits or more sorts as text, and a round that
+    is not a number sorts by its name, after the numbered ones. The key stays a pair of stage and text,
+    because `doxo kept_rows` compares it against the `(0, "")` it builds for the earliest. The whole name
+    goes behind the padded number, which is what answers two names of one round (`snowball-1`,
+    `snowball-01`) with two keys, sorted between themselves by name: `snowball-01` ahead of `snowball-1`.
     """
     name = os.path.basename(path)
     for stage, prefix in enumerate(STAGE_FILES):
@@ -65,7 +66,11 @@ def works_file(path):
 
 
 def rows_with_ids(search):
-    """(file, row) for every row of the search's files that has an ID."""
+    """(file, row) for every row of the **Search**'s files that has an ID.
+
+    The Search's files and not its works files only: `doxo shortlist` gathers a work's other rows this way,
+    out of `included.jsonl` as out of the works, and hangs them on the row that work has in its Shortlist.
+    """
     for path in sorted(glob.glob(f"{glob.escape(search)}/*.jsonl"), key=file_order):
         with open(path) as f:
             for r in map(json.loads, f):
@@ -74,17 +79,21 @@ def rows_with_ids(search):
 
 
 def work_rows(search, before=None):
-    """Every row of the search's works files, the file of each stage ahead of the file of the next.
+    """Every row of the **Search**'s works files, the file of each stage ahead of the file of the next.
 
-    A file the search does not hold gives no rows, and the records, lookups and shortlist files beside
-    them are not works. `before` names one of the four kinds without its extension and bounds the
-    reading: the files that sort ahead of it are read whether or not it is on disk, so a stage about to
-    write a file of its own can name it and read only what the earlier stages left.
+    A file the Search does not hold gives no rows, and the records, lookups and shortlist files beside it are
+    not works. Which are works is `works_file`, a prefix of the name, so a file that only starts like one of
+    the four kinds (`handwritten.jsonl`) is read as that stage's. `before` names one of the four kinds without
+    its extension and bounds the reading on `file_order`: the files that sort ahead of it are read whether or
+    not it is on disk, so a stage about to write a file of its own can name it and read only what the earlier
+    stages left. The bound is one of position and not of name, so a round written with a leading zero sorts
+    ahead of the same round written plain and is read with it: `doxo snowball 1` now reads `snowball-01.jsonl`,
+    which the rounds it used to name by number left out, along with `snowball-1.jsonl`.
     """
     limit = file_order(f"{before}.jsonl") if before is not None else None
     for path in sorted(glob.glob(f"{glob.escape(search)}/*.jsonl"), key=file_order):
         if not works_file(path):
-            continue  # records, lookups, the shortlist: a search's folder holds more than its works
+            continue  # records, lookups, the shortlist: a Search's folder holds more than its works
         if limit is not None and file_order(path) >= limit:
             break
         with open(path) as f:

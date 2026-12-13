@@ -125,7 +125,8 @@ class WorksFilesOrderedForReading(unittest.TestCase):
 
     def test_two_names_of_one_round_and_a_round_that_is_a_word_keep_a_fixed_order(self):
         """A round is written as it was given, so "01" and "1" are two names of one round
-        (tests/test_snowball.py) and a round can be a word: none may collapse onto another's key."""
+        (tests/test_snowball.py) and a round can be a word: these four answer with four keys, which
+        is what makes the sort above the order of the rounds rather than of the names."""
         names = ["snowball-1.jsonl", "snowball-late.jsonl", "snowball-01.jsonl", "snowball-2.jsonl"]
 
         self.assertEqual(sorted(names, key=file_order),

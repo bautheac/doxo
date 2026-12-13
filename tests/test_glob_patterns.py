@@ -76,7 +76,8 @@ PLANTED = (
 ACCEPTED = (
     ("the escape at the interpolation", 'glob.glob(f"{glob.escape(D)}/records*.jsonl")'),
     ("the doxo check shape", 'here = glob.escape(search)\nglob.glob(f"{here}/screening*.txt")'),
-    ("the sibling-folder glob search_files used to write", 'glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "search-*", ""))'),
+    ("the sibling-folder glob search_files used to write",
+     'glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "search-*", ""))'),
     ("a pattern with nothing interpolated", 'glob.glob("*.jsonl")'),
 )
 
