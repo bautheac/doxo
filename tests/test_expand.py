@@ -314,8 +314,8 @@ class ShortlistRowSpeaksForAnIncludedSeed(unittest.TestCase):
     `doxo add` writes a work's row into `included.jsonl` once and never changes it, and `doxo bibliography` and
     `doxo sync` export that row. So a title repaired in `hand.jsonl` after the work was shortlisted reaches
     neither the library nor the title this stage asks Semantic Scholar to match the seed with: the repair goes
-    in `included.jsonl`, the one row every later stage reads (bautheac/doxo#143). The stage says so when the
-    two titles differ, since nothing else would.
+    in this Search's own `included.jsonl` (bautheac/doxo#143). Nothing prints when the two titles differ: the
+    stage cannot tell which of them is the repair.
 
     The match is asked only for a seed OpenAlex lacks whose identifiers Semantic Scholar did not resolve, so
     the fixture's batch lookup answers nothing.
@@ -349,17 +349,16 @@ class ShortlistRowSpeaksForAnIncludedSeed(unittest.TestCase):
         self.assertEqual(code, 0, printed)
         self.assertEqual(self.matched[0], SEEDS[0]["title"], "the Shortlist row, not the hand row, was asked with")
         self.assertNotIn(SEED_IN_HAND, self.matched)
-        self.assertIn("W0035: asked with the title included.jsonl holds, not the one the works files give it; "
-                      "a repair goes in included.jsonl", printed)
 
     def test_a_repair_typed_into_the_shortlist_reaches_the_match_request(self):
+        write(self.dir / "hand.jsonl", [])
         write(self.dir / "included.jsonl", [work("W0035", title=SEED_IN_HAND)])
 
         printed, code = run_doxo(["expand", NAME], self.review.root, self.serve)
 
         self.assertEqual(code, 0, printed)
         self.assertEqual(self.matched[0], SEED_IN_HAND)
-        self.assertNotIn("a repair goes in included.jsonl", printed, "the titles agree, so nothing to say")
+        self.assertNotIn(SEEDS[0]["title"], self.matched, "the works row of that ID never reaches a query")
 
 
 class RecordsFileTeachesTheStageWhatItKnows(unittest.TestCase):

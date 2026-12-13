@@ -99,10 +99,10 @@ def main(argv):
     known = list(search_files.work_rows(D, before="expand"))  # the earlier stages' works, in stage order
     included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
     work_ids = WorkIds.of(D)
-    in_works = one_per_id(w for w in known if "id" in w)
-    # The Shortlist row overwrites the works rows of the same ID: it is the row `doxo bibliography` and
-    # `doxo sync` export, so a repair made after a work was shortlisted goes there (bautheac/doxo#143).
-    by_id = {**in_works, **one_per_id(included)}
+    by_id = one_per_id(w for w in known if "id" in w)
+    # The Search's own Shortlist row overwrites the works rows of the same ID, since `doxo add` never
+    # changes a row it wrote: a repair made after a work was shortlisted goes there (bautheac/doxo#143).
+    by_id.update(one_per_id(included))
     found = []  # (record, route)
 
     for name, prefix in (("ssrn", "10.2139"), ("nber", "10.3386")):
@@ -139,9 +139,6 @@ def main(argv):
         w = by_id.get(work_ids.first(wid)) or by_id[wid]
         pid = resolved.get(w["id"])
         if not pid:
-            if w["title"] != in_works.get(w["id"], w)["title"]:
-                print(f"{wid}: asked with the title included.jsonl holds, not the one the works files give it; "
-                      "a repair goes in included.jsonl")
             j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", fetch, headers=S2,
                     params={"query": w["title"], "fields": "paperId"})
             pid = j["data"][0]["paperId"] if j else None
