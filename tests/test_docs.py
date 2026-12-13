@@ -291,13 +291,18 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         making proves a Python function, not the command a researcher runs and CI gates on. A test may
         import `doxo.cli` for the stage list (tests/test_shared_modules.py does), which is reading what the
         command offers, not running a stage past it.
+
+        `doxo.sync` and `doxo.library` are exempt, and only they: the library adapter seam (bautheac/doxo#105)
+        is what lets `plan()` and the pure decision functions beside it be tested without HTTP, so a test of
+        those reads the module the adapter was deepened for. Every other stage stays behind the command.
         """
+        inside_the_adapter = ("doxo.cli", "doxo.sync", "doxo.library")
         for path in sorted((ROOT / "tests").glob("*.py")):
             if path == OWN:  # this file names the modules it forbids, so it has to spell them out
                 continue
             for line in path.read_text().splitlines():
                 named = re.match(r"\s*(?:from|import)\s+(doxo(?:\.\w+)*)", line)
-                if not named or named.group(1) == "doxo.cli":
+                if not named or named.group(1) in inside_the_adapter:
                     continue
                 self.fail(f"{path.name} imports {named.group(1)}: run the stage with run_doxo instead")
 
