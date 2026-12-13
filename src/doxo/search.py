@@ -17,7 +17,7 @@ under http, and the run goes on. Its records, if any, are partial.
 """
 import argparse, json, os
 
-from doxo import credentials, search_definition, search_name
+from doxo import credentials, search_definition, search_name, sources
 from doxo.review import find
 from doxo.source_fetch import Failed, require
 from doxo.sources import semantic_scholar
@@ -43,7 +43,7 @@ def inv_abstract(inv):
 
 def openalex(q, from_year):
     flt = f"from_publication_date:{from_year}-01-01"
-    params = {"per-page": PER_QUERY, "api_key": os.environ["openalex_api_key"]}
+    params = {"per-page": PER_QUERY}
     if q.startswith("title:"):
         # A title filter has no relevance ranking, so keep every hit (up to 400).
         params.update({"filter": f"{flt},title.search:{q[6:]}", "per-page": 200})
@@ -54,7 +54,7 @@ def openalex(q, from_year):
     code, total, results = 200, None, []
     try:
         for page in pages:
-            j = require("https://api.openalex.org/works", params={**params, **page}).json()
+            j = sources.openalex("works", params={**params, **page}, request=require).json()
             results += j["results"]
             total = j["meta"]["count"]
     except Failed as e:  # keep the pages that did answer, under a "failed" row
