@@ -159,9 +159,10 @@ class Planned(unittest.TestCase):
 def declared(adapter):
     """The public callables a class body declares.
 
-    `vars` rather than `inspect.getmembers` because `Library` is a `NamedTuple`: getmembers answers with
-    `count`, `index` and `_replace` besides its methods, and `vars` holds its `altero` field as a property, which
-    `callable` rejects.
+    `vars` rather than `inspect.getmembers` because the interface is what the module writes, not what the class
+    inherits: getmembers walks the base classes and answers with `object`'s members beside the methods. The
+    filter is what keeps the comparison honest: it drops `__init__` and the dunders, and `MemoryLibrary`'s
+    `_add_*` builders, which fill a test's fixture rather than answer the stage.
     """
     return {name for name, value in vars(adapter).items() if callable(value) and not name.startswith("_")}
 

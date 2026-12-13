@@ -43,13 +43,18 @@ class Altero(NamedTuple):
             return json.loads(r.read() or b"null")
 
 
-class Library(NamedTuple):
+class Library:
     """The reads and the writes `doxo sync` makes of the library, over the Altero it asks.
 
     Each read is one listing a page at a time, as `every` does it, in the order the plan asks for them:
-    nothing is cached, batched or reordered, because the run's requests are what its tests pin."""
+    nothing is cached, batched or reordered, because the run's requests are what its tests pin.
 
-    altero: Altero
+    A plain class rather than a `NamedTuple` over its one field: it is behaviour over the Altero, not a value
+    of its own, and a tuple's `count`, `index` and positional indexing mean nothing for a request adapter.
+    `Altero` stays a `NamedTuple` because it is a value: where the library is, and who is asking."""
+
+    def __init__(self, altero):
+        self.altero = altero
 
     def collections_named(self, name):
         """The keys of every collection with that name."""
