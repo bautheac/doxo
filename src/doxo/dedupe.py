@@ -7,8 +7,13 @@ where the records differ from them. A request that still fails after retries sto
 `works.jsonl` is written. A new work another file of the Search already holds is marked merged_into
 that row (`Kept.link_to_other_files`); Semantic Scholar is asked only for the DOI or arXiv ID such a
 work lacks.
+
+Beside the stage, the module answers one question for another stage, because `records*.jsonl` is its file
+and no other module globs it: `seen_in_records` gives the DOIs, arXiv IDs and titles the **Records** hold.
+It gives those values and never the rows, whose `id` a stage would take for the **Work** they name.
 """
 import argparse, glob, json, re
+from typing import NamedTuple
 
 from doxo import other_key, search_name
 from doxo.kept_rows import Kept, doi_keys, sure_keys, title_keys
@@ -71,6 +76,38 @@ def sure(records):
     return [k for r in records for k in sure_keys(r)]
 
 
+def _records(search):
+    """Every row of the **Search**'s **Records**, of a split set too, read in the order of their names."""
+    return [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(search)}/records*.jsonl")) for l in open(p)]
+
+
+class Seen(NamedTuple):
+    """What a **Search**'s **Records** already say is known: sets of values, as `doxo work_identity` reads them."""
+
+    doi: set     # every DOI the Records carry, bare and lower case
+    arxiv: set   # every arXiv ID, without its version
+    title: set   # every title, as its key
+
+
+def seen_in_records(search):
+    """The DOIs, arXiv IDs and titles a **Search**'s **Records** hold, for a stage that asks what it has seen.
+
+    A stage asks here instead of reaching into `records*.jsonl`, that file being this stage's own
+    (bautheac/doxo#140). It is worth asking of the **Records** and not only of the works: `doxo dedupe` folds a
+    group of them into one work row, which cannot carry every identifier of the group, so a DOI, an arXiv ID or a
+    title can live in no works file and still tell a stage it holds the work already (bautheac/doxo#138).
+
+    Keys and not rows, on purpose. A row carries an `id`, and a stage that lets the last row of an ID speak for a
+    work would let a **Record** retitle the work of an earlier stage and decide what that stage asks a source
+    with, which is the ordering hazard measured in bautheac/doxo#138. Values answer the same question and cannot
+    be taken for a work.
+    """
+    records = _records(search)
+    return Seen({k for k in (norm_doi(r.get("doi")) for r in records) if k},
+                {k for k in (unversioned(r.get("arxiv")) for r in records) if k},
+                {k for k in (title_key(r.get("title")) for r in records) if k})
+
+
 def main(argv):
     """Merge the records of the Search named into works, in the Review of the current folder."""
     parser = argparse.ArgumentParser(
@@ -93,7 +130,7 @@ def main(argv):
     other_key.add_argument(parser)
     args = parser.parse_args(argv)
     D = find().search(args.search)
-    recs = [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(D)}/records*.jsonl")) for l in open(p)]
+    recs = _records(D)
 
     for i, r in enumerate(recs):
         r["_k"], r["_at"] = keys(r), i
