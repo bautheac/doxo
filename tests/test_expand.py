@@ -13,7 +13,8 @@ from fake_network import Response, offline, run_doxo, throwaway_review, work, wr
 NAME = "search-a"
 
 # The seeds a Search's own search.toml names, as works.jsonl holds them. `doxo expand` reads the Search's
-# .jsonl files with a glob, and needs their rows to tell a record it already holds from one it has not.
+# works through `doxo search_files`, and needs their rows to tell a record it already holds from one it
+# has not.
 SEEDS = [{"id": "W0035", "title": "Analyst reports written by large language models", "doi": "10.1/aaa",
           "arxiv": None},
          {"id": "W0047", "title": "Earnings call transcripts read by language models", "doi": None,
@@ -94,12 +95,12 @@ class Command(unittest.TestCase):
 
 
 class SearchFolderPathIsReadAsAPath(unittest.TestCase):
-    """The stage globs `*.jsonl` in the Search's folder, which `doxo.toml` names, so that name is a path.
+    """The stage lists the files of the Search's folder, which `doxo.toml` names, so that name is a path.
 
-    This is the glob `doxo expand` learns the Search's own works from. A metacharacter in the folder's name,
-    or in any folder above it, made it read none of them -- so a record the Search already held came back as
-    a new row -- or read the folder beside it, so a work of another Review suppressed a record this one had
-    never seen.
+    `doxo search_files` does that listing for the stage and escapes the folder's name before it globs. A
+    metacharacter in the folder's name, or in any folder above it, made the stage read none of its works --
+    so a record the Search already held came back as a new row -- or read the folder beside it, so a work of
+    another Review suppressed a record this one had never seen.
     """
 
     def test_a_searches_folder_with_brackets_still_knows_the_works_it_wrote(self):
@@ -256,16 +257,19 @@ UNTITLED = "Forecasting disclosures with a retrieval benchmark nobody retyped"
 class OneIdInTwoFiles(unittest.TestCase):
     """Which of the Search's rows speaks for an ID that two of its files hold.
 
-    The stage reads the Search's files to tell a work it holds from one a source has just found, and
-    takes the last row of an ID it reads. It globs every `*.jsonl` but its own output and the
-    shortlist and reads them in the order of their names, so `works.jsonl` comes last and its row
-    speaks for an ID `hand.jsonl` holds too (bautheac/doxo#113). Which row speaks is not cosmetic:
-    the stage asks Semantic Scholar to match a seed by the title of that row, and only a seed it
-    matches gives up the works behind it.
+    The stage reads the Search's works through `doxo search_files`'s one reader, in the order of the
+    stages that write them, and takes the last row of an ID it reads. So the row typed in `hand.jsonl`
+    speaks for a work `works.jsonl` holds too, and the stage asks Semantic Scholar to match the seed by
+    that row's title (bautheac/doxo#116, the order settled in bautheac/doxo#138): what a researcher
+    typed is what the stage asks with, as it already is for `doxo add` and `doxo snowball`.
 
-    Pinned as what the stage does today, not as the target: read through `doxo search_files`'s one
-    reader the works come in the order of the stages instead, and which order the stage is to read is
-    the open question in bautheac/doxo#138. Settle it there, then move the stage and re-pin this.
+    Which row speaks is not cosmetic: only a seed the match finds gives up the works behind it, and it is
+    found by that one title. A hand-typed title no source holds is therefore worth less here than a
+    machine's, and this fixture measures that cost rather than hiding it -- nothing is written.
+
+    The stage once globbed every `*.jsonl` of the Search but its own output and the shortlist and read
+    them in the order of their names, which put `works.jsonl` last, so the machine's row spoke. That
+    assertion is what bautheac/doxo#138 was opened to settle, and it is reversed here.
     """
 
     def setUp(self):
@@ -274,7 +278,7 @@ class OneIdInTwoFiles(unittest.TestCase):
         write(self.dir / "works.jsonl", SEEDS)
         write(self.dir / "included.jsonl", [])
 
-    def test_the_works_row_of_an_id_two_files_hold_is_the_one_the_stage_asks_with(self):
+    def test_the_hand_row_of_an_id_two_files_hold_is_the_one_the_stage_asks_with(self):
         write(self.dir / "hand.jsonl", [{"id": "W0035", "title": SEED_IN_HAND, "doi": None, "arxiv": None}])
         matched = []
 
@@ -296,25 +300,28 @@ class OneIdInTwoFiles(unittest.TestCase):
         printed, code = run_doxo(["expand", NAME], self.review.root, serve)
 
         self.assertEqual(code, 0, printed)
-        self.assertEqual(matched[0], SEEDS[0]["title"], "the works row, not the hand row, was asked with")
-        self.assertNotIn(SEED_IN_HAND, matched)
+        self.assertEqual(matched[0], SEED_IN_HAND, "the hand row, not the works row, was asked with")
+        self.assertNotIn(SEEDS[0]["title"], matched, "the works row of that ID never reaches a query")
         self.assertEqual([json.loads(l)["title"] for l in (self.dir / "expand.jsonl").read_text().splitlines()],
-                         [REFERENCE], "the seed only the works row names led the stage to a work it had not seen")
-        self.assertIn("W0035 references: 1", printed)
+                         [], "the seed the hand row retitles gives up no work, so no reference row for it")
+        self.assertIn("W0035: not in Semantic Scholar", printed)
+        self.assertIn("added 0", printed)
 
 
 class RecordsFileTeachesTheStageWhatItKnows(unittest.TestCase):
-    """A work held only in the records file is still a work the stage knows.
+    """A work held only in the Records is still a work the stage knows, and is not written again.
 
-    `doxo dedupe` folds a group of records into one work row, and one row cannot hold the titles and
-    the DOIs of all of them: a record whose identifier no works file repeats is ordinary. The stage
-    today reads `records*.jsonl` and `lookups.jsonl` with its works, so such a record is known, and
-    a source that returns it again is not written as a new row (bautheac/doxo#113).
+    `doxo dedupe` folds a group of records into one work row, and one row cannot hold the titles and the
+    DOIs of all of them: a record whose identifier no works file repeats is ordinary. So the stage asks
+    `doxo dedupe` what its **Records** carry and unions that with the keys of the works rows it read,
+    both read through `dedupe.Seen.of` (bautheac/doxo#113, the accessor of bautheac/doxo#140, the order
+    settled in bautheac/doxo#138). Values and not rows: a **Record** thereby suppresses a new row without
+    ever entering the map of work IDs the seeds are looked up in.
 
-    Pinned as what the stage does today, not as the target: the one reader of the works files leaves
-    these rows unread, and which files `doxo expand` is to read is the open question in
-    bautheac/doxo#138. Neither file's rows carry an ID, so the seeds the stage looks up by ID are
-    not affected either way.
+    Guards, one per claim: this test for a single run, `test_a_rerun_adds_no_row_for_a_work_only_the_records_hold`
+    for the rerun a researcher gets by running the stage again, and tests/test_dedupe.py for the
+    `records*.jsonl` glob staying `doxo dedupe`'s alone. `lookups.jsonl` reaches no key set: its rows are
+    `{asked, found}` lookup answers, which name no work, and the stage reads that file only as its cache.
     """
 
     def setUp(self):

@@ -3,13 +3,19 @@
 The records-to-works behaviour itself is proven by the cross-stage tests (test_rerun,
 test_several_searches, test_work_identity, test_failed_requests, test_safe_writing), each of which
 runs the command on a throwaway **Review** with the network faked. What is here is the surface the
-stage ticket adds: its arguments, its help, its place in `doxo --help`, and the fact that it chooses
-its Search with `doxo.review`'s rule before it reads a file or asks a source.
+stage ticket adds: its arguments, its help, its place in `doxo --help`, the fact that it chooses
+its Search with `doxo.review`'s rule before it reads a file or asks a source, and the answer the
+module gives a stage that asks what its **Records** have already seen. The last is `seen_in_records`,
+reached through `importlib` and tested as a unit because no `doxo` command answers with it alone:
+`doxo expand` calls it partway through a run (that caller landed by bautheac/doxo#116), so what a
+command makes of the answer is tests/test_expand.py's, and what the answer is belongs here.
 """
-import shutil, tempfile, unittest
+import importlib, shutil, tempfile, unittest
 from unittest import mock
 
 from fake_network import Response, offline, run_doxo, throwaway_review, write
+
+dedupe = importlib.import_module("doxo.dedupe")
 
 NAME = "search-a"
 RECORD = {"source": "openalex", "query": "Q1", "title": "Analyst reports written by large language models",
@@ -191,6 +197,91 @@ as  written", "cited_by": 1, "retracted": null, "found_by": ["core:Q2"], "n_reco
 "s2": null, "venue": null, "type": null, "authors": ["Ada Lovelace"], "abstract": "", "cited_by": null, \
 "retracted": true, "found_by": ["openalex:Q1"], "n_records": 1, "id": "W0005"}
 """)
+
+
+class RecordsAnswerWhatIsAlreadySeen(unittest.TestCase):
+    """`dedupe.seen_in_records`: what the Records of a Search say a stage has already seen.
+
+    `doxo expand` decides which candidates are new from the DOIs, arXiv IDs and titles of the works it
+    read, and `doxo dedupe` folds a group of records into one work row, which cannot hold all of their
+    identifiers (bautheac/doxo#138). So a DOI or a title can live in `records*.jsonl` alone and still
+    keep a paper out of `expand.jsonl`, and the accessor is how the stage learns it without globbing
+    this module's file (bautheac/doxo#140, the caller landed by bautheac/doxo#116). It is tested as a
+    unit because no `doxo` command answers with it alone, which is why tests/test_work_ids.py reaches
+    its module through `importlib` too.
+    """
+
+    def test_the_three_files_of_one_search_are_answered_as_normalised_keys(self):
+        """Every `records*.jsonl` of the Search is asked, each value in the form `doxo work_identity` reads."""
+        search = throwaway_review(self, NAME).search(NAME)
+        write(search / "records.jsonl", [
+            {"source": "openalex", "query": "Q1", "rank": 1, "doi": "https://doi.org/10.1/AAA",
+             "title": "Analyst Reports Written by LARGE LANGUAGE models", "arxiv": None},
+            {"source": "web", "query": "Q3", "rank": 9},  # a Record that carries no identifier at all
+        ])
+        write(search / "records2.jsonl", [
+            {"source": "arxiv", "query": "Q2", "rank": 1, "doi": "10.48550/arXiv.2502.00002",
+             "title": None, "arxiv": "2502.00002v3"},
+        ])
+        write(search / "records-backfill.jsonl", [
+            {"source": "core", "query": "Q4", "rank": 1, "doi": None,
+             "title": "Earnings-call transcripts, read by a model", "arxiv": None},
+        ])
+
+        seen = dedupe.seen_in_records(search)
+
+        self.assertEqual(seen.doi, {"10.1/aaa", "10.48550/arxiv.2502.00002"})
+        self.assertEqual(seen.arxiv, {"2502.00002"})
+        self.assertEqual(seen.title, {"analyst reports written by large language models",
+                                      "earnings call transcripts read by a model"})
+
+    def test_a_search_with_no_records_answers_nothing(self):
+        """A Search that never ran `doxo search`, or whose Records are in another file, asks for no suppression."""
+        search = throwaway_review(self, NAME).search(NAME)
+        write(search / "works.jsonl", [{"id": "W0001", "title": "Analyst reports written by large language models"}])
+
+        seen = dedupe.seen_in_records(search)
+
+        self.assertEqual((seen.doi, seen.arxiv, seen.title), (set(), set(), set()))
+
+    def test_a_record_that_carries_an_id_lends_that_id_to_nothing(self):
+        """Keys and not rows: a **Record** must never answer for the **Work** whose ID it was written with.
+
+        `doxo expand` builds its map of work IDs from the rows it reads, the last row of an ID speaking for the
+        work (bautheac/doxo#138). Handing that list records -- rows that carry an ID, when a researcher or a
+        stage puts one on them -- would let a record retitle a work and decide what the stage asks a source with.
+        This row is the one measured there, and no field of the answer holds it.
+        """
+        search = throwaway_review(self, NAME).search(NAME)
+        write(search / "records.jsonl", [
+            {"id": "W0047", "source": "openalex", "query": "Q1", "rank": 1, "doi": "10.2139/repeat",
+             "title": "Earnings call transcripts read by a second language model", "arxiv": None},
+        ])
+
+        seen = dedupe.seen_in_records(search)
+
+        self.assertEqual(seen.doi, {"10.2139/repeat"})
+        self.assertEqual(seen.title, {"earnings call transcripts read by a second language model"})
+        self.assertEqual(seen.arxiv, set())
+
+    def test_an_arxiv_lending_doi_is_answered_as_the_doi_and_not_also_as_an_id(self):
+        """What the accessor gives is what each field of a **Record** holds, read through `doxo work_identity`.
+
+        The stage that folds a group of **Records** into one work row does take an arXiv DOI for the arXiv ID it
+        repeats, and says so in the row it writes (`keys`, above). This accessor does not fold: a stage that asks
+        what has been seen gets the value its own reading of a row would give it, so feeding it changes nothing
+        about which candidates a Search already knows (bautheac/doxo#140).
+        """
+        search = throwaway_review(self, NAME).search(NAME)
+        write(search / "records.jsonl", [
+            {"source": "arxiv", "query": "Q1", "rank": 1, "doi": "10.48550/arXiv.2503.11111",
+             "title": "Forecasting disclosures with a retrieval benchmark", "arxiv": None},
+        ])
+
+        seen = dedupe.seen_in_records(search)
+
+        self.assertEqual(seen.doi, {"10.48550/arxiv.2503.11111"})
+        self.assertEqual(seen.arxiv, set())
 
 
 if __name__ == "__main__":

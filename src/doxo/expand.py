@@ -1,6 +1,9 @@
 """Searches the first run left out: Crossref for SSRN and NBER, and Semantic Scholar.
 
-`doxo expand <search>` writes `<search>/expand.jsonl`: the records no other file holds.
+`doxo expand <search>` writes `<search>/expand.jsonl`: a row for each work its sources name that none
+of the Search's works files holds. A **Record** of the Search suppresses a new row too, by the DOI,
+arXiv ID or title it carries, which is asked of `doxo dedupe` rather than read from the file: one work
+row cannot hold every identifier of the records folded into it.
 
   SSRN and NBER: each query family's plain string against Crossref, restricted to
     the SSRN (10.2139) and NBER (10.3386) DOI prefixes, 50 hits each.
@@ -18,9 +21,9 @@ A rerun keeps every earlier row, its ID (E-####) and its stored values, as src/d
 describes, and prints where the sources differ from them.
 Any request that still fails after retries stops the run before anything is written.
 """
-import argparse, glob, json, os, re
+import argparse, os, re
 
-from doxo import credentials, other_key, search_definition, search_name, shortlist
+from doxo import credentials, dedupe, other_key, search_definition, search_name, search_files, shortlist
 from doxo.kept_rows import Kept, blank, sure_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, require, stop_unwritten
@@ -62,8 +65,9 @@ def main(argv):
                     "against Crossref, restricted to the SSRN and NBER DOI prefixes; Semantic Scholar "
                     "recommendations from every included work; and the references and citations of the "
                     "seeds OpenAlex lacks. Reads the Search's own search.toml and its included.jsonl, "
-                    "which only doxo add creates, and writes <search>/expand.jsonl (the records no "
-                    "other file holds). A rerun keeps every earlier row, its E-#### ID and its stored "
+                    "which only doxo add creates, and writes <search>/expand.jsonl (a row for each "
+                    "work no other file of the Search names by DOI, arXiv ID or title). A rerun keeps "
+                    "every earlier row, its E-#### ID and its stored "
                     "values, and prints where the sources differ from them. A request that still fails "
                     "after retries stops the run before expand.jsonl is written. Asks with the "
                     "semantic_scholar_api_key and crossref_mailto variables, never prints a key, and "
@@ -92,8 +96,7 @@ def main(argv):
     MISSING_SEEDS = DEFINITION["semantic_scholar_seeds"]
     # The plain string of each query family, under the family's name up to its first "_".
     QUERIES = [(qid.split("_")[0], q["plain"]) for qid, q in DEFINITION["queries"].items()]
-    known = [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(D)}/*.jsonl"))
-             if not p.endswith(("expand.jsonl", "included.jsonl")) for l in open(p)]
+    known = list(search_files.work_rows(D, before="expand"))  # the earlier stages' works, in stage order
     included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
     work_ids = WorkIds.of(D)
     by_id = {w["id"]: w for w in known if "id" in w}
@@ -154,9 +157,16 @@ def main(argv):
                 offset = (j or {}).get("next")
             print(f"{wid} {route}: {n}")
 
-    known_doi = {norm_doi(w.get("doi")) for w in known} - {None}
-    known_ax = {unversioned(w.get("arxiv")) for w in known} - {None}
-    known_t = {title_key(w.get("title")) for w in known}
+    # What is known comes from the works rows read above and from the Records, both read the same way, through
+    # `dedupe.Seen.of`. The Records are asked of `doxo dedupe` rather than read from their file here, because
+    # that stage folds a group of them into one work row, which cannot carry every identifier of the group, so
+    # a DOI, an arXiv ID or a title can live in no works file (bautheac/doxo#138, the accessor of
+    # bautheac/doxo#140).
+    works_seen = dedupe.Seen.of(known)
+    records_seen = dedupe.seen_in_records(D)
+    known_doi = works_seen.doi | records_seen.doi
+    known_ax = works_seen.arxiv | records_seen.arxiv
+    known_t = works_seen.title | records_seen.title
 
     # Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
     # even when a source stops returning one or a later search finds the same work.
