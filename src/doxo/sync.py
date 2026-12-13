@@ -358,6 +358,36 @@ class Plan(NamedTuple):
     summary: str
 
 
+# What `upload_for` decides about the PDF a Search holds for an item the library already has.
+PDF_REGISTERED = "registered"
+PDF_FOREIGN = "foreign"
+PDF_RESUME = "resume"
+PDF_NEW = "new"
+
+
+def upload_for(attachments, pdf):
+    """What to do about the PDF a Search holds for an item the library already has: (case, key).
+
+    `attachments` are that item's PDF attachments, as `Library.pdf_attachments` gives them, and `pdf` the
+    file a Search holds. The case is one of the four above: `PDF_REGISTERED` and `PDF_FOREIGN` add nothing,
+    and only a foreign one is said out loud; `PDF_RESUME` carries the key of our own attachment whose upload
+    stopped, and `PDF_NEW` says the item has no PDF attachment of any kind. The key is None in every case
+    but that one.
+
+    A pure function of its two arguments, so the rule is a value a test can call: it has no `lid` to print.
+    """
+    # The server sets md5 only once the file is registered.
+    if any(k.get("md5") for k in attachments):
+        return PDF_REGISTERED, None
+    # Without it, one this script made is an upload that stopped halfway. Any other is the
+    # user's: it is not touched, and the item gets no second PDF.
+    if any(MARKER not in (k.get("note") or "") or k.get("filename") != os.path.basename(pdf) for k in attachments):
+        return PDF_FOREIGN, None
+    if attachments:
+        return PDF_RESUME, attachments[0]["key"]
+    return PDF_NEW, None
+
+
 def plan(library, d, name, overwrite=False):
     """Read the shortlists of every search and the library and decide what to write. Writes nothing."""
     search_definition.read(d, "tag")  # stop now if this search has no definition
@@ -417,16 +447,11 @@ def plan(library, d, name, overwrite=False):
         pdf = held.get(followed[lid]["id"]) if lid in followed else None
         if not pdf:
             continue
-        pdfs = library.pdf_attachments(i["key"])
-        # The server sets md5 only once the file is registered.
-        if any(k.get("md5") for k in pdfs):
-            continue
-        # Without it, one this script made is an upload that stopped halfway. Any other is the
-        # user's: it is not touched, and the item gets no second PDF.
-        if any(MARKER not in (k.get("note") or "") or k.get("filename") != os.path.basename(pdf) for k in pdfs):
+        case, key = upload_for(library.pdf_attachments(i["key"]), pdf)
+        if case == PDF_FOREIGN:
             print(f"{lid}: no PDF added, it has one this script did not make")
-            continue
-        uploads.append(Upload(lid, i["key"], pdf, pdfs[0]["key"] if pdfs else None))
+        elif case != PDF_REGISTERED:
+            uploads.append(Upload(lid, i["key"], pdf, key))
     uploads += [Upload(lid, None, held[w["id"]], None) for w, _, lid in new if w["id"] in held]
 
     return Plan(coll, tags, changes, new, uploads, kept, f"targets={len(targets)} already={len(have)} new={len(new)}")
