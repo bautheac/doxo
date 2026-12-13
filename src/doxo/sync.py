@@ -88,6 +88,34 @@ class Altero(NamedTuple):
             return json.loads(r.read() or b"null")
 
 
+class Library(NamedTuple):
+    """The reads `doxo sync` makes of the library, over the Altero it asks.
+
+    Each read is one listing a page at a time, as `every` does it, in the order the plan asks for them:
+    nothing is cached, batched or reordered, because the run's requests are what its tests pin."""
+
+    altero: Altero
+
+    def collections_named(self, name):
+        """The keys of every collection with that name."""
+        return [c["key"] for c in every(self.altero, "/collections") if c["data"]["name"] == name]
+
+    def items_in(self, coll):
+        """Map lit-id to item for every top-level item in the collection."""
+        have = {}
+        for i in every(self.altero, f"/collections/{coll}/items/top"):
+            for line in (i["data"].get("extra") or "").splitlines():
+                if line.startswith("lit-id: "):
+                    have[line[8:].strip()] = i
+        return have
+
+    def pdf_attachments(self, item_key):
+        """The data of the item's child attachments that are PDFs. A web link is not a PDF, whatever it
+        points at."""
+        return [k["data"] for k in every(self.altero, f"/items/{item_key}/children")
+                if k["data"].get("contentType") == "application/pdf" and k["data"].get("linkMode") != "linked_url"]
+
+
 def raw(method, url, body, headers):
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     with OPENER.open(req, timeout=120) as r:
@@ -279,16 +307,6 @@ def every(altero, path):
         rows += page
 
 
-def collection_items(altero, coll):
-    """Map lit-id to item for every top-level item in the collection."""
-    have = {}
-    for i in every(altero, f"/collections/{coll}/items/top"):
-        for line in (i["data"].get("extra") or "").splitlines():
-            if line.startswith("lit-id: "):
-                have[line[8:].strip()] = i
-    return have
-
-
 def items_followed(have, combined, work_ids):
     """{lit-id of each item to bring in line: the shortlist row it follows}. The rest are left
     as they are: unknown, excluded, or a second item of a work."""
@@ -340,7 +358,7 @@ class Plan(NamedTuple):
     summary: str
 
 
-def plan(altero, d, name, overwrite=False):
+def plan(library, d, name, overwrite=False):
     """Read the shortlists of every search and the library and decide what to write. Writes nothing."""
     search_definition.read(d, "tag")  # stop now if this search has no definition
     combined = shortlist.across_searches(d)
@@ -357,14 +375,14 @@ def plan(altero, d, name, overwrite=False):
         elif not shortlist.excluded(w) and w["id"] in held:
             targets.append((w, "has-fulltext"))
 
-    named = [c["key"] for c in every(altero, "/collections") if c["data"]["name"] == name]
+    named = library.collections_named(name)
     if len(named) > 1:
         sys.exit(f'{len(named)} collections are named "{name}" ({", ".join(named)}): '
                  "rename all but one. Nothing written.")
     coll = named[0] if named else None
     if coll:
         print("reusing collection", coll)
-    have = collection_items(altero, coll) if coll else {}
+    have = library.items_in(coll) if coll else {}
 
     work_ids = WorkIds.of(d)
     followed = items_followed(have, combined, work_ids)
@@ -399,9 +417,7 @@ def plan(altero, d, name, overwrite=False):
         pdf = held.get(followed[lid]["id"]) if lid in followed else None
         if not pdf:
             continue
-        # A web link is not a PDF, whatever it points at.
-        pdfs = [k["data"] for k in every(altero, f"/items/{i['key']}/children")
-                if k["data"].get("contentType") == "application/pdf" and k["data"].get("linkMode") != "linked_url"]
+        pdfs = library.pdf_attachments(i["key"])
         # The server sets md5 only once the file is registered.
         if any(k.get("md5") for k in pdfs):
             continue
@@ -536,13 +552,13 @@ def main(argv):
         sys.exit(f"no Search in {review.searches}: nothing to sync, so {review.collection} was left untouched")
     # Named in the guard above, so a Review doxo cannot read stops on its config and a missing key is
     # said before any folder is listed or any request sent.
-    altero = Altero(os.environ["altero_api_url"].rstrip("/"), os.environ["altero_api_key"],
-                    os.environ["altero_user_id"])
+    library = Library(Altero(os.environ["altero_api_url"].rstrip("/"), os.environ["altero_api_key"],
+                             os.environ["altero_user_id"]))
     # Any Search of the Review reads the same Review: the Searches are the config's, and so is the collection.
     # The one thing the anchor still decides is which file goes up when two Searches hold a different PDF of
     # one work under the same ID. The earliest holds it, as the earliest speaks for every shared row does.
-    todo = plan(altero, str(searches[0]), review.collection, args.overwrite)
+    todo = plan(library, str(searches[0]), review.collection, args.overwrite)
     if args.dry_run:
         preview(todo, review.collection)
     else:
-        send(altero, todo, review.collection)
+        send(library.altero, todo, review.collection)
