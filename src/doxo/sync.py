@@ -94,7 +94,7 @@ def raw(method, url, body, headers):
         return r.read()
 
 
-# Kept by the server on every attachment item this script makes. A filename proves nothing.
+# Stored by the server on every attachment item this script makes. A filename proves nothing.
 MARKER = "Uploaded by lit_altero.py"
 
 
@@ -216,7 +216,7 @@ def to_item(w, coll, tags, reason):
     return {**item, "collections": [coll], "tags": [{"tag": t} for t in (*tags, reason)]}
 
 
-class Kept(NamedTuple):
+class KeptField(NamedTuple):
     lid: str
     field: str
     held: object  # the library's value
@@ -243,7 +243,7 @@ def change(item, w, tags, overwrite=False):
             take[f] = wanted[f]
             digests[f] = fingerprint(wanted[f])
         else:
-            kept.append(Kept(w["id"], f, held[f], wanted[f]))
+            kept.append(KeptField(w["id"], f, held[f], wanted[f]))
             if f in base:
                 digests[f] = base[f]
         if f == "itemType":
@@ -336,7 +336,7 @@ class Plan(NamedTuple):
     changes: list[Change]
     new: list[New]
     uploads: list[Upload]
-    kept: list[Kept]  # fields left as a person set them
+    kept: list[KeptField]  # fields left as a person set them
     summary: str
 
 
