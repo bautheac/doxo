@@ -10,6 +10,7 @@ import importlib, pathlib, tempfile, unittest
 from fake_network import write
 
 WorkIds = importlib.import_module("doxo.work_ids").WorkIds
+file_order = importlib.import_module("doxo.search_files").file_order
 
 
 class MarksGivenDirectly(unittest.TestCase):
@@ -102,6 +103,44 @@ class MarksReadFromTheReview(unittest.TestCase):
         write(earlier / "works.jsonl", [{"id": "W0003", "merged_into": "W0001"}])
 
         self.assertEqual(list(WorkIds.of(folder).marks), ["W0003", "W0002", "W0009"])
+
+
+class WorksFilesOrderedForReading(unittest.TestCase):
+    """The order `doxo search_files` reads a Search's files of works in, asked of `file_order`.
+
+    `search_files` is a module the stages share, not a stage: no `doxo` command runs it. What
+    bautheac/doxo#113 fixed is this sort key, and every caller reads in whatever order it gives.
+    """
+
+    def test_a_snowball_round_sorts_by_number_so_round_2_precedes_round_10(self):
+        """The files of the stages, in stage order; a file of no stage keeps its place behind them."""
+        names = ["hand.jsonl", "snowball-10.jsonl", "expand.jsonl", "snowball-2.jsonl",
+                 "works.jsonl", "snowball-1.jsonl", "records.jsonl", "included.jsonl"]
+
+        self.assertEqual(sorted(names, key=file_order),
+                         ["works.jsonl", "snowball-1.jsonl", "snowball-2.jsonl", "snowball-10.jsonl",
+                          "hand.jsonl", "expand.jsonl", "included.jsonl", "records.jsonl"])
+
+    def test_two_names_of_one_round_and_a_round_that_is_a_word_keep_a_fixed_order(self):
+        """A round is written as it was given, so "01" and "1" are two names of one round
+        (tests/test_snowball.py) and a round can be a word: none may collapse onto another's key."""
+        names = ["snowball-1.jsonl", "snowball-late.jsonl", "snowball-01.jsonl", "snowball-2.jsonl"]
+
+        self.assertEqual(sorted(names, key=file_order),
+                         ["snowball-01.jsonl", "snowball-1.jsonl", "snowball-2.jsonl",
+                          "snowball-late.jsonl"])
+        self.assertEqual(len({file_order(n) for n in names}), len(names))
+
+    def test_a_key_stays_the_pair_of_stage_and_text_a_caller_min_compares_with(self):
+        """`doxo kept_rows` places the earliest works file with the literal `(0, "")` beside these
+        keys: a key whose second part is not a text raises a TypeError in that comparison."""
+        for name in ("works.jsonl", "snowball-1.jsonl", "snowball-01.jsonl", "snowball-10.jsonl",
+                     "hand.jsonl", "expand.jsonl", "records.jsonl"):
+            with self.subTest(name=name):
+                key = file_order(name)
+                self.assertEqual(len(key), 2)
+                self.assertIsInstance(key[1], str)
+                self.assertEqual(min([(0, ""), key]), (0, ""))
 
 
 class RowsGivenDirectly(unittest.TestCase):

@@ -20,12 +20,13 @@ Access routes are looked up for the new rows alone, the way the access stage doe
 unpaywall_email and core_api_key variables, never printing a key, and stopping before any request when
 one of them is missing. A lookup that still fails after retries stops the run and adds nothing.
 """
-import argparse, glob, json, os, sys
+import argparse, glob, os, sys
 
 from doxo import credentials, search_name, shortlist
 from doxo.kept_rows import RANK, work_id
 from doxo.open_copy import look_up
 from doxo.review import find
+from doxo.search_files import work_rows
 from doxo.source_fetch import stop_unwritten
 from doxo.work_ids import WorkIds
 
@@ -63,9 +64,7 @@ def main(argv):
     credentials.stop_if_missing(*ASKS_WITH)
     here = glob.escape(D)  # the folder of a Review comes from its config, so it is a path first
 
-    meta = {}
-    for path in [f"{D}/works.jsonl", *sorted(glob.glob(f"{here}/snowball-*.jsonl")), f"{D}/hand.jsonl", f"{D}/expand.jsonl"]:
-        meta.update({r["id"]: r for r in map(json.loads, lines(path))})
+    meta = {r["id"]: r for r in work_rows(D)}  # stage order, so the row of a later stage speaks
 
     snowball = sorted(os.path.basename(p) for p in glob.glob(f"{here}/screening-snowball-*.txt"))
     decisions = {}  # work id -> (decision, code, file)
