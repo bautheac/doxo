@@ -5,8 +5,7 @@ Review share one set of work IDs (docs/adr/0002), so reading a Search means read
 Searches in the same searches folder too: which folders those are is `doxo search_name`'s rule.
 
 Reading is all this module does. It never writes a file, and it never decides which row of a
-work speaks for it: that is `doxo work_ids`, which reads the order yielded here as the later stage
-speaking for an ID's fields.
+work speaks for it: that is `doxo work_ids`, which reads the order below as the order of the stages.
 `doxo check` does not use this (docs/adr/0001).
 """
 import glob

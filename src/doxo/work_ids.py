@@ -76,20 +76,14 @@ class WorkIds:
 
 
 def one_per_id(rows):
-    """{ID: the row that speaks for it} — the last of the rows handed for each ID.
+    """{ID: the row that speaks for it} — the last of the rows handed for each ID, kept as it was handed.
 
-    A **Search** writes one file of works per stage, so an ID a later stage found again has a row in each of
-    them, and the row of the later file speaks for its fields: the title typed in `hand.jsonl` is the one
-    `doxo add` copies into the **Shortlist** row it writes, and a snowball round resolves a seed by that work's
-    row of the latest round it had reached. Three stages folded this dict out of `doxo search_files`'s rows
-    themselves, so the rule was a comment and no name (bautheac/doxo#141, the order settled in
-    bautheac/doxo#138).
+    A work a Search found in two files has two rows of one ID, and only one of them can be read for its
+    fields: this takes the last, so the row of the later file speaks (bautheac/doxo#141, the order settled in
+    bautheac/doxo#138). Three stages folded that dict themselves before it had a name.
 
-    Which position wins is decided here; what the positions mean is `doxo search_files`'s rule. So the order is
-    the caller's, as it is for `one_per_work`: handed rows in the order `work_rows` yields them, the later stage
-    speaks, and handed them in another order it does not.
-
-    A row carrying no ID is left out, as `doxo expand` already left it out: an ID is the only way a stage names
-    a work, so a row without one answers for nothing.
+    Which position wins is this module's answer, so the order is the caller's, as it is for `one_per_work`.
+    Every row handed must carry an ID: the rows `doxo expand` reads are filtered for that before the call, as
+    they were when the fold was inline.
     """
-    return {r["id"]: r for r in rows if r.get("id")}
+    return {r["id"]: r for r in rows}

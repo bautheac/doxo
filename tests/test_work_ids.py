@@ -183,13 +183,15 @@ class OnePerId(unittest.TestCase):
     """one_per_id(rows) answers which row speaks for each ID, of the rows handed it, in that order.
 
     Three stages folded the Search's works rows into a dict of their own to ask this, so the rule lived in
-    `add.py`'s comment rather than in a name (bautheac/doxo#141). Handed them in the order
-    `doxo search_files` reads them, the last row of an ID is the row of the later stage, which is the title
-    `doxo add` copies out of `hand.jsonl`.
+    `add.py`'s comment rather than in a name (bautheac/doxo#141). Handed them in the order `doxo
+    search_files` reads them, the last row of an ID is the row of the later file that holds it, which is the
+    title `doxo add` writes and the identifiers `doxo snowball` resolves a seed by -- proved running those
+    stages by `tests/test_add.py` and `tests/test_expand.py`.
 
     It settles an ID and not a **Work**, which is the difference these tests are about: `one_per_work` above
     keeps one row of a Work, and takes the earliest of them, while a work held under two IDs answers twice
-    here. A stage that wants one row per Work and one row per ID asks both, as `doxo add` does.
+    here. `doxo expand` asks both, since it takes a seed's fields from one row of one ID and the Work's row
+    out of the **Shortlist**.
     """
 
     def test_the_later_of_two_rows_of_one_id_speaks(self):
@@ -199,13 +201,12 @@ class OnePerId(unittest.TestCase):
 
         self.assertEqual(speaking, {"W0001": {"id": "W0001", "title": "the row typed by hand"}})
 
-    def test_a_row_with_no_id_is_answered_for_by_nobody(self):
-        """`work_rows` yields a row that carries no ID (tests/test_work_rows.py pins that), so a fold that
-        keyed by `row["id"]` raised on it. `doxo expand` skipped such a row and the other two stages did not,
-        which the shared fold settles one way rather than two."""
-        speaking = one_per_id([{"title": "a row with no ID"}, {"id": "W0001"}])
+    def test_the_row_comes_back_as_it_was_handed(self):
+        """Not a copy: `doxo snowball` hands the values of this dict to `doxo kept_rows`, which notes on the
+        row what the run found of it, so a fold that rebuilt the row would write onto a copy."""
+        row = {"id": "W0001", "title": "the machine's row"}
 
-        self.assertEqual(list(speaking), ["W0001"])
+        self.assertIs(one_per_id([row])["W0001"], row)
 
     def test_the_two_ids_of_one_work_both_answer_where_one_per_work_keeps_one(self):
         """W0002 merged into W0001, one row each: the pair is one **Work**, so `one_per_work` keeps the
