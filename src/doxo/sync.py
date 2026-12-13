@@ -89,7 +89,7 @@ class Altero(NamedTuple):
 
 
 class Library(NamedTuple):
-    """The reads `doxo sync` makes of the library, over the Altero it asks.
+    """The reads and the writes `doxo sync` makes of the library, over the Altero it asks.
 
     Each read is one listing a page at a time, as `every` does it, in the order the plan asks for them:
     nothing is cached, batched or reordered, because the run's requests are what its tests pin."""
@@ -115,6 +115,53 @@ class Library(NamedTuple):
         return [k["data"] for k in every(self.altero, f"/items/{item_key}/children")
                 if k["data"].get("contentType") == "application/pdf" and k["data"].get("linkMode") != "linked_url"]
 
+    def create_collection(self, name):
+        """The key of the new collection of that name."""
+        res = self.altero.call("POST", "/collections", [{"name": name}])
+        return res["successful"]["0"]["key"]
+
+    def update_item(self, item, data):
+        """Put the item as given, and only while it still carries the version it was read at. The
+        library refuses a stale one, which reaches the caller as an HTTPError."""
+        return self.altero.call("PUT", f"/items/{item['key']}", data,
+                                {"If-Unmodified-Since-Version": str(item["version"])})
+
+    def create_items(self, items):
+        """One batch of items as the library answers it: `successful` and `failed`. How the batch was
+        made is the caller's."""
+        return self.altero.call("POST", "/items", items)
+
+    def attach_pdf(self, parent, path, resume=None):
+        """Zotero file-upload flow: attachment item, upload authorization, upload, register.
+
+        With `resume`, the key of an attachment item whose file never arrived.
+        """
+        blob = open(path, "rb").read()
+        fname = os.path.basename(path)
+        key = resume
+        if key is None:
+            res = self.altero.call("POST", "/items", [{
+                "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
+                "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
+                "note": MARKER, "tags": [], "relations": {},
+            }])
+            if res.get("failed"):
+                raise RuntimeError(json.dumps(res["failed"]))
+            key = res["successful"]["0"]["key"]
+        form = urllib.parse.urlencode({
+            "md5": hashlib.md5(blob).hexdigest(), "filename": fname,
+            "filesize": len(blob), "mtime": int(os.path.getmtime(path) * 1000),
+        }).encode()
+        hdr = {"Zotero-API-Key": self.altero.key, "Zotero-API-Version": "3", "If-None-Match": "*",
+               "Content-Type": "application/x-www-form-urlencoded"}
+        url = f"{self.altero.base}/users/{self.altero.user}/items/{key}/file"
+        auth = json.loads(raw("POST", url, form, hdr))
+        if auth.get("exists"):
+            return
+        body = auth["prefix"].encode("latin-1") + blob + auth["suffix"].encode("latin-1")
+        raw("POST", auth["url"], body, {"Content-Type": auth["contentType"]})
+        raw("POST", url, urllib.parse.urlencode({"upload": auth["uploadKey"]}).encode(), hdr)
+
 
 def raw(method, url, body, headers):
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
@@ -124,37 +171,6 @@ def raw(method, url, body, headers):
 
 # Stored by the server on every attachment item this script makes. A filename proves nothing.
 MARKER = "Uploaded by lit_altero.py"
-
-
-def attach_pdf(altero, parent, path, key=None):
-    """Zotero file-upload flow: attachment item, upload authorization, upload, register.
-
-    With key, resumes an attachment item whose file never arrived.
-    """
-    blob = open(path, "rb").read()
-    fname = os.path.basename(path)
-    if key is None:
-        res = altero.call("POST", "/items", [{
-            "itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
-            "title": "Full Text PDF", "contentType": "application/pdf", "filename": fname,
-            "note": MARKER, "tags": [], "relations": {},
-        }])
-        if res.get("failed"):
-            raise RuntimeError(json.dumps(res["failed"]))
-        key = res["successful"]["0"]["key"]
-    form = urllib.parse.urlencode({
-        "md5": hashlib.md5(blob).hexdigest(), "filename": fname,
-        "filesize": len(blob), "mtime": int(os.path.getmtime(path) * 1000),
-    }).encode()
-    hdr = {"Zotero-API-Key": altero.key, "Zotero-API-Version": "3", "If-None-Match": "*",
-           "Content-Type": "application/x-www-form-urlencoded"}
-    url = f"{altero.base}/users/{altero.user}/items/{key}/file"
-    auth = json.loads(raw("POST", url, form, hdr))
-    if auth.get("exists"):
-        return
-    body = auth["prefix"].encode("latin-1") + blob + auth["suffix"].encode("latin-1")
-    raw("POST", auth["url"], body, {"Content-Type": auth["contentType"]})
-    raw("POST", url, urllib.parse.urlencode({"upload": auth["uploadKey"]}).encode(), hdr)
 
 
 CONFERENCE_DOI = ("10.1145/", "10.48448/", "10.18653/", "10.1609/aaai")
@@ -499,18 +515,16 @@ def preview(todo, name):
     print("dry run: nothing written")
 
 
-def send(altero, todo, name):
+def send(library, todo, name):
     coll = todo.collection
     if coll is None:
-        res = altero.call("POST", "/collections", [{"name": name}])
-        coll = res["successful"]["0"]["key"]
+        coll = library.create_collection(name)
         print("created collection", coll)
 
     fixed = 0
     for lid, item, data, _ in todo.changes:
         try:
-            altero.call("PUT", f"/items/{item['key']}", data,
-                        {"If-Unmodified-Since-Version": str(item["version"])})
+            library.update_item(item, data)
             fixed += 1
         except urllib.error.HTTPError as e:
             print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
@@ -520,8 +534,8 @@ def send(altero, todo, name):
     created = {}  # lit-id -> key of its new item
     for i in range(0, len(todo.new), 50):
         batch = todo.new[i : i + 50]
-        res = altero.call("POST", "/items",
-                          [to_item({**w, "id": lid}, coll, todo.tags[w["id"]], reason) for w, reason, lid in batch])
+        res = library.create_items(
+            [to_item({**w, "id": lid}, coll, todo.tags[w["id"]], reason) for w, reason, lid in batch])
         for n, why in res.get("failed", {}).items():
             lid = batch[int(n)].lid
             left_out = "".join(f"; {os.path.basename(u.pdf)} not attached" for u in todo.uploads if u.lid == lid)
@@ -535,7 +549,7 @@ def send(altero, todo, name):
     for lid, parent, pdf, resume in todo.uploads:
         parent = parent or created.get(lid)
         if parent:
-            attach_pdf(altero, parent, pdf, resume)
+            library.attach_pdf(parent, pdf, resume)
             attached += 1
     print("pdfs attached", attached)
 
@@ -586,4 +600,4 @@ def main(argv):
     if args.dry_run:
         preview(todo, review.collection)
     else:
-        send(library.altero, todo, review.collection)
+        send(library, todo, review.collection)
