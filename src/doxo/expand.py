@@ -18,9 +18,9 @@ A rerun keeps every earlier row, its ID (E-####) and its stored values, as src/d
 describes, and prints where the sources differ from them.
 Any request that still fails after retries stops the run before anything is written.
 """
-import argparse, glob, json, os, re
+import argparse, os, re
 
-from doxo import credentials, other_key, search_definition, search_name, shortlist
+from doxo import credentials, dedupe, other_key, search_definition, search_name, search_files, shortlist
 from doxo.kept_rows import Kept, blank, sure_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, require, stop_unwritten
@@ -92,8 +92,7 @@ def main(argv):
     MISSING_SEEDS = DEFINITION["semantic_scholar_seeds"]
     # The plain string of each query family, under the family's name up to its first "_".
     QUERIES = [(qid.split("_")[0], q["plain"]) for qid, q in DEFINITION["queries"].items()]
-    known = [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(D)}/*.jsonl"))
-             if not p.endswith(("expand.jsonl", "included.jsonl")) for l in open(p)]
+    known = list(search_files.work_rows(D, before="expand"))  # the earlier stages' works, in stage order
     included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
     work_ids = WorkIds.of(D)
     by_id = {w["id"]: w for w in known if "id" in w}
@@ -154,9 +153,14 @@ def main(argv):
                 offset = (j or {}).get("next")
             print(f"{wid} {route}: {n}")
 
-    known_doi = {norm_doi(w.get("doi")) for w in known} - {None}
-    known_ax = {unversioned(w.get("arxiv")) for w in known} - {None}
-    known_t = {title_key(w.get("title")) for w in known}
+    # What the Records hold counts as known too, and is asked of `doxo dedupe` rather than read from the
+    # files: `doxo dedupe` folds a group of records into one work row, which cannot carry every identifier of
+    # the group, so a DOI, an arXiv ID or a title can live in no works file (bautheac/doxo#138, the values
+    # read through the accessor of bautheac/doxo#140).
+    seen = dedupe.seen_in_records(D)
+    known_doi = {norm_doi(w.get("doi")) for w in known} - {None} | seen.doi
+    known_ax = {unversioned(w.get("arxiv")) for w in known} - {None} | seen.arxiv
+    known_t = {title_key(w.get("title")) for w in known} | seen.title
 
     # Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
     # even when a source stops returning one or a later search finds the same work.
