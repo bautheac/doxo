@@ -55,6 +55,15 @@ def file_order(path):
     return len(STAGE_FILES), name
 
 
+def works_file(path):
+    """Whether this file of a **Search** holds its works: a file of one of the four kinds.
+
+    The kind is what the name starts with, which is what `file_order` reads, so a name that only
+    starts like one of them (`handwritten.jsonl`) answers yes. This is the one test both readers make.
+    """
+    return file_order(path)[0] < len(STAGE_FILES)
+
+
 def rows_with_ids(search):
     """(file, row) for every row of the search's files that has an ID."""
     for path in sorted(glob.glob(f"{glob.escape(search)}/*.jsonl"), key=file_order):
@@ -74,10 +83,9 @@ def work_rows(search, before=None):
     """
     limit = file_order(f"{before}.jsonl") if before is not None else None
     for path in sorted(glob.glob(f"{glob.escape(search)}/*.jsonl"), key=file_order):
-        rank = file_order(path)
-        if rank[0] == len(STAGE_FILES):
+        if not works_file(path):
             continue  # records, lookups, the shortlist: a search's folder holds more than its works
-        if limit is not None and rank >= limit:
+        if limit is not None and file_order(path) >= limit:
             break
         with open(path) as f:
             yield from map(json.loads, f)
