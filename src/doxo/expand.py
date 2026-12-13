@@ -153,14 +153,16 @@ def main(argv):
                 offset = (j or {}).get("next")
             print(f"{wid} {route}: {n}")
 
-    # What the Records hold counts as known too, and is asked of `doxo dedupe` rather than read from the
-    # files: `doxo dedupe` folds a group of records into one work row, which cannot carry every identifier of
-    # the group, so a DOI, an arXiv ID or a title can live in no works file (bautheac/doxo#138, the values
-    # read through the accessor of bautheac/doxo#140).
-    seen = dedupe.seen_in_records(D)
-    known_doi = {norm_doi(w.get("doi")) for w in known} - {None} | seen.doi
-    known_ax = {unversioned(w.get("arxiv")) for w in known} - {None} | seen.arxiv
-    known_t = {title_key(w.get("title")) for w in known} | seen.title
+    # What is known comes from the works rows read above and from the Records, and both are read the same way,
+    # through `dedupe.Seen.of`. The Records are asked of `doxo dedupe` rather than globbed here, because that
+    # stage folds a group of records into one work row, which cannot carry every identifier of the group, so a
+    # DOI, an arXiv ID or a title can live in no works file (bautheac/doxo#138, the accessor of
+    # bautheac/doxo#140).
+    works_seen = dedupe.Seen.of(known)
+    records_seen = dedupe.seen_in_records(D)
+    known_doi = works_seen.doi | records_seen.doi
+    known_ax = works_seen.arxiv | records_seen.arxiv
+    known_t = works_seen.title | records_seen.title
 
     # Rows from earlier runs are all kept, with their IDs: screening decisions refer to them,
     # even when a source stops returning one or a later search finds the same work.

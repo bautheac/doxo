@@ -82,11 +82,23 @@ def _records(search):
 
 
 class Seen(NamedTuple):
-    """What a **Search**'s **Records** already say is known: sets of values, as `doxo work_identity` reads them."""
+    """What a set of rows already says is known: sets of values, as `doxo work_identity` reads them."""
 
-    doi: set     # every DOI the Records carry, bare and lower case
+    doi: set     # every DOI the rows carry, bare and lower case
     arxiv: set   # every arXiv ID, without its version
     title: set   # every title, as its key
+
+    @classmethod
+    def of(cls, rows):
+        """These rows' answer to "has this work been seen", each identifier they name read as one.
+
+        Any rows answer, not a **Search**'s **Records** alone, so that a stage which asks the same question of
+        the works it read and of the Records asks it once: a row that names no DOI, no arXiv ID and no title
+        is silent rather than a value every blank row shares.
+        """
+        return cls({k for k in (norm_doi(r.get("doi")) for r in rows) if k},
+                   {k for k in (unversioned(r.get("arxiv")) for r in rows) if k},
+                   {k for k in (title_key(r.get("title")) for r in rows) if k})
 
 
 def seen_in_records(search):
@@ -102,10 +114,7 @@ def seen_in_records(search):
     with, which is the ordering hazard measured in bautheac/doxo#138. Values answer the same question and cannot
     be taken for a work.
     """
-    records = _records(search)
-    return Seen({k for k in (norm_doi(r.get("doi")) for r in records) if k},
-                {k for k in (unversioned(r.get("arxiv")) for r in records) if k},
-                {k for k in (title_key(r.get("title")) for r in records) if k})
+    return Seen.of(_records(search))
 
 
 def main(argv):
