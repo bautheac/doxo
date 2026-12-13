@@ -17,7 +17,7 @@ when it is missing.
 """
 import argparse, os, sys
 
-from doxo import credentials, other_key, search_definition, search_name
+from doxo import credentials, other_key, search_definition, search_name, sources
 from doxo.kept_rows import Kept, sure_keys, title_keys
 from doxo.review import find
 from doxo.search_files import work_rows
@@ -61,7 +61,6 @@ def main(argv):
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
     credentials.stop_if_missing(*ASKS_WITH)
     ROUND, SEEDS = args.round, args.seed_file
-    KEY = os.environ["openalex_api_key"]
     TOPIC, AI, ROLE = search_definition.topic_rule(D)  # stop now if this search has none
 
     # Named by number, as the bound below is: work_rows answers a file that is not there with no rows,
@@ -79,7 +78,7 @@ def main(argv):
         gives None. A request that still fails stops the run before anything is
         written, so a partial round never replaces a full one."""
         with stop_unwritten(f"{D}/snowball-{ROUND}.jsonl", on=path):
-            r = request(f"https://api.openalex.org/{path}", params={**params, "api_key": KEY})
+            r = sources.openalex(path, params=params, request=request)
             return r and r.json()
 
     def resolve(w):

@@ -6,6 +6,7 @@ argument that appends while a bare run truncates, a failing query that is logged
 and a Search name that is refused before either file is opened.
 """
 import unittest
+from unittest import mock
 
 from fake_network import ENV, Response, offline, run_doxo, throwaway_review
 
@@ -183,6 +184,34 @@ class WrittenBytes(unittest.TestCase):
         transcript = printed + (review.search(NAME) / "hits.tsv").read_text()
         for secret in ENV.values():
             self.assertNotIn(secret, transcript)
+
+
+class SemanticScholarKey(unittest.TestCase):
+    def sent_headers(self, drop_key):
+        review = golden(self)
+        seen = []
+
+        def serve(request):
+            if "api.semanticscholar.org" in request.url:
+                seen.append({k.lower(): v for k, v in request.headers.items()})
+            return answer(request)
+
+        with mock.patch.dict(ENV):  # the variables the faked network sets
+            if drop_key:
+                del ENV["semantic_scholar_api_key"]
+            run_doxo(["search", NAME, "semanticscholar:Q1_alpha"], review.root, serve)
+        return seen
+
+    def test_an_unset_key_sends_no_x_api_key_header(self):
+        seen = self.sent_headers(drop_key=True)
+
+        self.assertTrue(seen)
+        self.assertTrue(all("x-api-key" not in headers for headers in seen))
+
+    def test_a_set_key_is_sent(self):
+        seen = self.sent_headers(drop_key=False)
+
+        self.assertEqual([h.get("x-api-key") for h in seen], [ENV["semantic_scholar_api_key"]])
 
 
 class FailureIsLoggedNotFatal(unittest.TestCase):
