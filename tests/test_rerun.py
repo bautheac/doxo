@@ -156,6 +156,22 @@ class Dedupe(unittest.TestCase):
         self.assertEqual(self.works()["W0002"]["openalex"], "WB")
         self.assertEqual(self.marked(), {})
 
+    def test_a_source_id_further_down_the_chain_still_makes_the_record_another_work(self):
+        """The title finds W0003, whose own row carries no identifier. What says this record is another
+        paper is W0001's OpenAlex ID, two marks up the chain: `Kept.differs` weighs the record against
+        every ID of the work, not only the rows marked straight into the one the title found."""
+        title = "A sufficiently long title two different papers share"
+        write(self.dir / "works.jsonl", [
+            {"id": "W0001", "title": title, "doi": None, "arxiv": None, "openalex": "WA", "merged_into": "W0002"},
+            {"id": "W0002", "title": title, "doi": None, "arxiv": None, "merged_into": "W0003"},
+            {"id": "W0003", "title": title, "doi": None, "arxiv": None}])
+
+        printed = self.merge(record(1, title=title, doi=None, openalex="WB"))
+
+        self.assertIn("records 1 -> works 2, new 1", printed)
+        self.assertEqual(self.works()["W0003"], {"id": "W0003", "title": title, "doi": None, "arxiv": None})
+        self.assertEqual(self.marked(), {"W0001": "W0002", "W0002": "W0003"})
+
     def test_a_short_title_does_not_put_a_record_into_a_work_that_has_a_doi(self):
         self.merge(record(1, title="Short title"))
         earlier = self.works()["W0001"]

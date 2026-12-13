@@ -220,6 +220,23 @@ class AnyDescription(Merged):
         self.assertEqual(self.versions(TITLE), ["W0001.pdf"])
 
 
+class SpeakingRow(Merged):
+    """Of two shortlisted rows of one work, the row of the First ID speaks for it, whichever end of
+    `included.jsonl` it was written at: `WorkIds.one_per_work` keeps that one and no other."""
+
+    def test_the_bibliography_takes_the_row_of_the_first_id_listed_last(self):
+        self.shortlist(later(doi=None, arxiv="2501.00002"), first(doi=None, arxiv="2501.00001"))
+        # The stage is given a Review and finds the Search itself, so the folder goes in before it runs.
+        review = throwaway_review(self, self.dir.name)
+        shutil.copytree(str(self.dir), str(review.search(self.dir.name)), dirs_exist_ok=True)
+
+        run_doxo(["bibliography"], review.root, offline)
+
+        bib = review.bibliography.read_text()
+        self.assertIn(f"@misc{{W0001,\n  title = {{{TITLE}}},", bib)
+        self.assertNotIn(OTHER, bib)
+
+
 class LibrarySync(Merged):
     def item(self, library, wid):
         key = library.add_collection("Test")

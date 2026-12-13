@@ -459,6 +459,28 @@ class Clashes(Screened):
         self.assertEqual((self.library.items, self.library.collections), ({}, {}))
 
 
+class ClashUnderTheEndOfAMark(Screened):
+    """One ID naming two different works, where it carries no `merged_into` of its own and no Shortlist
+    holds it: only being the end of a mark puts it among the IDs `doxo bibliography` looks for a clash under."""
+
+    def setUp(self):
+        super().setUp()
+        # Search 1 marks W0004 into W0005; search 2 numbers a different paper with the ID W0005.
+        write(self.first / "hand.jsonl", [
+            {"id": "W0004", "title": KNOWN, "doi": "10.9/one", "authors": ["Ada Lovelace"],
+             "merged_into": "W0005"},
+            {"id": "W0005", "title": KNOWN, "doi": "10.9/one", "authors": ["Ada Lovelace"]}])
+        write(self.second / "hand.jsonl", [
+            {"id": "W0005", "title": KNOWN, "doi": "10.9/two", "authors": ["Alan Turing"]}])
+
+    def test_the_bibliography_stops_under_an_id_that_carries_no_mark(self):
+        printed, code = run_doxo(["bibliography"], self.second, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("W0005 names different works in search-2026-12-10 and search-2027-03-01", printed)
+        self.assertFalse(self.bib.exists())
+
+
 class SharedTitleUnderOneId(Screened):
     """Both searches number a work H-0001 and give the two the same title."""
 
