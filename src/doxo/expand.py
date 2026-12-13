@@ -23,7 +23,7 @@ Any request that still fails after retries stops the run before anything is writ
 """
 import argparse, os, re
 
-from doxo import credentials, dedupe, other_key, search_definition, search_name, search_files, shortlist
+from doxo import credentials, dedupe, other_key, search_definition, search_name, search_files, shortlist, sources
 from doxo.kept_rows import Kept, blank, sure_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, require, stop_unwritten
@@ -83,7 +83,10 @@ def main(argv):
     args = parser.parse_args(argv)
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
     credentials.stop_if_missing(*ASKS_WITH)
-    S2 = {"x-api-key": os.environ["semantic_scholar_api_key"]}
+
+    def s2(request):
+        """`request`, sent to Semantic Scholar: `get` gives it the path after the host."""
+        return lambda path, **kw: sources.semantic_scholar(path, request=request, **kw)
 
     def get(url, request=require, **kw):
         """The JSON answer. request=fetch where Semantic Scholar may not know the
@@ -122,16 +125,16 @@ def main(argv):
     resolved = {}
     for k in range(0, len(ids), 400):
         batch = ids[k:k + 400]
-        res = get("https://api.semanticscholar.org/graph/v1/paper/batch", headers=S2,
+        res = get("graph/v1/paper/batch", s2(require),
                   params={"fields": "paperId"}, body={"ids": [i for _, i in batch]})
         resolved.update({wid: p["paperId"] for (wid, _), p in zip(batch, res) if p})
     print(f"included {len(included)}, known to Semantic Scholar {len(resolved)}")
 
-    j = get("https://api.semanticscholar.org/recommendations/v1/papers/", headers=S2,
+    j = get("recommendations/v1/papers/", s2(require),
             params={"fields": FIELDS, "limit": 500}, body={"positivePaperIds": list(resolved.values())[:100]})
     found += [(from_s2(p), "s2rec:all") for p in j["recommendedPapers"]]
     for wid, pid in resolved.items():
-        j = get(f"https://api.semanticscholar.org/recommendations/v1/papers/forpaper/{pid}", fetch, headers=S2,
+        j = get(f"recommendations/v1/papers/forpaper/{pid}", s2(fetch),
                 params={"fields": FIELDS, "limit": 20, "from": "all-cs"})
         found += [(from_s2(p), f"s2rec:{wid}") for p in (j or {}).get("recommendedPapers", [])]
 
@@ -139,7 +142,7 @@ def main(argv):
         w = by_id.get(work_ids.first(wid)) or by_id[wid]
         pid = resolved.get(w["id"])
         if not pid:
-            j = get("https://api.semanticscholar.org/graph/v1/paper/search/match", fetch, headers=S2,
+            j = get("graph/v1/paper/search/match", s2(fetch),
                     params={"query": w["title"], "fields": "paperId"})
             pid = j["data"][0]["paperId"] if j else None
         if not pid:
@@ -149,8 +152,8 @@ def main(argv):
             offset, n = 0, 0
             while offset is not None:
                 # Only a first page can mean "not found": a later one was promised by "next".
-                j = get(f"https://api.semanticscholar.org/graph/v1/paper/{pid}/{route}",
-                        require if offset else fetch, headers=S2,
+                j = get(f"graph/v1/paper/{pid}/{route}",
+                        s2(require if offset else fetch),
                         params={"fields": FIELDS, "limit": 500, "offset": offset})
                 for row in (j or {}).get("data") or []:
                     if row[key].get("title"):
