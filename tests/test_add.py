@@ -4,8 +4,9 @@ The appending is proved by the cross-stage tests (test_shortlist, test_rerun, te
 test_several_searches, test_merged_works, test_safe_writing), each of which runs the command on a
 throwaway **Review** with the network faked. What is here is the surface the stage ticket adds: its
 arguments, its help, its place in `doxo --help`, the fact that it reads nothing at import and chooses
-its Search with `doxo.review`'s rule before it opens a file or asks a source, and the first
-**Shortlist** of a new **Search** -- the file `doxo expand` reads -- byte for byte.
+its Search with `doxo.review`'s rule before it opens a file or asks a source, the first
+**Shortlist** of a new **Search** -- the file `doxo expand` reads -- byte for byte, and which of the four
+works files gives a row its fields.
 """
 import importlib, json, os, sys, unittest
 from unittest import mock
@@ -14,6 +15,7 @@ from fake_network import ENV, Response, offline, run_doxo, throwaway_review, wor
 
 NAME = "search-2026-12-10"
 PAPER = {"title": "A paper", "year": 2025, "doi": None, "arxiv": "2501.00001", "authors": ["Ada Lovelace"]}
+REPAIRED = "A paper, retitled by hand"
 SNOWBALL = {"id": "S1-0001", "title": "Another paper entirely", "year": 2024, "doi": None,
             "arxiv": "2501.00099", "authors": ["Ada Lovelace"]}
 
@@ -228,6 +230,33 @@ class SearchFolderPathIsReadAsAPath(unittest.TestCase):
         self.assertEqual((code, printed), (0, "added 1\n"))
         rows = [json.loads(l) for l in (search / "included.jsonl").read_text().splitlines()]
         self.assertEqual([r["title"] for r in rows], [SNOWBALL["title"]])
+
+
+class OneIdInTwoFiles(unittest.TestCase):
+    """Which of the Search's files gives a new row its fields, when one ID stands in two of them.
+
+    `doxo add` reads the four works files through `doxo search_files`, in the order of the stages that wrote
+    them, and asks `doxo work_ids` which row of an ID speaks, so a repair typed into `hand.jsonl` under a
+    machine's row is the one whose title reaches `included.jsonl` and then the library (bautheac/doxo#141,
+    the order settled in bautheac/doxo#138). `tests/test_expand.py` pins the same order for the stage that
+    asks Semantic Scholar with it.
+
+    It is a row per ID rather than a row per **Work** that this stage wants, and the fixture says why: W0001
+    and W0003 are one work that the screens judged twice, so the repaired title belongs to the one ID typed
+    by hand and not to the work's other name.
+    """
+
+    def test_the_row_of_the_later_file_gives_the_new_row_its_fields(self):
+        review = new_search(self)
+        write(review.search(NAME) / "hand.jsonl", [{**PAPER, "id": "W0001", "title": REPAIRED}])
+
+        printed, code = run_doxo(["add", NAME], review.root, serve=offline)
+
+        self.assertEqual((code, printed), (0, "added 3\n"))
+        rows = {r["id"]: r for r in map(json.loads,
+                                        (review.search(NAME) / "included.jsonl").read_text().splitlines())}
+        self.assertEqual(rows["W0001"]["title"], REPAIRED)
+        self.assertEqual(rows["W0003"]["title"], PAPER["title"], "the work's other ID keeps its own row")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,8 @@ from screening_decisions.txt, screening-snowball-*.txt, screening-rescreen.txt a
 screening-extra.txt, in that order: a later line on a work replaces an earlier one.
 screening-second.txt is the agreement sample and is not read. Metadata comes from works.jsonl
 (W ids), snowball-*.jsonl (S ids), hand.jsonl (H ids) and expand.jsonl (E ids); a Search need not
-have all of these files. A decision on a work marked merged_into another counts for the first, which
+have all of these files, and where one ID has a row in several of them `doxo work_ids`'s rule is that
+the row of the later stage speaks. A decision on a work marked merged_into another counts for the first, which
 alone gets a row (if only another Search has the first, the row keeps the ID screened). Where the IDs
 of one work were screened differently, "inc" wins over "unres" and that over "exc", whatever the
 order, and the difference is printed. So is a work that these screens and another Search's
@@ -28,7 +29,7 @@ from doxo.open_copy import look_up
 from doxo.review import find
 from doxo.search_files import work_rows
 from doxo.source_fetch import stop_unwritten
-from doxo.work_ids import WorkIds
+from doxo.work_ids import WorkIds, one_per_id
 
 LATER = ("screening-rescreen.txt", "screening-extra.txt")  # rows from these say so in a note
 ASKS_WITH = ("unpaywall_email", "core_api_key")  # both are read by open_copy.look_up, below
@@ -64,7 +65,7 @@ def main(argv):
     credentials.stop_if_missing(*ASKS_WITH)
     here = glob.escape(D)  # the folder of a Review comes from its config, so it is a path first
 
-    meta = {r["id"]: r for r in work_rows(D)}  # stage order, so the row of a later stage speaks
+    meta = one_per_id(work_rows(D))
 
     snowball = sorted(os.path.basename(p) for p in glob.glob(f"{here}/screening-snowball-*.txt"))
     decisions = {}  # work id -> (decision, code, file)

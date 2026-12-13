@@ -10,6 +10,7 @@ import importlib, pathlib, tempfile, unittest
 from fake_network import write
 
 WorkIds = importlib.import_module("doxo.work_ids").WorkIds
+one_per_id = importlib.import_module("doxo.work_ids").one_per_id
 file_order = importlib.import_module("doxo.search_files").file_order
 
 
@@ -176,6 +177,46 @@ class RowsGivenDirectly(unittest.TestCase):
         kept = ids.one_per_work([{"id": "W0002"}, {"id": "W0003"}, {"id": "W0001"}])
 
         self.assertEqual([r["id"] for r in kept], ["W0003", "W0001"])
+
+
+class OnePerId(unittest.TestCase):
+    """one_per_id(rows) answers which row speaks for each ID, of the rows handed it, in that order.
+
+    Three stages folded the Search's works rows into a dict of their own to ask this, so the rule lived in
+    `add.py`'s comment rather than in a name (bautheac/doxo#141). Handed them in the order `doxo
+    search_files` reads them, the last row of an ID is the row of the later file that holds it, which is the
+    title `doxo add` writes and the identifiers `doxo snowball` resolves a seed by -- proved running those
+    stages by `tests/test_add.py` and `tests/test_expand.py`.
+
+    It settles an ID and not a **Work**, which is the difference these tests are about: `one_per_work` above
+    keeps one row of a Work, and takes the earliest of them, while a work held under two IDs answers twice
+    here. `doxo expand` asks both, since it takes a seed's fields from one row of one ID and the Work's row
+    out of the **Shortlist**.
+    """
+
+    def test_the_later_of_two_rows_of_one_id_speaks(self):
+        """W0001 is in works.jsonl and repaired in hand.jsonl: hand is read after works, so it speaks."""
+        speaking = one_per_id([{"id": "W0001", "title": "the machine's row"},
+                               {"id": "W0001", "title": "the row typed by hand"}])
+
+        self.assertEqual(speaking, {"W0001": {"id": "W0001", "title": "the row typed by hand"}})
+
+    def test_the_row_comes_back_as_it_was_handed(self):
+        """Not a copy: `doxo snowball` hands the values of this dict to `doxo kept_rows`, which notes on the
+        row what the run found of it, so a fold that rebuilt the row would write onto a copy."""
+        row = {"id": "W0001", "title": "the machine's row"}
+
+        self.assertIs(one_per_id([row])["W0001"], row)
+
+    def test_the_two_ids_of_one_work_both_answer_where_one_per_work_keeps_one(self):
+        """W0002 merged into W0001, one row each: the pair is one **Work**, so `one_per_work` keeps the
+        First ID's row and this keeps both — which of them a stage reads is the stage's own choice, as it
+        was for `add.py`'s `meta[first]` and `snowball.py`'s `known.get(first)`."""
+        rows = [{"id": "W0001", "title": "the first"}, {"id": "W0002", "title": "the later"}]
+        ids = WorkIds({"W0002": "W0001"})
+
+        self.assertEqual(sorted(one_per_id(rows)), ["W0001", "W0002"])
+        self.assertEqual(ids.one_per_work(rows), [rows[0]])
 
 
 class AliasAmong(unittest.TestCase):

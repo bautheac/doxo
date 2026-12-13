@@ -23,7 +23,7 @@ from doxo.review import find
 from doxo.search_files import work_rows
 from doxo.source_fetch import fetch, in_path, require, stop_unwritten
 from doxo.work_identity import norm_doi, title_key
-from doxo.work_ids import WorkIds
+from doxo.work_ids import WorkIds, one_per_id
 
 ASKS_WITH = ("openalex_api_key",)
 
@@ -70,8 +70,8 @@ def main(argv):
         if not os.path.exists(path):
             sys.exit(f"no {path}: round {ROUND} reads works.jsonl and the rounds before it, "
                      "so nothing was asked of OpenAlex")
-    # Stage order up to this round's own file, so a later round's row speaks for the work.
-    known = {w["id"]: w for w in work_rows(D, before=f"snowball-{ROUND}")}
+    # The stages ahead of this round's own file, which the `Kept` below reads for itself.
+    known = one_per_id(work_rows(D, before=f"snowball-{ROUND}"))
     seed_ids = [l.split()[0] for l in open(SEEDS) if l.strip() and not l.startswith("#")]
 
     def oa(path, request=require, **params):

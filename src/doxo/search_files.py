@@ -5,7 +5,7 @@ Review share one set of work IDs (docs/adr/0002), so reading a Search means read
 Searches in the same searches folder too: which folders those are is `doxo search_name`'s rule.
 
 Reading is all this module does. It never writes a file, and it never decides which row of a
-work speaks for it: that is `doxo work_ids`.
+work speaks for it: that is `doxo work_ids`, which reads the order below as the order of the stages.
 `doxo check` does not use this (docs/adr/0001).
 """
 import glob
@@ -89,6 +89,10 @@ def work_rows(search, before=None):
     stages left. The bound is one of position and not of name, so a round written with a leading zero sorts
     ahead of the same round written plain and is read with it: `doxo snowball 1` now reads `snowball-01.jsonl`,
     which the rounds it used to name by number left out, along with `snowball-1.jsonl`.
+
+    The order carries a rule, not only a reading: `doxo work_ids`'s `one_per_id` keeps the last row of each ID,
+    so a row of a later stage speaks for that ID's fields, and a stage that hands those rows in another order
+    asks the wrong one (bautheac/doxo#141).
     """
     limit = file_order(f"{before}.jsonl") if before is not None else None
     for path in sorted(glob.glob(f"{glob.escape(search)}/*.jsonl"), key=file_order):
