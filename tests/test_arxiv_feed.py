@@ -26,7 +26,7 @@ class SearchRecords(unittest.TestCase):
                  test_search.served(arxiv=lambda request: Response(FEED)))
         rows = [json.loads(l) for l in (review.search(test_search.NAME) / "records.jsonl").read_text().splitlines()]
         got = [(r["title"], r["arxiv"]) for r in rows if r["source"] == "arxiv"]
-        self.assertEqual(got, [("New Style", "2401.01234"), ("Old Style", None)])
+        self.assertEqual(got, [("New Style", "2401.01234"), ("Old Style", "hep-th/9901001")])
 
 
 class DedupeFills(unittest.TestCase):
@@ -41,7 +41,5 @@ class DedupeFills(unittest.TestCase):
     def test_a_new_style_entry_fills_its_work(self):
         self.assertEqual(self.run_dedupe(["2401.01234"], NEW_ONLY), [("2401.01234", "New Style", 2024)])
 
-    def test_an_old_style_entry_in_the_feed_stops_the_stage(self):
-        """The regex finds no ID in `hep-th/9901001v1`, and the stage fails with an AttributeError."""
-        with self.assertRaises(AttributeError):
-            self.run_dedupe(["2401.01234", "hep-th/9901001"])
+    def test_an_old_style_entry_in_the_feed_fills_its_work(self):
+        self.assertEqual(self.run_dedupe(["hep-th/9901001"]), [("hep-th/9901001", "Old Style", 2019)])

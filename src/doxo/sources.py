@@ -4,9 +4,10 @@ Each adds the base URL and the key, reads the key from the environment when the 
 passes everything else through. The caller keeps its own path, parameters and escaping, and chooses
 `fetch` or `require` as `request`.
 """
-import os
+import os, re
 
 from doxo.source_fetch import fetch
+from doxo.work_identity import norm_doi, unversioned
 
 
 def semantic_scholar(path, *, params=None, headers=None, body=None, request=fetch):
@@ -53,3 +54,30 @@ def openalex(path, *, params=None, request=fetch):
     if key is None:
         raise KeyError("openalex_api_key")
     return request("https://api.openalex.org/" + path, params={**(params or {}), "api_key": key})
+
+
+def arxiv(params, *, request=fetch):
+    """Ask the arXiv API for `params`. It has no key."""
+    return request("https://export.arxiv.org/api/query", params=params)
+
+
+_ATOM = {"a": "http://www.w3.org/2005/Atom", "o": "http://a9.com/-/spec/opensearch/1.1/"}
+
+
+def arxiv_total(feed):
+    """The number of results the arXiv feed reports, as the text it gave, or None."""
+    return feed.findtext("o:totalResults", namespaces=_ATOM)
+
+
+def arxiv_entries(feed):
+    """The entries of an arXiv Atom feed (the root `Response.atom()` gives) as dicts of `arxiv` (the ID
+    without its version, new-style or old-style such as `hep-th/9901001`), `title`, `abstract`, `year`,
+    `authors` and `doi`."""
+    return [{
+        "arxiv": unversioned(re.sub(r".*/abs/", "", e.findtext("a:id", namespaces=_ATOM))),
+        "title": " ".join(e.findtext("a:title", namespaces=_ATOM).split()),
+        "abstract": " ".join(e.findtext("a:summary", namespaces=_ATOM).split()),
+        "year": int(e.findtext("a:published", namespaces=_ATOM)[:4]),
+        "authors": [a.findtext("a:name", namespaces=_ATOM) for a in e.findall("a:author", _ATOM)],
+        "doi": norm_doi(e.findtext("{http://arxiv.org/schemas/atom}doi")),
+    } for e in feed.findall("a:entry", _ATOM)]

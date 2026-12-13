@@ -15,7 +15,7 @@ It gives those values and never the rows, whose `id` a stage would take for the 
 import argparse, glob, json, re
 from typing import NamedTuple
 
-from doxo import other_key, search_name
+from doxo import other_key, search_name, sources
 from doxo.kept_rows import Kept, doi_keys, sure_keys, title_keys
 from doxo.review import find
 from doxo.source_fetch import require, stop_unwritten
@@ -200,22 +200,13 @@ def main(argv):
     ARXIV_FIELDS = ("title", "abstract", "year", "authors")
     pairs = [(w, {}) for w in new] + [(w, works.by_id[wid]) for wid, w in described.items()]
     missing = [w for w, held in pairs if w["arxiv"] and not all(w.get(f) or held.get(f) for f in ARXIV_FIELDS)]
-    ns = {"a": "http://www.w3.org/2005/Atom"}
     for i in range(0, len(missing), 50):
         batch = missing[i:i + 50]
         with stop_unwritten(f"{D}/works.jsonl"):
-            feed = require("https://export.arxiv.org/api/query",
-                           params={"id_list": ",".join(w["arxiv"] for w in batch), "max_results": 50}).atom()
-        for e in feed.findall("a:entry", ns):
-            aid = re.search(r"(\d{4}\.\d{4,5})", e.findtext("a:id", namespaces=ns)).group(1)
+            feed = sources.arxiv({"id_list": ",".join(w["arxiv"] for w in batch), "max_results": 50}, request=require).atom()
+        for got in sources.arxiv_entries(feed):
             for w in batch:
-                if unversioned(w["arxiv"]) == aid:
-                    got = {
-                        "title": " ".join(e.findtext("a:title", namespaces=ns).split()),
-                        "abstract": " ".join(e.findtext("a:summary", namespaces=ns).split()),
-                        "year": int(e.findtext("a:published", namespaces=ns)[:4]),
-                        "authors": [a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)],
-                    }
+                if unversioned(w["arxiv"]) == got["arxiv"]:
                     for f in ARXIV_FIELDS:
                         w[f] = w.get(f) or got[f]
 

@@ -110,25 +110,12 @@ def core(q, from_year):
 
 
 def arxiv(q, from_year):
-    root = require("https://export.arxiv.org/api/query", params={
-        "search_query": q, "max_results": PER_QUERY, "sortBy": "relevance",
-    }).atom()
-    ns = {"a": "http://www.w3.org/2005/Atom", "o": "http://a9.com/-/spec/opensearch/1.1/"}
-    total = root.findtext("o:totalResults", namespaces=ns)
-    recs = []
-    for e in root.findall("a:entry", ns):
-        aid = arxiv_from(e.findtext("a:id", namespaces=ns))
-        year = int(e.findtext("a:published", namespaces=ns)[:4])
-        if year < from_year:
-            continue
-        doi = e.find("{http://arxiv.org/schemas/atom}doi")
-        recs.append(dict(
-            title=" ".join(e.findtext("a:title", namespaces=ns).split()), year=year,
-            doi=norm_doi(doi.text if doi is not None else None), arxiv=aid, venue="arXiv", type="preprint",
-            authors=[a.findtext("a:name", namespaces=ns) for a in e.findall("a:author", ns)],
-            abstract=" ".join(e.findtext("a:summary", namespaces=ns).split()), cited_by=None,
-        ))
-    return 200, total, recs
+    feed = sources.arxiv({"search_query": q, "max_results": PER_QUERY, "sortBy": "relevance"}, request=require).atom()
+    recs = [dict(
+        title=e["title"], year=e["year"], doi=e["doi"], arxiv=e["arxiv"], venue="arXiv", type="preprint",
+        authors=e["authors"], abstract=e["abstract"], cited_by=None,
+    ) for e in sources.arxiv_entries(feed) if e["year"] >= from_year]
+    return 200, sources.arxiv_total(feed), recs
 
 
 SOURCES = {"openalex": (openalex, 0), "semanticscholar": (s2, 1), "core": (core, 0), "arxiv": (arxiv, 2)}
