@@ -3,8 +3,9 @@
 The moved tests keep their assertions and change only how they call the stage. What is new here is the
 stage's own contract at this seam: the printed line and the bytes the old script left behind, the round
 number that names both the file and the ids inside it, the seed file that stays a path, a request that
-still failing stops the run with nothing written, and a Search name refused before a file is read or a
-source asked.
+still failing stops the run with nothing written, a Search name refused before a file is read or a
+source asked, and the rounds a round is built on: a round that is missing one, or that is not a number,
+stops before anything is asked of OpenAlex (bautheac/doxo#113 reads the rounds through one reader).
 """
 import unittest
 
@@ -36,6 +37,21 @@ def openalex(candidates, citing=(), status=200):
         return Response({}, 404)
 
     return serve
+
+
+def asked_of(serve):
+    """`serve` wrapped to record every url it answered, so a test can say that none were asked.
+
+    Wrapping the serve of a round that would otherwise go through is what makes "before any request"
+    a fact the test can see: had the stage asked, it would have been answered and written its file.
+    """
+    asked = []
+
+    def track(request):
+        asked.append(request.url)
+        return serve(request)
+
+    return asked, track
 
 
 def round_one(case, **fields):
@@ -145,6 +161,111 @@ class RoundsStayComparable(unittest.TestCase):
                          f'{{"openalex": "W10", "title": "{title("W10")}", "year": null, "doi": null, '
                          '"authors": [], "venue": null, "type": null, "cited_by": null, "retracted": null, '
                          '"abstract": "", "via": ["back:W0001"], "passes_rule": true, "id": "S01-0001"}\n')
+
+    def test_a_later_round_reads_the_works_of_every_round_before_it(self):
+        """Round 3 is built on rounds 1 and 2: a seed taken from round 2 resolves, and a candidate round
+        1 already holds is not offered again (bautheac/doxo#113 reads the rounds through one reader)."""
+        review = round_one(self)
+        write(review.search(NAME) / "snowball-1.jsonl",
+              [{"id": "S1-0001", "openalex": "W10", "doi": None, "via": ["back:W0001"]}])
+        write(review.search(NAME) / "snowball-2.jsonl",
+              [{"id": "S2-0001", "openalex": "WSEED", "title": "A work found in round two", "doi": None,
+                "via": ["back:W0001"]}])
+        (review.search(NAME) / "seeds-3.txt").write_text("S2-0001\n")
+
+        printed, code = snowball(review, NAME, "3", str(review.search(NAME) / "seeds-3.txt"),
+                                 serve=openalex([{"id": "W13"}, {"id": "W10"}]))
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(printed, "seeds 1 (unresolved in OpenAlex: []); candidates 1, new 1; "
+                                  "pass topic rule 1\n")
+        written = (review.search(NAME) / "snowball-3.jsonl").read_text()
+        self.assertIn('"openalex": "W13"', written, "round 2 held the seed this round snowballed from")
+        self.assertNotIn('"openalex": "W10"', written, "round 1 already held this candidate")
+        self.assertEqual(written.count("\n"), 1, "one new candidate, listed once")
+
+    def test_a_round_does_not_read_the_files_of_the_stages_after_it(self):
+        """The read stops at this round's own file: a work only hand.jsonl and expand.jsonl hold is not a
+        candidate the round already has, so it is still offered. Reading every works file instead would
+        drop those candidates in silence, because their OpenAlex id would look already seen."""
+        review = round_one(self)
+        write(review.search(NAME) / "snowball-1.jsonl",
+              [{"id": "S1-0001", "openalex": "WOLD", "doi": None, "via": ["back:W0001"]}])
+        write(review.search(NAME) / "hand.jsonl", [{"id": "H-0001", "openalex": "W10", "doi": None}])
+        write(review.search(NAME) / "expand.jsonl", [{"id": "E-0001", "openalex": "W11", "doi": None}])
+
+        printed, code = snowball(review, NAME, "2", str(review.search(NAME) / "seeds-1.txt"),
+                                 serve=openalex([{"id": "W10"}, {"id": "W11"}]))
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("candidates 2, new 2", printed)
+        written = (review.search(NAME) / "snowball-2.jsonl").read_text()
+        self.assertIn('"openalex": "W10"', written)
+        self.assertIn('"openalex": "W11"', written)
+
+    def test_a_round_spelled_as_a_word_is_no_round_and_asks_nothing(self):
+        """The bound on the earlier rounds is the round's number, so a word has no bound: the run dies on
+        it before it opens a works file or asks OpenAlex anything, exactly as it did before one reader
+        read the rounds (bautheac/doxo#113). A stage that took words for rounds would have to say so
+        here; it does not, and the help names a round number."""
+        review = round_one(self)
+        asked, serve = asked_of(openalex([{"id": "W10"}]))
+
+        with self.assertRaises(ValueError):
+            snowball(review, NAME, "late", str(review.search(NAME) / "seeds-1.txt"), serve=serve)
+
+        self.assertEqual(asked, [], "a round with no number asks nothing")
+        self.assertFalse((review.search(NAME) / "snowball-late.jsonl").exists())
+
+
+class StopsBeforeAskingAnything(unittest.TestCase):
+    """A round is built on the works before it, so a Search that does not hold one of them is told so
+    rather than snowballed over. Reading the rounds through one reader reads a file that is not there as
+    no rows at all, which would quietly send the researcher a shorter round than they asked for: the
+    stage names the missing file before anything is asked (bautheac/doxo#113)."""
+
+    def check(self, review, *words):
+        """Run the stage on a serve that would answer, and return its line: the run has to stop, ask
+        nothing, and leave every file of the Search as it was."""
+        before = {p.name: p.read_bytes() for p in review.search(NAME).iterdir() if p.name.endswith(".jsonl")}
+        asked, serve = asked_of(openalex([{"id": "W10"}]))
+
+        printed, code = snowball(review, *words, str(review.search(NAME) / "seeds-1.txt"), serve=serve)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(asked, [], "a run that cannot read the rounds before it asks nothing")
+        self.assertEqual({p.name: p.read_bytes() for p in review.search(NAME).iterdir()
+                          if p.name.endswith(".jsonl")}, before, "a stopped run writes no works file")
+        return printed
+
+    def test_a_round_missing_the_round_before_it_names_that_file(self):
+        review = round_one(self)
+        write(review.search(NAME) / "snowball-1.jsonl",
+              [{"id": "S1-0001", "openalex": "W10", "doi": None, "via": ["back:W0001"]}])
+
+        printed = self.check(review, NAME, "3")
+
+        self.assertIn("snowball-2.jsonl", printed)
+        self.assertNotIn("snowball-3.jsonl", printed, "the file this run would have written is not the missing one")
+
+    def test_a_round_missing_the_works_file_names_that_file(self):
+        review = throwaway_review(self, NAME)
+        (review.search(NAME) / "seeds-1.txt").write_text("W0001\n")
+
+        printed = self.check(review, NAME, "1")
+
+        self.assertIn("works.jsonl", printed)
+
+    def test_the_first_round_that_is_missing_is_the_one_named(self):
+        """The rounds are read in order and the run stops at the first one that is not there, because that
+        is the round to run next: with rounds 1, 2 and 3 all absent, it names 1 and not the later ones."""
+        review = round_one(self)
+
+        printed = self.check(review, NAME, "4")
+
+        self.assertIn("snowball-1.jsonl", printed)
+        self.assertNotIn("snowball-2.jsonl", printed)
+        self.assertNotIn("snowball-3.jsonl", printed)
 
 
 class StopsAndWritesNothing(unittest.TestCase):
