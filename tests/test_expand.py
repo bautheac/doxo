@@ -308,6 +308,59 @@ class OneIdInTwoFiles(unittest.TestCase):
         self.assertIn("added 0", printed)
 
 
+class ShortlistRowSpeaksForAnIncludedSeed(unittest.TestCase):
+    """For a seed on the **Shortlist**, its `included.jsonl` row speaks, not the works files' row.
+
+    `doxo add` writes a work's row into `included.jsonl` once and never changes it, and `doxo bibliography` and
+    `doxo sync` export that row. So a title repaired in `hand.jsonl` after the work was shortlisted reaches
+    neither the library nor the title this stage asks Semantic Scholar to match the seed with: the repair goes
+    in this Search's own `included.jsonl` (bautheac/doxo#143). Nothing prints when the two titles differ: the
+    stage cannot tell which of them is the repair.
+
+    The match is asked only for a seed OpenAlex lacks whose identifiers Semantic Scholar did not resolve, so
+    the fixture's batch lookup answers nothing.
+    """
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        write(self.dir / "works.jsonl", SEEDS)
+        write(self.dir / "hand.jsonl", [{"id": "W0035", "title": SEED_IN_HAND, "doi": None, "arxiv": None}])
+        self.matched = []
+
+    def serve(self, request):
+        url, params = request.url, request.params
+        if url.endswith("api.crossref.org/works"):
+            return Response({"message": {"items": []}})
+        if url.endswith("/paper/batch"):
+            return Response([None for _ in json.loads(request.body)["ids"]])
+        if url.endswith("/papers/") or "/forpaper/" in url:
+            return Response({"recommendedPapers": []})
+        if url.endswith("/search/match"):
+            self.matched.append(params["query"])
+            return Response({}, 404)
+        raise AssertionError(f"unexpected request to {url}")
+
+    def test_a_hand_repair_after_shortlisting_does_not_reach_the_match_request(self):
+        write(self.dir / "included.jsonl", [work("W0035", title=SEEDS[0]["title"])])
+
+        printed, code = run_doxo(["expand", NAME], self.review.root, self.serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.matched[0], SEEDS[0]["title"], "the Shortlist row, not the hand row, was asked with")
+        self.assertNotIn(SEED_IN_HAND, self.matched)
+
+    def test_a_repair_typed_into_the_shortlist_reaches_the_match_request(self):
+        write(self.dir / "hand.jsonl", [])
+        write(self.dir / "included.jsonl", [work("W0035", title=SEED_IN_HAND)])
+
+        printed, code = run_doxo(["expand", NAME], self.review.root, self.serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(self.matched[0], SEED_IN_HAND)
+        self.assertNotIn(SEEDS[0]["title"], self.matched, "the works row of that ID never reaches a query")
+
+
 class RecordsFileTeachesTheStageWhatItKnows(unittest.TestCase):
     """A work held only in the Records is still a work the stage knows, and is not written again.
 

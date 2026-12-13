@@ -100,8 +100,8 @@ def main(argv):
     included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
     work_ids = WorkIds.of(D)
     by_id = one_per_id(w for w in known if "id" in w)
-    # The Shortlist overwrites the works rows of the same ID, so a title repaired in hand.jsonl after a
-    # work was shortlisted is not the one this stage asks the match with (bautheac/doxo#143).
+    # The Search's own Shortlist row overwrites the works rows of the same ID, since `doxo add` never
+    # changes a row it wrote: a repair made after a work was shortlisted goes there (bautheac/doxo#143).
     by_id.update(one_per_id(included))
     found = []  # (record, route)
 
