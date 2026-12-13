@@ -1,11 +1,14 @@
-"""Which IDs name one Work, and which of them is its First ID.
+"""Which IDs name one Work, which of them is its First ID, and which row speaks.
 
 A row marked `merged_into` and the row it names are one work, so a work's IDs form a chain ending at
 its First ID. The searches of a review share one set of IDs (docs/adr/0002), so the marks of every
 search are read together, and every chain is resolved once, when the object is built.
 
-Deciding which ID names a work is all this module does; handed rows, it keeps one per work, reading
-nothing of a row but its ID. It never writes a file. `doxo check` does not use this (docs/adr/0001).
+Both answers about rows are here, and neither reads a value: `one_per_work` keeps the row of the First
+ID, else the earliest handed, and `one_per_id` keeps the last row handed for each ID. Reading nothing of
+a row but its ID is why they sit together rather than with the fields they unlock, which the caller reads
+for itself. What the order handed to them *means* is `doxo search_files`'s rule, and stays there. It never
+writes a file. `doxo check` does not use this (docs/adr/0001).
 """
 from doxo.search_files import rows_with_ids, searches
 
@@ -40,7 +43,9 @@ class WorkIds:
 
     def one_per_work(self, rows):
         """One row for each Work, in the order given: the row of the First ID when it is here, else the
-        earliest of that Work's rows. A row needs nothing but its ID."""
+        earliest of that Work's rows. A row needs nothing but its ID. It settles the Work and not the row
+        of an ID, so two rows that carry one ID both come back; `one_per_id` gives the one of them that
+        speaks (bautheac/doxo#141)."""
         chosen = {}  # the Work's First ID -> the ID of its row here
         for row in rows:
             first = self.first(row["id"])
@@ -68,3 +73,23 @@ class WorkIds:
         """Every ID that carries a mark and every ID a mark leads to: the IDs one of which had better
         not name two works. A copy, so the caller may add to it."""
         return set(self.marks) | set(self.marks.values())
+
+
+def one_per_id(rows):
+    """{ID: the row that speaks for it} — the last of the rows handed for each ID.
+
+    A **Search** writes one file of works per stage, so an ID a later stage found again has a row in each of
+    them, and the row of the later file speaks for its fields: the title typed in `hand.jsonl` is the one
+    `doxo add` copies into the **Shortlist** row it writes, and a snowball round resolves a seed by that work's
+    row of the latest round it had reached. Three stages folded this dict out of `doxo search_files`'s rows
+    themselves, so the rule was a comment and no name (bautheac/doxo#141, the order settled in
+    bautheac/doxo#138).
+
+    Which position wins is decided here; what the positions mean is `doxo search_files`'s rule. So the order is
+    the caller's, as it is for `one_per_work`: handed rows in the order `work_rows` yields them, the later stage
+    speaks, and handed them in another order it does not.
+
+    A row carrying no ID is left out, as `doxo expand` already left it out: an ID is the only way a stage names
+    a work, so a row without one answers for nothing.
+    """
+    return {r["id"]: r for r in rows if r.get("id")}

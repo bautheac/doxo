@@ -28,7 +28,7 @@ from doxo.kept_rows import Kept, blank, sure_keys
 from doxo.review import find
 from doxo.source_fetch import fetch, require, stop_unwritten
 from doxo.work_identity import norm_doi, title_key, unversioned
-from doxo.work_ids import WorkIds
+from doxo.work_ids import WorkIds, one_per_id
 
 FIELDS = "title,abstract,year,authors,externalIds,venue"
 ASKS_WITH = ("semantic_scholar_api_key", "crossref_mailto")
@@ -99,8 +99,10 @@ def main(argv):
     known = list(search_files.work_rows(D, before="expand"))  # the earlier stages' works, in stage order
     included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
     work_ids = WorkIds.of(D)
-    by_id = {w["id"]: w for w in known if "id" in w}
-    by_id.update({w["id"]: w for w in included})
+    by_id = one_per_id(known)
+    # The Shortlist overwrites the works rows of the same ID, so a title repaired in hand.jsonl after a
+    # work was shortlisted is not the one this stage asks the match with (bautheac/doxo#143).
+    by_id.update(one_per_id(included))
     found = []  # (record, route)
 
     for name, prefix in (("ssrn", "10.2139"), ("nber", "10.3386")):
