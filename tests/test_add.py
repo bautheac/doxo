@@ -190,13 +190,15 @@ class AFailedLookupStopsTheRun(unittest.TestCase):
 
 
 class SearchFolderPathIsReadAsAPath(unittest.TestCase):
-    """The stage globs the Search's snowball files, and the Search's folder comes from `doxo.toml`.
+    """The stage's folder comes from `doxo.toml`, so it is a path before it is ever a pattern.
 
-    Same trap as `doxo dedupe`: since #14 the folder reaches the stage as an absolute path, and both of this
-    stage's globs -- `snowball-*.jsonl` for the metadata and `screening-snowball-*.txt` for the decisions --
-    interpolated it unescaped. A `[` in any folder above the Search made both globs answer nothing, so the
-    snowball work vanished from the Shortlist the stage writes; a `*` took the metadata of the folder beside
-    it in its place.
+    Same trap as `doxo dedupe`: since #14 the folder reaches the stage as an absolute path, and the reads that
+    took it interpolated it unescaped -- `snowball-*.jsonl` for the metadata and `screening-snowball-*.txt` for
+    the decisions. A `[` in any folder above the Search made both answer nothing, so the snowball work vanished
+    from the Shortlist the stage writes; a `*` took the metadata of the folder beside it in its place. The
+    decisions glob is still the stage's own; the metadata now comes from `doxo search_files`'s one reader, which
+    escapes the folder there instead (bautheac/doxo#113). Two globs, two modules, and each of the shapes that
+    went wrong is still what one of the tests below asks for.
     """
 
     def test_a_searches_folder_with_brackets_adds_the_snowball_work_it_screened(self):

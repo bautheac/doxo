@@ -159,8 +159,9 @@ class StoppingAtABefore(unittest.TestCase):
 class AddReadsItsMetadataThroughWorkRows(unittest.TestCase):
     """`doxo add` takes the metadata of a row it appends from the works files, later stage winning.
 
-    The whole command, because the point of the shared reader is that the stage has no glob of its own
-    left: `tests/test_add.py` proves the same for works.jsonl and the snowball rounds.
+    The whole command, because the point of the shared reader is that the stage no longer globs its works
+    files itself: `doxo add` keeps one glob of its own, the `screening-snowball-*.txt` of the decisions, and
+    takes the works from `search_files`. `tests/test_add.py` proves the same for works.jsonl and the rounds.
     """
 
     NAME = "search-2026-12-10"

@@ -109,7 +109,9 @@ class WorksFilesOrderedForReading(unittest.TestCase):
     """The order `doxo search_files` reads a Search's files of works in, asked of `file_order`.
 
     `search_files` is a module the stages share, not a stage: no `doxo` command runs it. What
-    bautheac/doxo#113 fixed is this sort key, and every caller reads in whatever order it gives.
+    bautheac/doxo#113 fixed is this sort key, and every reader that takes its files from `search_files`
+    reads in the order it gives. `doxo expand` sorts the names of its own glob instead, which is what
+    `tests/test_expand.py` pins while bautheac/doxo#138 leaves that order open.
     """
 
     def test_a_snowball_round_sorts_by_number_so_round_2_precedes_round_10(self):

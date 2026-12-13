@@ -263,8 +263,9 @@ class OneIdInTwoFiles(unittest.TestCase):
     the stage asks Semantic Scholar to match a seed by the title of that row, and only a seed it
     matches gives up the works behind it.
 
-    Pinned here as the current result for the ticket that reads the works through
-    `doxo search_files`'s one reader, which takes them in the order of the stages instead.
+    Pinned as what the stage does today, not as the target: read through `doxo search_files`'s one
+    reader the works come in the order of the stages instead, and which order the stage is to read is
+    the open question in bautheac/doxo#138. Settle it there, then move the stage and re-pin this.
     """
 
     def setUp(self):
@@ -310,8 +311,9 @@ class RecordsFileTeachesTheStageWhatItKnows(unittest.TestCase):
     today reads `records*.jsonl` and `lookups.jsonl` with its works, so such a record is known, and
     a source that returns it again is not written as a new row (bautheac/doxo#113).
 
-    Pinned here as the current result for the ticket that reads only the works files, which leaves
-    these rows unread. Neither file's rows carry an ID, so the seeds the stage looks up by ID are
+    Pinned as what the stage does today, not as the target: the one reader of the works files leaves
+    these rows unread, and which files `doxo expand` is to read is the open question in
+    bautheac/doxo#138. Neither file's rows carry an ID, so the seeds the stage looks up by ID are
     not affected either way.
     """
 
