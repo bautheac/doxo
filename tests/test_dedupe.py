@@ -10,10 +10,10 @@ reached through `importlib` and tested as a unit because no `doxo` command answe
 `doxo expand` calls it partway through a run (that caller landed by bautheac/doxo#116), so what a
 command makes of the answer is tests/test_expand.py's, and what the answer is belongs here.
 """
-import ast, importlib, shutil, tempfile, unittest
+import importlib, shutil, tempfile, unittest
 from unittest import mock
 
-from fake_network import ROOT, Response, offline, run_doxo, throwaway_review, write
+from fake_network import Response, offline, run_doxo, throwaway_review, write
 
 dedupe = importlib.import_module("doxo.dedupe")
 
@@ -282,28 +282,6 @@ class RecordsAnswerWhatIsAlreadySeen(unittest.TestCase):
 
         self.assertEqual(seen.doi, {"10.48550/arxiv.2503.11111"})
         self.assertEqual(seen.arxiv, set())
-
-
-class RecordsFileHasOneReader(unittest.TestCase):
-    """`records*.jsonl` belongs to `doxo dedupe`, the stage that merges it into works (bautheac/doxo#113).
-
-    A second module globbing the same file is a second rule for what the **Records** are and how they are read,
-    which is what the spec this accessor came out of exists to remove.
-    """
-
-    def test_no_module_of_the_package_globs_the_records_files_besides_dedupe(self):
-        def globbers(path):
-            """Where this file asks glob for a pattern naming the Records files."""
-            for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
-                if not isinstance(node, ast.Call) or getattr(node.func, "attr", "") not in ("glob", "iglob"):
-                    continue
-                named = [c.value for c in ast.walk(node) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
-                if any("records" in value for value in named):
-                    yield node.lineno
-
-        globs = {path.name: sum(1 for _ in globbers(path)) for path in sorted((ROOT / "src" / "doxo").glob("*.py"))}
-        self.assertEqual({name: n for name, n in globs.items() if n}, {"dedupe.py": 1},
-                         "one glob of the Records files in the package, and it is dedupe's")
 
 
 if __name__ == "__main__":

@@ -19,6 +19,11 @@ rule is blunt on purpose: a glob pattern interpolates nothing that did not go th
 eleventh glob cannot be written the way these four were. It reads only each call's pattern argument, and only
 what an f-string interpolates -- a path handed to `open` is a path and not a pattern, which is the distinction
 the four sites lost.
+
+The file walks those calls for a second question, because the walk is the answer to both: which module of the
+package may name a **Records** file in a pattern at all. `doxo dedupe` owns `records*.jsonl`, so a second
+module naming it is a second rule for what the **Records** are and how they are read, which is what the
+accessor `doxo dedupe` lends a stage exists to remove (bautheac/doxo#113, bautheac/doxo#140).
 """
 import ast, unittest
 
@@ -66,6 +71,16 @@ def unescaped_patterns(source):
     return found
 
 
+def records_patterns(source):
+    """The lines in this source where a glob pattern names a **Records** file."""
+    found = []
+    for call in glob_calls(source):
+        named = [c.value for c in ast.walk(call) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
+        if any("records" in value for value in named):
+            found.append(call.lineno)
+    return found
+
+
 # What forgetting the rule looks like, and what following it looks like. Both are planted here so this guard
 # is known to bite on the first and stay quiet on the second: a check nothing ever fails is not a check.
 PLANTED = (
@@ -104,6 +119,16 @@ class GlobPatternsEscapeTheFolderPath(unittest.TestCase):
         for label, source in ACCEPTED:
             with self.subTest(site=label):
                 self.assertEqual(unescaped_patterns(source), [], f"{label} fails a guard it should pass")
+
+
+class RecordsFilesAreGlobbedByOneModule(unittest.TestCase):
+    """One module of the package names the **Records** files in a glob pattern, and it is `doxo dedupe`'s."""
+
+    def test_no_module_of_the_package_names_the_records_files_in_a_glob_pattern(self):
+        globs = {path.name: len(records_patterns(path.read_text())) for path in sorted(PACKAGE.glob("*.py"))}
+
+        self.assertEqual({name: n for name, n in globs.items() if n}, {"dedupe.py": 1},
+                         "one glob of the Records files in the package, and it is dedupe's")
 
 
 if __name__ == "__main__":
