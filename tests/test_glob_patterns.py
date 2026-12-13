@@ -10,12 +10,15 @@ pattern syntax a bracketed folder is a character class, so a Review cloned into 
 another Review's files as its own.
 
 The globs that were already right escape their folder, and this guard takes its shapes from them:
-`glob.escape(...)` at the interpolation, a local assigned `here = glob.escape(search)` as `doxo check` writes,
-or a pattern built with `os.path.join(glob.escape(folder), "search-*")` as `doxo kept_rows` does. The rule is
-blunt on purpose: a glob pattern interpolates nothing that did not go through `glob.escape`, so an eleventh
-glob cannot be written the way these four were. It reads only each call's pattern argument, and only what an
-f-string interpolates -- a path handed to `open` is a path and not a pattern, which is the distinction the
-four sites lost.
+`glob.escape(...)` at the interpolation, and a local assigned `here = glob.escape(search)` as `doxo check`
+writes. The third shape it accepts is one the package writes nowhere today: `os.path.join(glob.escape(folder),
+"search-*")`, with which `doxo search_files` listed the Searches beside a Search until bautheac/doxo#113 made it
+ask `doxo search_name`'s rule instead. It stays accepted because the guard is about the escape and not about
+which folders a pattern lists, and a glob of a folder `doxo.toml` names may well be written that way again. The
+rule is blunt on purpose: a glob pattern interpolates nothing that did not go through `glob.escape`, so an
+eleventh glob cannot be written the way these four were. It reads only each call's pattern argument, and only
+what an f-string interpolates -- a path handed to `open` is a path and not a pattern, which is the distinction
+the four sites lost.
 """
 import ast, unittest
 
@@ -73,7 +76,8 @@ PLANTED = (
 ACCEPTED = (
     ("the escape at the interpolation", 'glob.glob(f"{glob.escape(D)}/records*.jsonl")'),
     ("the doxo check shape", 'here = glob.escape(search)\nglob.glob(f"{here}/screening*.txt")'),
-    ("the kept_rows shape", 'glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "search-*", ""))'),
+    ("the sibling-folder glob search_files used to write",
+     'glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "search-*", ""))'),
     ("a pattern with nothing interpolated", 'glob.glob("*.jsonl")'),
 )
 

@@ -7,16 +7,20 @@ with every new candidate, tagged by whether it passes the topic rule used before
 [topic_rule] of the Search's own search.toml. The round number keeps rounds comparable: it names the
 file and every ID in it.
 A request that still fails after retries stops the run before that file is written.
+A round whose `works.jsonl` or an earlier round's file is missing stops the run before any request,
+naming the file: one reader gives the earlier rounds, and to it a file that is not there is no rows,
+which would otherwise snowball over a shorter history than the researcher asked for.
 A rerun of a round keeps every earlier row, its ID and its stored values, as src/doxo/kept_rows.py
 describes, and prints where OpenAlex differs from them.
 Asks OpenAlex with the openalex_api_key variable, never prints a key, and stops before any request
 when it is missing.
 """
-import argparse, json, os
+import argparse, os, sys
 
 from doxo import credentials, other_key, search_definition, search_name
 from doxo.kept_rows import Kept, sure_keys, title_keys
 from doxo.review import find
+from doxo.search_files import work_rows
 from doxo.source_fetch import fetch, in_path, require, stop_unwritten
 from doxo.work_identity import norm_doi, title_key
 from doxo.work_ids import WorkIds
@@ -60,11 +64,14 @@ def main(argv):
     KEY = os.environ["openalex_api_key"]
     TOPIC, AI, ROLE = search_definition.topic_rule(D)  # stop now if this search has none
 
-    known = {}
+    # Named by number, as the bound below is: work_rows answers a file that is not there with no rows,
+    # so a round the researcher never ran would pass for a round that held nothing.
     for path in [f"{D}/works.jsonl"] + [f"{D}/snowball-{r}.jsonl" for r in range(1, int(ROUND))]:
-        for l in open(path):
-            w = json.loads(l)
-            known[w["id"]] = w
+        if not os.path.exists(path):
+            sys.exit(f"no {path}: round {ROUND} reads works.jsonl and the rounds before it, "
+                     "so nothing was asked of OpenAlex")
+    # Stage order up to this round's own file, so a later round's row speaks for the work.
+    known = {w["id"]: w for w in work_rows(D, before=f"snowball-{ROUND}")}
     seed_ids = [l.split()[0] for l in open(SEEDS) if l.strip() and not l.startswith("#")]
 
     def oa(path, request=require, **params):

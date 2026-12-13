@@ -26,7 +26,7 @@ import re
 from typing import NamedTuple
 
 from doxo.safe_write import write_jsonl
-from doxo.search_files import STAGE_FILES, file_order, rows_with_ids, searches
+from doxo.search_files import file_order, rows_with_ids, searches, works_file
 from doxo.work_identity import arxiv_in_doi, norm_doi, surnames, title_key, unversioned
 from doxo.work_ids import WorkIds
 
@@ -231,7 +231,7 @@ class Kept:
         """{sure key: [(file_order, ID)] over the rows of this search's other files of works}"""
         keyed = {}
         for path, r in rows_with_ids(search):
-            if os.path.abspath(path) != os.path.abspath(self.path) and file_order(path)[0] < len(STAGE_FILES):
+            if os.path.abspath(path) != os.path.abspath(self.path) and works_file(path):
                 for key in sure_keys(r):
                     keyed.setdefault(key, []).append((file_order(path), r["id"]))
         return keyed

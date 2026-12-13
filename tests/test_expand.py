@@ -246,5 +246,111 @@ null, "doi": null, "arxiv": null, "s2": "c2", "via": ["references:W0047"]}
 """)
 
 
+SEED_IN_HAND = "Analyst reports, as the row typed by hand titles them"
+REFERENCE = "Disclosure timelines drawn from earnings calls by a retrieval agent"
+RECORDED = "Earnings call transcripts read by a second language model"
+RECORDED_DOI = "10.2139/repeat"
+UNTITLED = "Forecasting disclosures with a retrieval benchmark nobody retyped"
+
+
+class OneIdInTwoFiles(unittest.TestCase):
+    """Which of the Search's rows speaks for an ID that two of its files hold.
+
+    The stage reads the Search's files to tell a work it holds from one a source has just found, and
+    takes the last row of an ID it reads. It globs every `*.jsonl` but its own output and the
+    shortlist and reads them in the order of their names, so `works.jsonl` comes last and its row
+    speaks for an ID `hand.jsonl` holds too (bautheac/doxo#113). Which row speaks is not cosmetic:
+    the stage asks Semantic Scholar to match a seed by the title of that row, and only a seed it
+    matches gives up the works behind it.
+
+    Pinned as what the stage does today, not as the target: read through `doxo search_files`'s one
+    reader the works come in the order of the stages instead, and which order the stage is to read is
+    the open question in bautheac/doxo#138. Settle it there, then move the stage and re-pin this.
+    """
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        write(self.dir / "works.jsonl", SEEDS)
+        write(self.dir / "included.jsonl", [])
+
+    def test_the_works_row_of_an_id_two_files_hold_is_the_one_the_stage_asks_with(self):
+        write(self.dir / "hand.jsonl", [{"id": "W0035", "title": SEED_IN_HAND, "doi": None, "arxiv": None}])
+        matched = []
+
+        def serve(request):
+            url, params = request.url, request.params
+            if url.endswith("api.crossref.org/works"):
+                return Response({"message": {"items": []}})
+            if url.endswith("/papers/") or "/forpaper/" in url:
+                return Response({"recommendedPapers": []})
+            if url.endswith("/search/match"):
+                matched.append(params["query"])
+                # Semantic Scholar knows the seed under the title of one row only.
+                return (Response({"data": [{"paperId": "p35"}]}) if params["query"] == SEEDS[0]["title"]
+                        else Response({}, 404))
+            if url.endswith("/p35/references"):
+                return Response({"data": [{"citedPaper": paper("c1", REFERENCE)}]})
+            return Response({"data": []})
+
+        printed, code = run_doxo(["expand", NAME], self.review.root, serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(matched[0], SEEDS[0]["title"], "the works row, not the hand row, was asked with")
+        self.assertNotIn(SEED_IN_HAND, matched)
+        self.assertEqual([json.loads(l)["title"] for l in (self.dir / "expand.jsonl").read_text().splitlines()],
+                         [REFERENCE], "the seed only the works row names led the stage to a work it had not seen")
+        self.assertIn("W0035 references: 1", printed)
+
+
+class RecordsFileTeachesTheStageWhatItKnows(unittest.TestCase):
+    """A work held only in the records file is still a work the stage knows.
+
+    `doxo dedupe` folds a group of records into one work row, and one row cannot hold the titles and
+    the DOIs of all of them: a record whose identifier no works file repeats is ordinary. The stage
+    today reads `records*.jsonl` and `lookups.jsonl` with its works, so such a record is known, and
+    a source that returns it again is not written as a new row (bautheac/doxo#113).
+
+    Pinned as what the stage does today, not as the target: the one reader of the works files leaves
+    these rows unread, and which files `doxo expand` is to read is the open question in
+    bautheac/doxo#138. Neither file's rows carry an ID, so the seeds the stage looks up by ID are
+    not affected either way.
+    """
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        write(self.dir / "works.jsonl", SEEDS)
+        write(self.dir / "included.jsonl", [])
+        write(self.dir / "records.jsonl", [
+            {"source": "openalex", "query": "Q1", "title": RECORDED, "doi": RECORDED_DOI, "arxiv": None,
+             "year": 2024, "authors": ["Ada Lovelace"], "abstract": ""},
+            {"source": "core", "query": "Q2", "title": UNTITLED, "doi": "10.2139/other-record", "arxiv": None,
+             "year": 2023, "authors": ["Grace Hopper"], "abstract": ""}])
+
+    def test_a_record_no_works_file_holds_is_not_written_as_a_new_row(self):
+        def serve(request):
+            url, params = request.url, request.params
+            if url.endswith("api.crossref.org/works"):
+                return Response({"message": {"items": [
+                    {"title": ["The same work, as Crossref spells its title"], "DOI": RECORDED_DOI.upper()},
+                    {"title": [UNTITLED], "DOI": "10.2139/retyped"}] if params["filter"] == "prefix:10.2139"
+                    else []}})
+            if url.endswith("/paper/batch"):
+                return Response([])
+            if url.endswith("/papers/"):
+                return Response({"recommendedPapers": []})
+            if url.endswith("/search/match"):
+                return Response({}, 404)  # no seed is needed here: the question is the Crossref answer
+            raise AssertionError(f"unexpected request to {url}")
+
+        printed, code = run_doxo(["expand", NAME], self.review.root, serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("added 0", printed)
+        self.assertEqual((self.dir / "expand.jsonl").read_text(), "",
+                         "a record the Search holds only in records.jsonl came back as a new work")
+
+
 if __name__ == "__main__":
     unittest.main()
