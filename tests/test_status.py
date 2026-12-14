@@ -437,6 +437,43 @@ class RecommendationsThatCanRun(unittest.TestCase):
         self.assertIn(UNSCREENED + "1 work", printed, "the count is the authoritative file alone: W0002 stays owed a line")
         self.assertIn(NEXT + f"screen 1 works into {self.search / DECISIONS}", printed)
 
+    def hand_round(self, route, pdf=True, versions=True):
+        """Bring the Search to step 6 of the flow: a round done, a Shortlist with that route, and a stray PDF."""
+        self.screen("W0001 inc I1\nW0002 inc I1\n")
+        self.snowball_round()
+        write(self.search / "expand.jsonl", [])
+        write(self.search / "included.jsonl", [
+            {"id": wid, "status": "inc", "code": "I1", "title": f"Title of {wid}", "doi": f"10.1/{wid.lower()}",
+             "arxiv": f"2401.0000{n}", "access_route": route}
+            for n, wid in enumerate(("W0001", "W0002"), start=1)])
+        if versions:
+            (self.search / "versions.tsv").write_text("W0001\tfound\n", encoding="utf-8")
+        if pdf:
+            (self.search / "fulltext" / "inbox").mkdir(parents=True)
+            (self.search / "fulltext" / "inbox" / "someone-elses-copy.pdf").write_bytes(b"%PDF\nUnrelated\n")
+
+    def test_a_pdf_no_work_wants_does_not_hold_the_report_on_inbox(self):
+        """`doxo inbox` files only the works still needing a copy and deliberately leaves the rest in the folder.
+
+        So an inbox with a leftover PDF is not a step owed when every included **Work** already has its copy
+        known: the run prints `no match, left in inbox`, removes nothing, and the report would name the same no-op
+        forever instead of reaching `doxo bibliography` and the library (bautheac/doxo#154, story 61).
+        """
+        self.hand_round("arXiv")
+
+        printed = status(self, self.review)
+
+        self.assertIn(NEXT + "doxo bibliography", printed)
+        self.assertNotIn("doxo inbox", printed, "a PDF of a work already filed is not work for doxo inbox")
+
+    def test_a_pdf_still_wanted_is_the_inbox_step_owed(self):
+        """The gate is the stage's own list, not a refusal: with a work still needing a copy, inbox is owed."""
+        self.hand_round("none found")
+
+        printed = status(self, self.review)
+
+        self.assertIn(NEXT + f"doxo inbox {NAME}", printed)
+
     def test_a_search_with_nothing_included_names_no_stage_that_needs_a_shortlist(self):
         self.screen("W0001 exc E1\nW0002 exc E2\n")
 

@@ -262,7 +262,11 @@ def standing(search, review):
         # the same question again settles no more than the answer on the row already did.
         Step("access", any(not row.get("access_route") for row in unlooked), ("doxo", "access", name), runs=short),
         Step("versions", to_hunt and not ran("versions", search, review), ("doxo", "versions", name), runs=short),
-        Step("inbox", bool(waiting), ("doxo", "inbox", name), runs=short),
+        # A PDF of a Work whose copy is already held is left in the inbox by design -- `doxo inbox` matches only
+        # the works still needing one -- so an inbox that is not empty is not a step owed unless there is still a
+        # Work for it to file. Otherwise the run prints "no match, left in inbox", changes nothing, and the report
+        # names the same command for the rest of the Search's life.
+        Step("inbox", bool(waiting) and to_hunt, ("doxo", "inbox", name), runs=short),
         Step("bibliography", not ran("bibliography", search, review), ("doxo", "bibliography"), runs=shortlists),
         Step("sync", True, ("doxo", "sync", "--dry-run"), runs=shortlists),
         Step("check", True, ("doxo", "check")),  # the gate, always runnable: it reads the Review and writes nothing
