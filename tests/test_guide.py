@@ -6,16 +6,17 @@ doxo has no docs beside it to read. Every test runs the command the way those re
 they see -- the printed text, the exit code, and the two things a guide must never do: ask a **Source**
 anything, or write a file.
 
-The guide shows two files, fenced as a reader copies them: `doxo init` writes the first and `doxo
-new-search` the second. Those examples are the whole setup step for someone who has never run doxo, so
-they are not read as prose here: they are parsed, and then handed back to the command that reads them. A
-wording check passes a config `doxo` stops on, and a guide that hands out an unusable `doxo.toml` stops
-every stage of a **Review** before its first **Search**.
+The guide shows three files, fenced as a reader copies them: `doxo init` writes the first, `doxo new-search`
+the second, and an agent **Screener** the third. Those examples are the whole setup step for someone who has
+never run doxo, so they are not read as prose here: each is handed back to the command that reads it -- parsed
+as TOML, unless `NOT_A_FILE` gives the reason it is a different shape, and run through `doxo screen --accept`
+in the case of the agent's draft. A wording check passes a config `doxo` stops on, and a guide that hands out an
+unusable `doxo.toml` stops every stage of a **Review** before its first **Search**.
 """
 import ast, pathlib, re, tomllib, unittest
 
 from doxo.cli import STAGES, SETUP
-from fake_network import ENV, Response, offline, run_doxo, throwaway_review
+from fake_network import ENV, Response, offline, run_doxo, throwaway_review, write
 
 FENCE = "```"
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "src" / "doxo"
@@ -43,12 +44,37 @@ def reads_typed_input(path):
     return False
 
 
+# The guide's rule about the two screens, stated once and pinned here the way the input guarantee above is. An
+# agent that believed the wrong half of it writes into the person's file and replaces a human judgment with its
+# own, which is the one thing this workflow must not let a draft do (bautheac/doxo#181).
+AGENT_SCREEN = ("An agent Screener writes its decisions into <search>/screening-agent.txt, never into "
+                "screening_decisions.txt.")
+
+# The first line of the guide's example of an agent's draft, and so the reason that example is fenced: a
+# screening file is ID, decision and reason code, never TOML (bautheac/doxo#181). The same words in the guide and
+# here is the point -- the test below hands that very block back to the command that reads it.
+AGENT_LINE = "W0042 inc I1"
+
+# The guide's sentence on the person's own step, pinned the way the rule above is: an agent may screen, but
+# reading what it screened and taking those lines into the file the run trusts stays a person's act.
+ACCEPT = "The researcher reads the draft and runs `doxo screen --accept <search>`"
+
+# The same boundary from the other side, and the reason #180 reports a waiting acceptance with no words to run:
+# whoever reads the guide may be the agent that wrote the draft, and it is the one reader that must not take its
+# own judgments into the file `doxo add` trusts (bautheac/doxo#178, story 65).
+AGENT_STOPS = "The agent that wrote a draft must not run `doxo screen --accept` on it"
+
+# The Search every run below works on, named the way `Guide.setUp` names its own.
+SEARCH = "search-under-test"
+
+# Words the guide puts after `doxo` that name no subcommand: two of its own flags, and the placeholder in
+# "`doxo <stage> --help`".
+NOT_A_COMMAND = ("--help", "--version", "<stage>")
+
 # Fenced blocks of the guide that are not a file doxo reads, keyed by the block's first line and mapped to
 # the reason each is fenced anyway. Anything fenced is parsed as TOML unless it is named here, so a new
-# example is checked by default and getting past the check costs a stated reason. #177 and #181 rewrite this
-# text: an example of a screening file would be added as
-# `"W0042 inc I1": "a screening file is ID, decision and reason code, not TOML"`.
-NOT_A_FILE = {}
+# example is checked by default and getting past the check costs a stated reason (#157 built it that way).
+NOT_A_FILE = {AGENT_LINE: "a screening file is ID, decision and reason code, not TOML"}
 
 
 def fenced_blocks(text):
@@ -241,6 +267,125 @@ class GuideShowsFilesDoxoAccepts(unittest.TestCase):
                          sorted(("api.core.ac.uk", "api.openalex.org", "api.semanticscholar.org",
                                  "export.arxiv.org")),
                          "the guide's definition did not put one query to each of the four sources")
+
+
+class GuideShowsAgentScreening(unittest.TestCase):
+    """The guide's section on an agent **Screener**, checked against the commands it tells a reader about.
+
+    An agent runs `doxo guide` before it runs a stage, and screening is the one thing it is asked to do that
+    writes a file (bautheac/doxo#154, stories 64-70). So the section is tested the way the two config examples
+    above are: not by reading the prose for comfort, but by handing the guide's own fenced block back to
+    `doxo screen --accept` and `doxo agreement --agent` and asserting both answer. Two claims need the running:
+    an example with the agent's mark in the wrong place is a format doxo refuses rather than records, and a
+    command the section names that this doxo has not is advice a reader cannot follow (#179's `--agent` was
+    found missing from the base by exactly that check).
+    """
+
+    def setUp(self):
+        printed, code = run_doxo(["guide"], serve=offline)
+        self.assertEqual(code, 0, printed)
+        self.printed, self.flat = printed, " ".join(printed.split())
+
+    def draft(self):
+        """The guide's fenced example of an agent's screen, exactly as a reader would copy it."""
+        shown = [block for block, head in fenced_blocks(self.printed) if head == AGENT_LINE]
+        self.assertEqual(len(shown), 1, f"the guide fences {len(shown)} blocks opening with {AGENT_LINE!r}")
+        return shown[0] + "\n"
+
+    def screened(self):
+        """A **Review** whose one **Search** holds the **Works** the guide names, screened by an agent.
+
+        The draft is the guide's own fenced block, and the **Works** are the IDs it writes, so what the runs
+        below exercise is the example rather than a fixture that happens to look like it.
+        """
+        review = throwaway_review(self, SEARCH)
+        folder = review.search(SEARCH)
+        draft = self.draft()
+        lines = [line for line in draft.splitlines() if line.split()]
+        ids = [line.split()[0] for line in lines]
+        write(folder / "works.jsonl", [{"id": wid, "title": f"Title of {wid}", "year": 2025} for wid in ids])
+        (folder / "screening-agent.txt").write_text(draft)
+        return review, folder, lines
+
+    def test_it_says_which_screen_an_agent_writes_and_which_it_never_writes(self):
+        self.assertEqual(self.flat.count(AGENT_SCREEN), 1,
+                         f"the guide does not state the rule once: {AGENT_SCREEN!r}")
+
+    def test_it_stops_the_agent_that_screened_from_accepting_its_own_draft(self):
+        self.assertTrue(AGENT_STOPS in self.flat,
+                        f"the guide lets the Screener take its own judgment into the file the run trusts: "
+                        f"{AGENT_STOPS!r}")
+
+    def test_the_draft_the_guide_fences_is_one_doxo_accepts(self):
+        """A reader who copies the example out and runs the command gets a decision, not a refusal.
+
+        `doxo screen --accept` puts its mark on the last word of a line and refuses one whose third word is
+        already that mark, because `doxo add` would read it as the Work's reason code. So an example with the
+        words in the wrong order is a guide that hands out a file doxo will not take, and only running the
+        command says so.
+        """
+        review, folder, lines = self.screened()
+
+        printed, code = run_doxo(["screen", "--accept", SEARCH], review.root, serve=offline)
+
+        self.assertEqual(code, 0, f"doxo refused the screening line the guide teaches: {printed}")
+        self.assertIn(f"accepted {len(lines)}", printed)
+        self.assertEqual((folder / "screening_decisions.txt").read_text().splitlines(),
+                         [f"{line} agent" for line in lines],
+                         "an accepted line is not the guide's line with the agent's mark after its code")
+
+    def test_the_agreement_report_it_names_answers_over_that_draft(self):
+        """`doxo agreement --agent` is not a name in the guide, it is a report a reader gets.
+
+        The guide says it compares the two screens on the **Works** both decided, so a **Search** whose agent
+        draft and whose unmarked human lines name the same **Works** has to answer with those counts and a
+        figure, and with no `[agreement]` table written -- the sample is the other option's business.
+        """
+        review, folder, lines = self.screened()
+        (folder / "screening_decisions.txt").write_text(
+            "".join(" ".join(line.split()[:3]) + "\n" for line in lines))
+
+        printed, code = run_doxo(["agreement", "--agent", SEARCH], review.root, serve=offline)
+
+        self.assertEqual(code, 0, f"doxo agreement --agent did not answer the guide's reader: {printed}")
+        self.assertIn(f"both={len(lines)}", printed, f"the report counted the Works of neither screen: {printed}")
+        self.assertIn("agreement=", printed)
+
+    def test_the_person_reads_the_draft_and_is_the_one_who_accepts_it(self):
+        self.assertTrue(ACCEPT in self.flat,
+                        f"the guide never says the researcher reads the draft and accepts it: {ACCEPT!r}")
+        self.assertTrue("`doxo agreement --agent <search>`" in self.flat,
+                        "the guide never says `doxo agreement --agent` reports how far the two screens agree")
+
+    def invocations(self):
+        """Every `doxo ...` the guide prints in code, as the words a reader would type."""
+        return [tuple(match.group(1).split()) for match in re.finditer(r"`doxo ([^`]+)`", self.flat)]
+
+    def test_every_invocation_it_prints_in_code_is_one_doxo_offers(self):
+        """A reader runs what the guide prints, so every command it puts in code must answer on this doxo.
+
+        The command *word* is not the risk -- a flag is, as #176 found for `doxo status`, whose advice named
+        `doxo keys set` and had to be proved as an action of `keys` rather than as the bare name. So each span
+        goes to the CLI with its flags in the guide's order, and the help that comes back must be that
+        command's own and must offer every flag the guide tells a reader to pass. `doxo agreement --agent
+        --help` exits 0 today whether or not the flag is registered, because `--help` answers first: it is the
+        printed options, not the exit code, that says whether `--agent` exists.
+        """
+        for words in self.invocations():
+            if words[0] in NOT_A_COMMAND:  # a flag of doxo itself, or the `<stage>` placeholder
+                continue
+            flags = [word for word in words[1:] if word.startswith("--")]
+
+            said, code = run_doxo([words[0], *flags, "--help"], serve=offline)
+
+            with self.subTest(doxo=" ".join(words)):
+                self.assertEqual(code, 0, said)
+                self.assertTrue(said.splitlines()[0].startswith(f"usage: doxo {words[0]}"),
+                                f"the guide says `doxo {' '.join(words)}` but the command calls itself "
+                                f"{said.splitlines()[0]!r}")
+                for flag in flags:
+                    self.assertIn(flag, said, f"the guide tells a reader to pass {flag} to `doxo {words[0]}`, "
+                                              f"which does not offer it")
 
 
 if __name__ == "__main__":

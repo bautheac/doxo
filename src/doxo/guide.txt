@@ -291,15 +291,57 @@ never a path, and stops with the Search's names if it has no folder for it.
     it as a gate.
 
 
+An agent screens into a file of its own
+---------------------------------------
+
+An agent Screener writes its decisions into <search>/screening-agent.txt, never
+into screening_decisions.txt. That one is the person's own: `doxo add` builds
+the Shortlist from it and from the other screens a person wrote, never from an
+agent's draft, so nothing an agent judged reaches a Shortlist until a person
+takes it. Nothing but the agent writes the draft, so a first pass never touches
+a line a person has written.
+
+Its lines are what screening_decisions.txt holds, one per Work: the Work's ID,
+the decision -- inc, exc or unres -- then one of the person's reason codes, and
+a note after the code where a code alone says too little:
+
+```
+W0042 inc I1
+W0055 exc E2 wrong decade
+```
+
+The codes are the Review's own, and `doxo screen --accept` refuses a line it
+cannot mark: one with no code after the decision, or one whose third word is
+`agent`. That word is the mark doxo puts on an accepted line, never a code an
+agent writes into a draft.
+
+An agent's part ends with the draft: it writes that file, tells the researcher
+how many Works it screened and which it left unresolved, and stops. The agent
+that wrote a draft must not run `doxo screen --accept` on it -- accepting a
+judgment is the researcher's own act. `doxo status` holds the line the same
+way: for a Search waiting on acceptance it names the step as a person's, and
+its JSON report gives a reader no words to run for it.
+
+The researcher reads the draft and runs `doxo screen --accept <search>`, which
+appends to screening_decisions.txt every agent line whose Work no screen of the
+Search has a decision for yet, and ends each line it adds with that mark. The
+file keeps saying who judged what. A Work the person has already decided keeps
+their decision and gains no line, and a rerun adds nothing. Afterwards `doxo
+agreement --agent <search>` reports how far the agent's screen agrees with the
+person's own lines, on the Works both decided. An unaccepted draft decides
+nothing: until it is accepted, deleting it costs a Review nothing.
+
+
 After the stages, and before a rerun
 ------------------------------------
 
 The screening files, the seeds files, search.toml and the search log are
-yours: doxo reads them and never writes them. Before a stage that rewrites
-committed data, run it on a scratch copy of the whole Review and read the
-diff. Keep that copy out of the searches folder, because any search- folder
-there is taken for a Search of the Review. Every rule of this kind, with the
-files each one protects:
+yours: doxo reads them and writes no line into them, except the agent's lines
+that `doxo screen --accept` appends and marks, leaving every line already there
+exactly as it was. Before a stage that rewrites committed data, run it on a
+scratch copy of the whole Review and read the diff. Keep that copy out of the
+searches folder, because any search- folder there is taken for a Search of the
+Review. Every rule of this kind, with the files each one protects:
 https://github.com/bautheac/doxo/blob/main/docs/reference.md#data-traps
 
 Commit a Search's folder with its stage output, its log and the doxo version
