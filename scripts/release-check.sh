@@ -3,7 +3,7 @@
 # which is the situation a consumer's CI is in. Run it before pushing a tag; CI runs it on every tag push.
 # Usage: bash scripts/release-check.sh [tag, default $GITHUB_REF_NAME] [repository URL]
 # Kept out of check.sh on purpose: docs/development.md defines that file as every offline check, and this one asks GitHub.
-# Exits 1 when the tag cannot be pinned as published, 2 when the check could not decide.
+# Exits 1 when the tag cannot be pinned as published or declares another version, 2 when the check could not decide.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scratch=$(mktemp -d)
@@ -83,6 +83,15 @@ if ! git merge-base --is-ancestor "$commit" "$main_ref"; then
   exit 1
 fi
 
+# PyPI takes the version from pyproject.toml, not from the tag, and never takes a version twice. A tag
+# whose commit declares another version would publish under the wrong number, so the two must agree.
+declared=$(git show "$commit:pyproject.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)
+if [[ $declared != "${tag#v}" ]]; then
+  printf '%s declares version %s in pyproject.toml, not %s.\n' "$tag" "${declared:-none}" "${tag#v}" >&2
+  echo 'Release the version first (pyproject.toml, uv.lock, README), then tag that commit.' >&2
+  exit 1
+fi
+
 # The probe above never reads these, so naming them here is what makes an inherited token visible in the log
 # rather than silently deciding whether the check meant anything.
 inherited=$(git config --get-regexp '^http\..*\.extraheader' 2>/dev/null | head -1 || true)
@@ -93,3 +102,4 @@ echo "  anonymous read: ls-remote with no credential helper, no extraheader, no 
 echo "  tag pushed:     refs/tags/${tag} -> ${tag_sha}"
 echo "  resolves to:    ${commit}"
 echo "  on main:        ${commit} is contained in ${main_ref} ($(git rev-parse --short "$main_ref"))"
+echo "  version:        pyproject.toml at ${commit:0:7} declares ${declared}"

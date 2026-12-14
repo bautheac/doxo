@@ -45,8 +45,8 @@ PACKAGE = ROOT / "src" / "doxo"
 DOCS = [README, ROOT / "CODING_STANDARDS.md", ROOT / "GLOSSARY.md", ROOT / "AGENTS.md",
         *sorted((ROOT / "docs").rglob("*.md"))]
 
-# What the docs and the package must never name: a place keys live, a path to one, a package index.
-STORES = ("/srv", "sops", "homelab", "exec-env", "keyring", "vault", "1password", "pypi")
+# What the docs and the package must never name: a place keys live, or a path to one.
+STORES = ("/srv", "sops", "homelab", "exec-env", "keyring", "vault", "1password")
 
 # What no file in the repository may name at all, now or later: the owner's library host, and the two
 # names the scripts README carried for things that never lived in this repository. Both belong to
@@ -61,6 +61,8 @@ SUFFIXES = {".md", ".py", ".sh", ".toml", ".json", ".yml", ".yaml"}
 # A row of the README's stage list: (subcommand, the arguments the README shows, the whole line).
 STAGE_ROW = re.compile(r"^\d+\.\s+\*\*`doxo (\S+)([^`]*)`\*\*")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+# This repository's own pages on GitHub, which a link test resolves to the file in this checkout.
+OWN_PAGES = ("https://github.com/bautheac/doxo/blob/main/", "https://github.com/bautheac/doxo/tree/main/")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$", re.M)
 
 # A stage script the package no longer has. The one that stays in the docs is the note `doxo sync` writes
@@ -242,20 +244,26 @@ class ReadmeNamesTheVariablesEachStageNeeds(unittest.TestCase):
                                      f"{path.name}'s variables for {stage} are not what doxo {stage} --help names")
 
 
-class InstallIsFromGitAtATag(unittest.TestCase):
-    """doxo is installed from its git repository at a tag, and pinned there, never from an index."""
+class InstallIsFromPyPIAtAVersion(unittest.TestCase):
+    """doxo installs from PyPI, and a research project pins the exact version the package declares (ADR 0006).
 
-    def test_the_readme_installs_from_git_at_a_tag(self):
+    The pin is what makes committed data reproducible, so the README shows `doxo==` with the version
+    `pyproject.toml` declares, and the git route it names is a tag of that version, never a branch.
+    """
+
+    def test_the_readme_installs_from_pypi_and_pins_the_declared_version(self):
         text = README.read_text()
-        for form in ('uv tool install "git+https://github.com/bautheac/doxo.git@v',
-                     "doxo @ git+https://github.com/bautheac/doxo.git@v"):
-            self.assertIn(form, text, "the README shows no way to install doxo from git at a tag")
+        version = re.search(r'^version = "(.+)"$', (ROOT / "pyproject.toml").read_text(), re.M).group(1)
+        self.assertIn("uv tool install doxo\n", text, "the README shows no way to install doxo from PyPI")
+        self.assertIn(f'"doxo=={version}"', text, f"the README does not pin doxo=={version}, the declared version")
+        for pinned in re.findall(r"doxo\.git@(\S+?)[`\"\s]", text):
+            self.assertEqual(pinned, f"v{version}", "the README's git pin is not the tag of the declared version")
 
-    def test_no_doc_installs_doxo_from_a_package_index(self):
+    def test_no_doc_pins_doxo_loosely(self):
         for path in DOCS:
             words = " ".join(path.read_text().split()).lower()
-            for way in ("pip install doxo", "uv add doxo", "conda install"):
-                self.assertNotIn(way, words, f"{path.relative_to(ROOT)} installs doxo from an index")
+            for way in ("doxo.git@main", "doxo>=", "doxo~=", '"doxo"]'):
+                self.assertNotIn(way, words, f"{path.relative_to(ROOT)} pins doxo to a moving target")
 
 
 class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
@@ -464,8 +472,10 @@ class LinksResolve(unittest.TestCase):
             for target in LINK.findall(text):
                 with self.subTest(link=target, path=path.name):
                     place, _, anchor = target.partition("#")
-                    if place.startswith(("http://", "https://", "mailto:")):
+                    if place.startswith(("http://", "https://", "mailto:")) and not place.startswith(OWN_PAGES):
                         continue
+                    if place.startswith(OWN_PAGES):
+                        place = str(ROOT / place.split("/main/", 1)[1])
                     linked = (path.parent / place).resolve() if place else path
                     if place:
                         self.assertTrue(linked.exists(), f"{path.name} links {place!r}")
@@ -473,6 +483,13 @@ class LinksResolve(unittest.TestCase):
                         self.assertIn(anchor, heading_slugs(linked.read_text()),
                                       f"{path.name} links an anchor {linked.name} has no heading for")
                     self.assertTrue(place or anchor, f"{path.name} holds an empty link")
+
+    def test_the_readme_links_only_absolute_urls(self):
+        """PyPI renders the README away from the repository, where a relative link leads nowhere."""
+        for target in LINK.findall(README.read_text()):
+            with self.subTest(link=target):
+                self.assertTrue(target.startswith(("http://", "https://", "mailto:")),
+                                f"README.md links {target!r}, which is broken on PyPI: link {OWN_PAGES[0]}...")
 
     def test_no_instruction_points_at_the_deleted_scripts_readme(self):
         for path in instructions():

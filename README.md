@@ -13,31 +13,33 @@ You do the judging. doxo does the searching, matching, fetching and bookkeeping 
 5. **Full text.** doxo finds an open-access copy of each shortlisted paper. You download the rest yourself.
 6. **Report.** doxo writes the bibliography, checks the data, and can copy the shortlist into a reference library.
 
-[GLOSSARY.md](GLOSSARY.md) defines the terms, such as **Review**, **Search**, **Work** and **Shortlist**.
+[GLOSSARY.md](https://github.com/bautheac/doxo/blob/main/GLOSSARY.md) defines the terms, such as **Review**, **Search**, **Work** and **Shortlist**.
 
 ## What you need
 
-- Python 3.11 or later, and [uv](https://docs.astral.sh/uv/).
-- Free API keys for OpenAlex and CORE, and an email address for Unpaywall and Crossref. A Semantic Scholar key is optional for the first stages and needed for `doxo expand` and `doxo versions`. [docs/protocol.md](docs/protocol.md#credentials) says where to get each one.
-- For two optional stages: a paid SerpAPI key, which `doxo versions` needs to run at all (without one, skip it and download PDFs yourself), and an [Altero](docs/protocol.md#credentials) server, the self-hosted Zotero API that `doxo sync` writes to.
+- Python 3.11 or later. [uv](https://docs.astral.sh/uv/) is the easiest way to install and pin doxo.
+- Free API keys for OpenAlex and CORE, and an email address for Unpaywall and Crossref. A Semantic Scholar key is optional for the first stages and needed for `doxo expand` and `doxo versions`. [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) says where to get each one.
+- For two optional stages: a paid SerpAPI key, which `doxo versions` needs to run at all (without one, skip it and download PDFs yourself), and an [Altero](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) server, the self-hosted Zotero API that `doxo sync` writes to.
 
 ## Install
 
-Install doxo from git, at a release tag:
+doxo is on PyPI. Install the command with [uv](https://docs.astral.sh/uv/):
 
 ```
-uv tool install "git+https://github.com/bautheac/doxo.git@v0.2.3"
+uv tool install doxo
 doxo --version
 ```
 
-In a research project, pin the same tag in `pyproject.toml`, then run `uv sync` and use `uv run doxo ...`:
+`pipx install doxo` or `pip install doxo` work too.
+
+In a research project, pin an exact version in `pyproject.toml`, then run `uv sync` and use `uv run doxo ...`:
 
 ```
 [project]
-dependencies = ["doxo @ git+https://github.com/bautheac/doxo.git@v0.2.3"]
+dependencies = ["doxo==0.2.4"]
 ```
 
-Pin a tag, never a branch. The tag records which doxo produced your data, so the search stays reproducible.
+Pin an exact version, and commit `uv.lock` with your data. The version records which doxo produced your data, so the search stays reproducible. Each version is also a git tag, so `doxo @ git+https://github.com/bautheac/doxo.git@v0.2.4` pins the same code.
 
 ## Quick start
 
@@ -71,7 +73,7 @@ plain = 'large language model analyst report equity research'
 arxiv = '(abs:"large language model" OR abs:LLM) AND abs:"equity research"'
 ```
 
-`boolean` goes to OpenAlex and CORE, `plain` to Semantic Scholar and Crossref, and `arxiv` to arXiv. [The Search definition](docs/reference.md#the-search-definition) explains every key.
+`boolean` goes to OpenAlex and CORE, `plain` to Semantic Scholar and Crossref, and `arxiv` to arXiv. [The Search definition](https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-search-definition) explains every key.
 
 **3. Set your keys** as environment variables. doxo reads keys only from the environment, and it never prints them:
 
@@ -81,7 +83,7 @@ export core_api_key=...
 export unpaywall_email=you@example.org
 ```
 
-Later stages need more variables. Each line in [The stages](#the-stages) says which.
+Later stages need more variables. Each line in the stage list below says which.
 
 **4. Run the stages**, from the project root, screening by hand between them:
 
@@ -99,7 +101,7 @@ doxo expand search-2026-12-14
 doxo check
 ```
 
-[Starting a new Search](docs/reference.md#starting-a-new-search) walks through the whole sequence and names each file you write by hand.
+[Starting a new Search](https://github.com/bautheac/doxo/blob/main/docs/reference.md#starting-a-new-search) walks through the whole sequence and names each file you write by hand.
 
 ## The stages
 
@@ -126,16 +128,16 @@ doxo check
 - Run `doxo sync --dry-run` before `doxo sync`. It lists every change and writes nothing.
 - doxo never uses shadow libraries. Download a paywalled PDF yourself, through your own library login.
 
-[Data traps](docs/reference.md#data-traps) covers each of these rules, and the rest, in full.
+[Data traps](https://github.com/bautheac/doxo/blob/main/docs/reference.md#data-traps) covers each of these rules, and the rest, in full.
 
 ## Learn more
 
-- [docs/protocol.md](docs/protocol.md): the search method, stage by stage, with the sources and the screening criteria.
-- [docs/reference.md](docs/reference.md): every file, every field and every rerun rule.
-- [GLOSSARY.md](GLOSSARY.md): the terms doxo uses, such as **Review**, **Search**, **Work** and **Shortlist**.
-- [docs/development.md](docs/development.md): how the code is laid out and checked, for contributors.
-- [docs/adr/](docs/adr/): the design decisions.
+- [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md): the search method, stage by stage, with the sources and the screening criteria.
+- [docs/reference.md](https://github.com/bautheac/doxo/blob/main/docs/reference.md): every file, every field and every rerun rule.
+- [GLOSSARY.md](https://github.com/bautheac/doxo/blob/main/GLOSSARY.md): the terms doxo uses, such as **Review**, **Search**, **Work** and **Shortlist**.
+- [docs/development.md](https://github.com/bautheac/doxo/blob/main/docs/development.md): how the code is laid out and checked, for contributors.
+- [docs/adr/](https://github.com/bautheac/doxo/tree/main/docs/adr/): the design decisions.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/bautheac/doxo/blob/main/LICENSE).
