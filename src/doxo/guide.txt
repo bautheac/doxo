@@ -41,6 +41,10 @@ bibliography = "research/references.bib"  # the bibliography doxo writes
 collection = "My review"                  # the library collection
 ```
 
+`sources` is the one optional field: a list of the Sources `doxo search` asks,
+out of openalex, semanticscholar, core and arxiv. Without it doxo asks all
+four. A Source the Review leaves out is never contacted, key set or not.
+
 A Search is one dated run of your protocol: a folder in the searches folder
 whose name starts with search-, holding a search.toml of what is particular
 to it. Copy an earlier Search's file when the Review has one; a first one is
@@ -53,15 +57,19 @@ from_year = 2018                     # nothing published earlier is asked for
 semantic_scholar_seeds = []          # IDs of seed Works that OpenAlex lacks
 
 [queries.Q1_llm_analyst]             # one block per family, its own name
-boolean = '("large language model" OR LLM) AND "equity research"'
-plain = 'large language model analyst report equity research'
-arxiv = 'abs:"large language model" AND abs:"equity research"'
+query = 'large language model analyst report equity research'
 
 [topic_rule]                         # expressions a snowball candidate matches
 topic = 'equity research|analyst report'
 ai = 'language model|llm|machine learning'
 role = 'information discovery|interpretation'
 ```
+
+One `query` line is sent as you write it to OpenAlex, CORE and Semantic
+Scholar, and turned into `all:<word>` terms for arXiv. Where you want the words
+sent as written, give the family `boolean`, `plain` and `arxiv` strings
+instead of `query`. `[topic_rule]` is what a snowball candidate's title and
+abstract must match; a Search without one keeps every candidate it finds.
 
 The queries are yours, and so are your reason codes: doxo never invents a
 decision. Each field, in full:
