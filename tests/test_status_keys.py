@@ -51,6 +51,19 @@ def lines_of(printed, head):
     return [line[len(head):] for line in printed.splitlines() if line.startswith(head)]
 
 
+def commands_named(printed):
+    """Every command this report tells a reader to run, as the words that name it.
+
+    A `next:` line is a command followed by its arguments, so the command is its first two words. A keys line
+    holds a command inside parentheses, ending where an argument written as a `<placeholder>` begins: `doxo keys
+    set <name>` is the command `doxo keys set`, and the name is what the researcher substitutes.
+    """
+    steps = {tuple(line.split()[:2]) for line in lines_of(printed, NEXT) if line.startswith("doxo ")}
+    advice = {tuple(w for w in line.split("run ", 1)[-1].split() if not w.startswith("<"))
+              for line in lines_of(printed, KEYS)}
+    return steps | {words for words in advice if words[:1] == ("doxo",)}
+
+
 @contextlib.contextmanager
 def set_empty(*names):
     """Run with these variables set to an empty string, as a shell does for `export NAME=`.
@@ -214,6 +227,38 @@ class TwoPlacesAKeyComesFrom(unittest.TestCase):
             printed = test_status.status(self, review)
 
         self.assertEqual(lines_of(printed, KEYS), ["openalex_api_key (run doxo keys set <name>)"])
+
+
+class CommandsTheReportNamesExist(unittest.TestCase):
+    """Every command in the report is one this doxo actually offers -- the keys line included.
+
+    `tests/test_status.py` pins that rule for the `next:` line alone, and the line this ticket added names a
+    second command -- the one that sets a key. An agent obeys the report, so a command it cannot run is worse than
+    no advice at all: the researcher is sent to a `doxo` that answers "no such command", and the report has cost
+    them a step rather than saved them one (bautheac/doxo#162). The whole set is asked for, not just checked
+    against a list of names, because `doxo keys set` is a command of two words: a stage's `--help` proves its
+    subcommand, and an action's proves the action too.
+    """
+
+    def test_every_command_the_report_prints_is_one_doxo_has(self):
+        named = set()
+
+        for rung, _ in LADDER:
+            review = search_at(self, rung)
+            with unset(*ENV):
+                printed = test_status.status(self, review)
+            named |= commands_named(printed)
+
+        self.assertIn(("doxo", "add"), named, "no rung of the flow recommended a stage command")
+        self.assertIn(("doxo", "keys", "set"), named, "the keys line named no command to check")
+        for words in sorted(named):
+            with self.subTest(command=" ".join(words)):
+                said, code = run_doxo([*words[1:], "--help"], serve=offline)
+
+                self.assertEqual(code, 0, f"doxo status names {words}, which doxo does not have")
+                self.assertTrue(said.splitlines()[0].startswith(f"usage: {' '.join(words)}"),
+                                f"doxo status says to run {' '.join(words)}; the command calls itself something "
+                                f"else: {said.splitlines()[0]}")
 
 
 class AReportNotAPolice(unittest.TestCase):
