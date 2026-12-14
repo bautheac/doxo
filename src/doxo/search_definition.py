@@ -8,6 +8,8 @@ import re
 import sys
 import tomllib
 
+from doxo import query_translation
+
 
 def read(search, *needed):
     """The definition. Exits, saying what is wrong, if there is none or it lacks a needed key."""
@@ -23,6 +25,29 @@ def read(search, *needed):
     if missing:
         sys.exit(f"{path} lacks {', '.join(missing)}")
     return definition
+
+
+def queries(search, definition):
+    """Each query family's three strings, under `boolean`, `plain` and `arxiv`, from [queries].
+
+    A block holds either one `query` line, which doxo translates for every source, or the three
+    strings to send as written. A block holding neither stops the run naming itself, and every
+    block is settled before the caller opens a file or asks a source anything.
+    """
+    path = os.path.join(search, "search.toml")
+    strings = {}
+    for qid, block in definition["queries"].items():
+        if "query" not in block:
+            missing = [form for form in query_translation.FORMS if form not in block]
+            if missing:
+                sys.exit(f"{path}: [queries.{qid}] has no query, and lacks {', '.join(missing)}")
+            strings[qid] = {form: block[form] for form in query_translation.FORMS}
+            continue
+        try:
+            strings[qid] = query_translation.forms(block["query"])
+        except query_translation.QueryError as e:
+            sys.exit(f"{path}: [queries.{qid}]: {e}")
+    return strings
 
 
 def topic_rule(search):

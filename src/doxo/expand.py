@@ -98,7 +98,8 @@ def main(argv):
     DEFINITION = search_definition.read(D, "queries", "semantic_scholar_seeds")
     MISSING_SEEDS = DEFINITION["semantic_scholar_seeds"]
     # The plain string of each query family, under the family's name up to its first "_".
-    QUERIES = [(qid.split("_")[0], q["plain"]) for qid, q in DEFINITION["queries"].items()]
+    QUERIES = [(qid.split("_")[0], forms["plain"])
+               for qid, forms in search_definition.queries(D, DEFINITION).items()]
     known = list(search_files.work_rows(D, before="expand"))  # the earlier stages' works, in stage order
     included = [w for w in shortlist.one_per_work(D) if shortlist.included(w)]
     work_ids = WorkIds.of(D)
