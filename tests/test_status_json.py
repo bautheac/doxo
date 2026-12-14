@@ -16,9 +16,10 @@ The shape is `status.Standing`, so the run is tested the way the text one is: th
 credential value, and -- because a script is what reads this -- leave no half document behind when it stops.
 
 bautheac/doxo#180 added the eighth field, `unaccepted`: how many lines of the agent **Screener**'s draft no screen
-has a decision for, with `doxo screen --accept` as the step that takes them up. It is the count's only home when
-the count is zero, because the text report leaves its line out then, and it is the one place a reader learns the
-next step is a command rather than a person's job.
+has a decision for. It is the count's only home when the count is zero, because the text report leaves its line out
+then. The step that draft waits on is `accept`, and it is written as the third hand step -- a sentence naming
+`doxo screen --accept`, `next_argv` empty, `missing_keys` null -- because this document is what an agent acts on,
+and an agent that judged the **Works** is not the one that accepts them.
 """
 import contextlib, json, pathlib, shlex, shutil, tempfile, unittest
 from unittest import mock
@@ -421,6 +422,21 @@ class TheDocumentIsDocumented(unittest.TestCase):
         self.assertIn("`null`", section)
         self.assertIn("`[]`", section)
 
+    def test_the_reference_keeps_acceptance_the_researchers_own_act(self):
+        """The step goes out as words an agent could run, so only the reference says who may run them.
+
+        `doxo screen --accept` on a draft the same agent wrote would put its own judgment into the file the run
+        trusts -- the boundary the draft being a separate file exists to hold (bautheac/doxo#178, story 65). The
+        report hands over argv because an agent should never have to quote a path, not because it has agreed to
+        the acceptance, so the section has to say which of the two it is.
+        """
+        section = self.status_section()
+
+        self.assertIn("the researcher's own act", section,
+                      "the reference offers the command without saying whose decision running it is")
+        self.assertIn("must not run `doxo screen --accept`", section,
+                      "nothing stops a reader taking the draft's own author as the one who accepts it")
+
 
 class TheAgentDraft(unittest.TestCase):
     """The count of agent lines still awaiting acceptance, and the command that takes them up (story 71).
@@ -464,11 +480,14 @@ class TheAgentDraft(unittest.TestCase):
         self.assertEqual(test_status_keys.lines_of(said, test_status.UNACCEPTED), [],
                          "the text report printed a count of nothing")
 
-    def test_the_accept_step_is_a_command_so_the_key_question_was_asked_of_it(self):
-        """`doxo screen --accept` needs no credential, which is `[]` and not the hand step's `null`.
+    def test_the_accept_step_is_a_persons_step_with_nothing_for_a_reader_to_run(self):
+        """`next_argv` empty and `missing_keys` null: the document's own signal that a step is not the reader's.
 
-        The new step is neither of the two steps a person does by hand, and the document must not file it with
-        them: `[]` is the answer a command gives when it was asked what it stops for (bautheac/doxo#175, #176).
+        `doxo screen --accept` is a real command, and this step names it in `next` -- so the pair is the only
+        thing an agent has to act on. A regression that moved the words into `next_argv` would hand every agent
+        reading the report a step to accept its **own** draft into the file the run trusts, which is the boundary
+        the draft being a separate file exists to hold (bautheac/doxo#178, story 65). `[]` instead of `null` would
+        say the same thing louder, because `[]` is the answer a command gives (bautheac/doxo#175).
         """
         review = self.drafty("W0001 inc I1 first pass")
 
@@ -476,18 +495,31 @@ class TheAgentDraft(unittest.TestCase):
             one = entry(self, review)
 
         self.assertEqual(one["todo"], "accept")
-        self.assertEqual(one["next"], f"doxo screen --accept {NAME}")
-        self.assertEqual(one["next_argv"], ["doxo", "screen", "--accept", NAME])
-        self.assertEqual(one["next_argv"], shlex.split(one["next"]),
-                         "the list and the shell line are two different commands")
-        self.assertEqual(one["missing_keys"], [], "a command was answered with the hand step's null")
         self.assertEqual(one["unaccepted"], 1)
+        self.assertEqual(one["next"], f"a person accepts 1 agent lines: doxo screen --accept {NAME}")
+        self.assertEqual(one["next_argv"], [], "the report put a runnable command on a person's step")
+        self.assertIs(one["missing_keys"], None, "a step nobody runs was answered as a command that was asked")
+
+    def test_the_command_a_person_runs_is_named_with_the_search_as_one_word(self):
+        """The sentence is pasted back by a human, so the **Search** name has to survive the copy.
+
+        C51's rule for the text a person reads rather than a list a program runs: `shlex.quote` is what a prose
+        step's argument gets, exactly as the seed list's path gets it, so a folder name with a space in it stays
+        one word.
+        """
+        review = self.drafty("W0001 inc I1 first pass")
+
+        one = entry(self, review)
+
+        self.assertEqual(shlex.split(one["next"])[-1], NAME)
+        self.assertEqual(one["next_argv"], [])
 
     def test_the_search_name_reaches_the_command_as_one_word_under_a_folder_with_a_space(self):
-        """C51 on the step this ticket adds: an agent never quotes, splits, or shell-parses.
+        """C51 on the step this ticket adds, and the reason the words still have to be quoted.
 
         The **Review** lands under a folder name with a space in it, which is the shape that turned a raw path
-        into the wrong words before the argv list existed. The report still hands over the name alone, whole.
+        into the wrong words before the argv list existed. The person's sentence is pasted back too, so the same
+        quoting applies there -- while the list stays empty, because nothing is the reader's to run.
         """
         parent = tempfile.mkdtemp(prefix="My Review ")
         self.addCleanup(shutil.rmtree, parent, True)
@@ -496,8 +528,9 @@ class TheAgentDraft(unittest.TestCase):
 
         one = entry(self, review)
 
-        self.assertEqual(one["next_argv"], ["doxo", "screen", "--accept", NAME])
-        self.assertEqual(one["next_argv"], shlex.split(one["next"]))
+        self.assertEqual(shlex.split(one["next"]),
+                         ["a", "person", "accepts", "1", "agent", "lines:", "doxo", "screen", "--accept", NAME])
+        self.assertEqual(one["next_argv"], [])
 
     def test_a_draft_alone_does_not_change_what_the_hand_steps_answer(self):
         """The `null` against `[]` pair survives the new field: a rung with no draft is the same document.

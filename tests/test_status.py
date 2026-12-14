@@ -923,8 +923,8 @@ class AgentDecisionsAwaitingAcceptance(unittest.TestCase):
         printed = status(self, self.review)
 
         self.assertIn(UNACCEPTED + "2 lines of screening-agent.txt no screen has a decision for", printed)
-        self.assertIn(NEXT + f"doxo screen --accept {NAME}", printed,
-                      "the report names the screening a person can settle with one command instead")
+        self.assertIn(NEXT + f"a person accepts 2 agent lines: doxo screen --accept {NAME}", printed,
+                      "the report does not hand the draft over as the researcher's own step")
 
         said, code = run_doxo(["screen", "--accept", NAME], self.review.root, offline)
 
@@ -935,6 +935,22 @@ class AgentDecisionsAwaitingAcceptance(unittest.TestCase):
         self.assertNotIn(UNACCEPTED, again, "the report still counts lines the run has already taken up")
         self.assertIn(NEXT + f"write the included ids of {NAME} into", again,
                       "accepting the draft settled both Works, so the screening step is gone")
+
+    def test_the_report_never_runs_the_acceptance_itself(self):
+        """`doxo status` is a report: it states the draft and stops, and accepting it is what a person then does.
+
+        The line above asks a person to run the command, so the report must not answer its own request: this run
+        goes through `test_status.status`, which diffs every byte of the **Review** before and after.
+        """
+        self.draft("W0001 inc I1 first pass", "W0002 exc E2 off topic")
+        before = tree(self.review.root)
+
+        printed = status(self, self.review)
+
+        self.assertEqual(tree(self.review.root), before, "the report accepted the draft it was only to report")
+        self.assertFalse((self.search / DECISIONS).exists(),
+                         "the authoritative file appeared without a person deciding anything")
+        self.assertIn(NEXT + "a person accepts 2 agent lines:", printed)
 
 
 if __name__ == "__main__":
