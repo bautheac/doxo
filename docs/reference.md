@@ -54,6 +54,19 @@ The stages run in this order, and `doxo --help` lists them the same way. `doxo <
 
 `doxo bibliography`, `doxo sync` and `doxo check` work on the whole **Review**, so they take no **Search** name. Run `doxo sync --dry-run` first: it lists what it would create, change and attach, old and new value for each field, and writes nothing. It also lists each field it would keep because a person changed it in the library. After changing `included.jsonl`, run `doxo bibliography` and `doxo sync`, then update the counts in the search log.
 
+## Setup commands
+
+The commands `doxo --help` lists under `setup commands` set a **Review** up, report on one, or explain the workflow, so they hold no place in the stage order above and take no numbered row. `doxo <command> --help` gives each one its own arguments. None of them asks a **Source** anything, and none waits for typed input.
+
+**`doxo new-search <query> [<query> ...]`** creates a **Search** rather than running one: the `search-<date>` folder in the **Review**'s `searches` folder, and the `search.toml` inside it. One command, one **Search**, no hand-written file.
+
+- Each argument is one query family, and becomes a `[queries.Q<n>_<words>]` block in argument order, holding the line as typed for `doxo search` to translate per **Source** (see [The Search definition](#the-search-definition)). `<words>` is the first few words the query searches for, only so the file says which family is which: `doxo expand` records a family by its `Q<n>`, the part before the first underscore.
+- `tag`, `log` and `from_year` come from the date the folder takes: `lit-search-<date>`, a `search-log-<date>.md` beside the **Search** folders, and ten years earlier. `semantic_scholar_seeds` is empty, and a new **Search** gets no `[topic_rule]`, so `doxo snowball` keeps every candidate until you write one.
+- `--name <search>` names the folder something other than today's date. The name still has to start with `search-`, and is a name, not a path; the tag and the log keep the date, not the name.
+- A folder the **Review** already has under that name stops the run with one line and nothing written, so the command cannot cost you a **Search**.
+
+Only the one file is written: the search log the `log` field names is yours to start, as [docs/protocol.md](protocol.md) says.
+
 ## Credentials
 
 doxo looks each credential up in two places, in this order ([ADR 0007](adr/0007-credentials-can-come-from-a-per-user-file.md)):
@@ -83,7 +96,7 @@ A PDF fetched from a source you did not choose is untrusted input. Read it with 
 
 - **Run a stage that rewrites a committed file on a scratch copy first, and read the diff.** The safe way is a copy of the whole **Review**, because a `search-*` folder beside a **Search** is taken for a **Search** of it. See [Several Searches in one Review](#several-searches-in-one-review).
 - **Work IDs are permanent.** `W####`, `S<round>-####`, `E-####` and `H-####` are never reused, and every **Search** of one **Review** shares the same set ([ADR 0002](adr/0002-one-id-space-across-searches.md)). Screening files, seed lists, PDF names and library items refer to the bare ID, so renumbering one breaks all of them.
-- **These files are written by hand:** `search.toml`, `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl`, `manual.bib`, and every `search-log-<date>.md`.
+- **These files are written by hand:** `search.toml` (`doxo new-search` writes a new one, and never an existing one), `screening*.txt`, `seeds-*.txt`, `title_pass.txt`, `hand.jsonl`, `manual.bib`, and every `search-log-<date>.md`.
 - **These files are stage output but also carry hand repairs:** `works.jsonl`, `snowball-*.jsonl`, `expand.jsonl`, `included.jsonl`. A repair is data, and a rerun must not lose it.
 - **`doxo search <search>` truncates** `<search>/records.jsonl` and `<search>/hits.tsv`. To rerun part of a **Search**, give the third argument, `source:query`, which appends. One pair is enough to settle a row that failed, or one that was skipped once its key is set.
 - **A rerun of `doxo dedupe`, `doxo snowball` or `doxo expand` keeps every row and every ID.** A stored value wins, the run fills blanks and adds to `found_by` or `via`, and each value that differs is printed. To take the new value, edit the row. A value you blank is filled again.
@@ -117,7 +130,7 @@ A **Search** is any folder in the `searches` folder whose name starts with `sear
 
 ## Starting a new Search
 
-1. Make a `search-<date>` folder in the `searches` folder and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year` and the queries, set `semantic_scholar_seeds = []`, delete `[agreement]`, and add a `[topic_rule]` only if you want one.
+1. Run `doxo new-search` with one argument per query: it makes the `search-<date>` folder and writes its `search.toml` ([Setup commands](#setup-commands)). Doing it by hand is copying an earlier `search.toml` into a `search-<date>` folder you made in the `searches` folder: set `tag`, `log`, `from_year` and the queries, set `semantic_scholar_seeds = []`, delete `[agreement]`, and add a `[topic_rule]` only if you want one.
 2. Run `doxo search` and `doxo dedupe`, then screen by hand into `screening_decisions.txt`.
 3. Write the included IDs to `seeds-1.txt` and run `doxo snowball`. Put any seed it prints as unresolved in OpenAlex into `semantic_scholar_seeds`.
 4. Run `doxo add` **before** `doxo expand`: `doxo expand` reads `included.jsonl`, which only `doxo add` creates.
