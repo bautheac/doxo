@@ -14,8 +14,13 @@ report prints nothing for both, so `null` against `[]` is the only place a reade
 The shape is `status.Standing`, so the run is tested the way the text one is: through the command, on a throwaway
 **Review**, with the network refusing every request. The run must still ask no **Source**, write no file, print no
 credential value, and -- because a script is what reads this -- leave no half document behind when it stops.
+
+bautheac/doxo#180 added the eighth field, `unaccepted`: how many lines of the agent **Screener**'s draft no screen
+has a decision for, with `doxo screen --accept` as the step that takes them up. It is the count's only home when
+the count is zero, because the text report leaves its line out then, and it is the one place a reader learns the
+next step is a command rather than a person's job.
 """
-import json, pathlib, shlex, shutil, tempfile, unittest
+import contextlib, json, pathlib, shlex, shutil, tempfile, unittest
 from unittest import mock
 
 import test_status
@@ -28,7 +33,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The keys of one Search's object, in the order the report holds them. `next_argv` is `Standing.argv`, named for
 # what it is the reader wants; every other key is the field's own name.
-FIELDS = ("name", "done", "unscreened", "todo", "next", "next_argv", "missing_keys")
+FIELDS = ("name", "done", "unscreened", "todo", "next", "next_argv", "missing_keys", "unaccepted")
 
 # The two rungs of `test_status_keys.LADDER` a person does by hand, and the three a command answers.
 HAND, COMMAND = ("screen", "seeds"), ("search", "snowball", "add")
@@ -100,9 +105,22 @@ class TheDocument(unittest.TestCase):
         said = document(self, review)
 
         self.assertEqual(sorted(said), ["format", "searches"])
-        self.assertEqual(said["format"], 1)
+        self.assertEqual(said["format"], 2, "a field was added to the document without raising its version")
         self.assertIs(type(said["format"]), int, "format is the shape's version, not a word about it")
         self.assertIs(type(said["searches"]), list)
+
+    def test_the_format_number_went_up_with_the_field_this_ticket_added(self):
+        """Nothing gates the number itself, only that every field is documented, so this test is the gate.
+
+        A reader that acts on `unaccepted` has to be able to tell a doxo that has it from one that does not, and
+        the number is how: an added field beside an unchanged version passes every other assertion in this file.
+        """
+        review = test_status_keys.search_at(self, "search")
+
+        said = document(self, review)
+
+        self.assertEqual(said["format"], 2, "the document still claims the shape of bautheac/doxo#175")
+        self.assertIn("unaccepted", said["searches"][0], "the count of accepted-later lines never reached it")
 
     def test_every_field_of_a_search_is_there_by_name(self):
         review = test_status_keys.search_at(self, "search")
@@ -133,7 +151,7 @@ class TheDocument(unittest.TestCase):
 
         said = document(self, review)
 
-        self.assertEqual(said, {"format": 1, "searches": []})
+        self.assertEqual(said, {"format": 2, "searches": []})
 
 
 class AFreshSearch(unittest.TestCase):
@@ -402,6 +420,100 @@ class TheDocumentIsDocumented(unittest.TestCase):
 
         self.assertIn("`null`", section)
         self.assertIn("`[]`", section)
+
+
+class TheAgentDraft(unittest.TestCase):
+    """The count of agent lines still awaiting acceptance, and the command that takes them up (story 71).
+
+    An agent reading this document acts on it: it runs `next_argv` and reads `unaccepted` as the number of lines
+    the **Search** has waiting in `screening-agent.txt`. Both come from one reading of the same files, so they are
+    checked against each other and against the text report, which prints the number the other way round -- and
+    prints nothing at all when the count is zero, which is the one case only this document states.
+    """
+
+    def drafty(self, *lines, stage="screen", parent=None):
+        """A **Review** whose one **Search** stands at `stage` and holds an agent screen of these lines."""
+        with mock.patch.object(tempfile, "tempdir", parent) if parent else contextlib.nullcontext():
+            review = test_status_keys.search_at(self, stage)
+        (review.search(NAME) / test_status.AGENT).write_text(
+            "".join(f"{line}\n" for line in lines), encoding="utf-8")
+        return review
+
+    def test_the_count_of_lines_awaiting_acceptance_is_carried(self):
+        review = self.drafty("W0001 inc I1 first pass")
+
+        one, said = entry(self, review), test_status.status(self, review)
+
+        self.assertEqual(one["unaccepted"], 1)
+        self.assertEqual(test_status_keys.lines_of(said, test_status.UNACCEPTED),
+                         [f"{one['unaccepted']} lines of {test_status.AGENT} no screen has a decision for"],
+                         "the document and the text report count different lines")
+        self.assertEqual(one["todo"], "accept", "a waiting draft is not the step the document hands over")
+
+    def test_a_search_with_no_draft_carries_zero_instead_of_leaving_the_field_out(self):
+        """The text says nothing when nothing waits; the document has to say so, or a reader cannot tell.
+
+        A field present only when it is interesting is a field an agent has to guess about, and guessing wrong
+        here means running a command over a file that is not there.
+        """
+        review = test_status_keys.search_at(self, "screen")
+
+        one, said = entry(self, review), test_status.status(self, review)
+
+        self.assertEqual(one["unaccepted"], 0)
+        self.assertEqual(test_status_keys.lines_of(said, test_status.UNACCEPTED), [],
+                         "the text report printed a count of nothing")
+
+    def test_the_accept_step_is_a_command_so_the_key_question_was_asked_of_it(self):
+        """`doxo screen --accept` needs no credential, which is `[]` and not the hand step's `null`.
+
+        The new step is neither of the two steps a person does by hand, and the document must not file it with
+        them: `[]` is the answer a command gives when it was asked what it stops for (bautheac/doxo#175, #176).
+        """
+        review = self.drafty("W0001 inc I1 first pass")
+
+        with unset(*ENV):
+            one = entry(self, review)
+
+        self.assertEqual(one["todo"], "accept")
+        self.assertEqual(one["next"], f"doxo screen --accept {NAME}")
+        self.assertEqual(one["next_argv"], ["doxo", "screen", "--accept", NAME])
+        self.assertEqual(one["next_argv"], shlex.split(one["next"]),
+                         "the list and the shell line are two different commands")
+        self.assertEqual(one["missing_keys"], [], "a command was answered with the hand step's null")
+        self.assertEqual(one["unaccepted"], 1)
+
+    def test_the_search_name_reaches_the_command_as_one_word_under_a_folder_with_a_space(self):
+        """C51 on the step this ticket adds: an agent never quotes, splits, or shell-parses.
+
+        The **Review** lands under a folder name with a space in it, which is the shape that turned a raw path
+        into the wrong words before the argv list existed. The report still hands over the name alone, whole.
+        """
+        parent = tempfile.mkdtemp(prefix="My Review ")
+        self.addCleanup(shutil.rmtree, parent, True)
+        review = self.drafty("W0001 inc I1 first pass", parent=parent)
+        self.assertIn(" ", str(review.root), "the Review did not land under a folder with a space")
+
+        one = entry(self, review)
+
+        self.assertEqual(one["next_argv"], ["doxo", "screen", "--accept", NAME])
+        self.assertEqual(one["next_argv"], shlex.split(one["next"]))
+
+    def test_a_draft_alone_does_not_change_what_the_hand_steps_answer(self):
+        """The `null` against `[]` pair survives the new field: a rung with no draft is the same document.
+
+        The screen and seed rungs hold no agent file, so their `unaccepted` is zero and their `missing_keys` is
+        still `null`; the command rungs are still lists. Folding the two together is the mistake #175 named.
+        """
+        for rung in (*HAND, *COMMAND):
+            with self.subTest(step=rung):
+                one = entry(self, test_status_keys.search_at(self, rung))
+
+                self.assertEqual(one["unaccepted"], 0, "a Search with no draft was given lines to accept")
+                if rung in HAND:
+                    self.assertIs(one["missing_keys"], None, f"the {rung} rung is a person's, not a command's")
+                else:
+                    self.assertEqual(one["missing_keys"], [], f"the {rung} command lost the answer it was given")
 
 
 if __name__ == "__main__":
