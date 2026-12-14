@@ -16,8 +16,9 @@ No tag is removed.
 Also uploads a Search's `fulltext/<lit-id>.pdf`, or the one another Search holds, as an attachment to
 each item that has no PDF yet, so the PDF syncs to Zotero Desktop. A link to a web page is not a PDF.
 An upload of this stage's own that stopped halfway is resumed: it knows its attachments by the note
-"Uploaded by lit_altero.py" on them, never by filename. An item with any other PDF attachment (linked
-or stored, whether or not its file has arrived) gets nothing, and that attachment is never uploaded to.
+"Uploaded by doxo sync" on them, or by the "Uploaded by lit_altero.py" a library synced before that rename
+still carries, never by filename. An item with any other PDF attachment (linked or stored, whether or not
+its file has arrived) gets nothing, and that attachment is never uploaded to.
 
 Targets: included works with no open-access copy, unresolved works, and every included work whose PDF
 is held in a Search's fulltext/, so that those PDFs reach the library. Where Searches judge a work
@@ -59,7 +60,7 @@ import urllib.error
 from typing import NamedTuple
 
 from doxo import credentials, search_definition, shortlist
-from doxo.library import Library, MARKER, Zotero, api_url
+from doxo.library import Library, MARKERS, Zotero, api_url
 from doxo.review import find
 from doxo.work_identity import norm_doi, published
 from doxo.work_ids import WorkIds
@@ -284,7 +285,7 @@ def upload_for(attachments, pdf):
         return PDF_REGISTERED, None
     # Without it, one this script made is an upload that stopped halfway. Any other is the
     # user's: it is not touched, and the item gets no second PDF.
-    if any(MARKER not in (k.get("note") or "") or k.get("filename") != os.path.basename(pdf) for k in attachments):
+    if any(not any(m in (k.get("note") or "") for m in MARKERS) or k.get("filename") != os.path.basename(pdf) for k in attachments):
         return PDF_FOREIGN, None
     if attachments:
         return PDF_RESUME, attachments[0]["key"]

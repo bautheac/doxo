@@ -1,6 +1,6 @@
 """The `Library` interface with nothing behind it but dicts: the adapter `doxo sync`'s plan is tested through.
 
-`doxo sync` reads and writes the Altero (Zotero-compatible) library through the seven methods of
+`doxo sync` reads and writes the researcher's Zotero library through the seven methods of
 `doxo.library.Library`: three reads (which collections carry a name, which items a collection holds, which PDFs
 hang off an item) and four writes. `fake_network.Library` answers those requests at the HTTP level, which is what
 keeps the real adapter honest about every request it makes. This is the second adapter (bautheac/doxo#112): the

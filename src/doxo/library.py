@@ -148,8 +148,12 @@ def raw(method, url, body, headers):
         return r.read()
 
 
-# Stored by the server on every attachment item this script makes. A filename proves nothing.
-MARKER = "Uploaded by lit_altero.py"
+# Stored by the server on every attachment item doxo sync makes. A filename proves nothing.
+MARKER = "Uploaded by doxo sync"
+# The note's text while the stage was the script `lit_altero.py`. A library synced before the rename holds
+# attachments carrying it, so sync reads both and writes only MARKER: reading one alone turns every old
+# half-uploaded PDF into a stranger's attachment, and its file is never sent.
+MARKERS = (MARKER, "Uploaded by lit_altero.py")
 
 
 def every(zotero, path):

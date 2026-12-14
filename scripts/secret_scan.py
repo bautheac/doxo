@@ -12,7 +12,7 @@ Exits 1 on a hit, 2 if it cannot check.
 """
 import os, re, subprocess, sys
 
-SHORT = 6  # shorter values (the Altero user ID) would match by chance
+SHORT = 6  # shorter values (the Zotero user ID) would match by chance
 
 
 def git(*args, **kw):

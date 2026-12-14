@@ -110,7 +110,8 @@ class DryRun(Sync):
             self.pdf(wid)
         self.item("W0002")
         self.item("W0003")
-        # An upload of the stage's own that stopped halfway.
+        # An upload of the stage's own that stopped halfway. The note is deliberately the marker an
+        # attachment got before it was renamed, so the library the stage tests against is a real one.
         self.attachment(self.item("W0004"), filename="W0004.pdf", note="Uploaded by lit_altero.py")
 
     def test_nothing_is_written(self):
@@ -936,7 +937,7 @@ class WrittenBytes(Sync):
             ('POST', '/items', None,
              '[{"itemType": "attachment", "parentItem": "K1", "linkMode": "imported_file", '
              '"title": "Full Text PDF", "contentType": "application/pdf", "filename": "W0003.pdf", '
-             '"note": "Uploaded by lit_altero.py", "tags": [], "relations": {}}]'),
+             '"note": "Uploaded by doxo sync", "tags": [], "relations": {}}]'),
             ('POST', '/items/K10/file', None,
              'md5=b612a2faa0cf36fc0af00ec5da431198&filename=W0003.pdf&filesize=19&mtime=1700000000000'),
             ('POST', 'https://files.example/upload/U1', None,
@@ -952,7 +953,7 @@ class WrittenBytes(Sync):
             ('POST', '/items', None,
              '[{"itemType": "attachment", "parentItem": "K7", "linkMode": "imported_file", '
              '"title": "Full Text PDF", "contentType": "application/pdf", "filename": "W0001.pdf", '
-             '"note": "Uploaded by lit_altero.py", "tags": [], "relations": {}}]'),
+             '"note": "Uploaded by doxo sync", "tags": [], "relations": {}}]'),
             ('POST', '/items/K11/file', None,
              'md5=66c3e70270f856103c8716545973e187&filename=W0001.pdf&filesize=19&mtime=1700000000000'),
             ('POST', 'https://files.example/upload/U1', None,

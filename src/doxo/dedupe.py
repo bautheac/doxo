@@ -149,7 +149,7 @@ def main(argv):
     groups = grouped(recs, lambda r: r["_k"])
 
     # Every earlier work stays, under its ID: screening decisions, seed lists, PDF names
-    # and Altero items all refer to it.
+    # and Zotero items all refer to it.
     works = Kept(f"{D}/works.jsonl", "W{:04d}", lambda w: sure_keys(w) + title_keys(w) + short_title_key(w), "found_by")
     found = {}  # ID of an earlier work -> its records in this run
 
