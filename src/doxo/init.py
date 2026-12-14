@@ -78,7 +78,11 @@ def main(argv):
     parser.parse_args(argv)
     here = pathlib.Path(os.getcwd()).resolve()
     if (here / review.CONFIG).is_file():
+        # The next step of this branch names no folder: the config was not written here, so its searches
+        # folder is whatever the researcher chose, and sending them to `research` would put a first Search
+        # where no stage looks for it.
         print(f"{review.CONFIG} is already here: doxo init leaves a Review's config as it is")
+        todo = "then doxo check to see what this Review still needs"
     else:
         above = next((folder / review.CONFIG for folder in here.parents if (folder / review.CONFIG).is_file()),
                      None)
@@ -87,4 +91,5 @@ def main(argv):
                      f"run it in {above.parent}")
         print(f"created {create(here)}: the Review {quoted(here.name)} holds its Searches in {SEARCHES}/ "
               f"and writes its bibliography to {BIBLIOGRAPHY}")
-    print(f"next: run doxo guide, then make your first Search in {SEARCHES}/")
+        todo = f"then make your first Search in {SEARCHES}/"
+    print(f"next: run doxo guide, {todo}")

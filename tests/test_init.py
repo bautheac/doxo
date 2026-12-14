@@ -121,7 +121,9 @@ class LeavesAnExistingReviewAlone(unittest.TestCase):
 
     def test_a_config_that_is_already_here_is_left_as_it_is(self):
         """Not merely left unharmed: its own values, which are not this command's defaults, stay in the file,
-        so a researcher's searches folder and collection name survive a run they did not need to make."""
+        so a researcher's searches folder and collection name survive a run they did not need to make. And the
+        run sends them to the guide rather than to `research/`, which this Review does not use: a first Search
+        made outside the folder `doxo.toml` names is one no stage can find by name."""
         review = throwaway_review(self, "search-under-test")
         before = review.config.read_text()
 
@@ -129,7 +131,11 @@ class LeavesAnExistingReviewAlone(unittest.TestCase):
 
         self.assertEqual(code, 0, printed)
         self.assertEqual(review.config.read_text(), before, "doxo init rewrote a Review's config")
-        self.assertIn("already here", " ".join(printed.split()), f"the run never said it changed nothing: {printed}")
+        words = " ".join(printed.split())
+        self.assertIn("already here", words, f"the run never said it changed nothing: {printed}")
+        self.assertIn("doxo guide", words, f"the run named no next step: {printed}")
+        self.assertNotIn("first Search in research/", words,
+                         f"the run pointed a Review of {review.searches} at research/: {printed}")
 
     def test_running_it_twice_writes_no_second_file(self):
         here = project(self)
@@ -146,6 +152,8 @@ class StopsInsideAnExistingReview(unittest.TestCase):
     """A folder below a **Review**'s config belongs to it, and `doxo init` must not found a second Review."""
 
     def test_a_subfolder_stops_and_names_the_config_above_it(self):
+        """The Review here keeps its Searches in `docs/research`, not the `research` this command would write,
+        so the folders the line names can only have come from the config that was found above."""
         review = throwaway_review(self, "search-under-test")
         sub = review.root / "notes"
         sub.mkdir()
@@ -156,6 +164,8 @@ class StopsInsideAnExistingReview(unittest.TestCase):
         self.assertEqual(code, 1, printed)
         self.assertIn(str((review.root / "doxo.toml").resolve()), printed,
                       f"the stop line does not name the config above: {printed}")
+        self.assertTrue(printed.rstrip().endswith(str(review.root.resolve())),
+                        f"the stop line does not send the researcher to the Review's own root: {printed}")
         self.assertIn("wrote nothing", printed, f"the stop line never says it wrote nothing: {printed}")
         self.assertEqual(tree(review.root), before, "doxo init wrote into the Review")
         self.assertFalse((sub / "doxo.toml").exists() or (sub / "research").exists(),
