@@ -31,24 +31,37 @@ A Review, then a Search: the two files you write  (HUMAN)
 A Review is your research project. doxo finds it by walking up from the
 folder you run in to the filesystem root, the way git finds .git, and every
 path in its config is relative to that file, so the project works wherever it
-is cloned. Create doxo.toml at the project root with four required fields:
+is cloned. Create doxo.toml at the project root. This is a whole one, with
+the four fields doxo requires and the values of one project:
 
-    format = 1                                this data format (1 only)
-    searches = "research"                     the folder of Searches
-    bibliography = "research/references.bib"  where the bib is written
-    collection = "My review"                  the library collection
+```
+format = 1                                # this data format only
+searches = "research"                     # the folder of Searches
+bibliography = "research/references.bib"  # the bibliography doxo writes
+collection = "My review"                  # the library collection
+```
 
 A Search is one dated run of your protocol: a folder in the searches folder
 whose name starts with search-, holding a search.toml of what is particular
-to it. Copy an earlier Search's file when the Review has one, and set these:
+to it. Copy an earlier Search's file when the Review has one; a first one is
+this, with your own question, tag, log and years in it:
 
-    tag                           this Search's tag on its library items
-    log                           the search log named in the bibliography
-    from_year                     nothing published earlier is asked for
-    [queries.Q1_name]             one block per family: boolean, plain, arxiv
-    [topic_rule]                  topic, ai, role: expressions to match
-    semantic_scholar_seeds = []   IDs of seed Works OpenAlex lacks
-    [agreement]                   delete until a second Screener samples
+```
+tag = "search-2026-12-14"            # the tag on this Search's library items
+log = "research/search-log-2026-12-14.md"  # named in the bibliography
+from_year = 2018                     # nothing published earlier is asked for
+semantic_scholar_seeds = []          # IDs of seed Works that OpenAlex lacks
+
+[queries.Q1_llm_analyst]             # one block per family, its own name
+boolean = '("large language model" OR LLM) AND "equity research"'
+plain = 'large language model analyst report equity research'
+arxiv = 'abs:"large language model" AND abs:"equity research"'
+
+[topic_rule]                         # expressions a snowball candidate matches
+topic = 'equity research|analyst report'
+ai = 'language model|llm|machine learning'
+role = 'information discovery|interpretation'
+```
 
 The queries are yours, and so are your reason codes: doxo never invents a
 decision. Each field, in full:
