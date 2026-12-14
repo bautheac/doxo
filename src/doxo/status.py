@@ -5,10 +5,11 @@ docs/reference.md's "Starting a new Search" is the order they run in, which is n
 `doxo add` runs before `doxo expand`. The report follows that order, so its `next:` line is the step the flow
 says is owed rather than the next row of the help.
 
-Every answer comes from a file: the **Search**'s own folder, and the bibliography the **Review** config names.
-Nothing here asks a **Source** and nothing here is written, which is what makes the command safe at any moment,
-including inside CI beside `doxo check`. It says what the files are, not whether they agree with each other:
-`doxo check` is the gate for that.
+Every answer comes from a file: the **Search**'s own folder, the bibliography the **Review** config names, and --
+for which keys the next step still waits on -- the researcher's credentials file, read for names through
+`doxo.credentials` and never printed. Nothing here asks a **Source** and nothing here is written, which is what
+makes the command safe at any moment, including inside CI beside `doxo check`. It says what the files are, not
+whether they agree with each other: `doxo check` is the gate for that.
 
 The recommendation is bounded by what can actually run. An agent obeys this line, so a command that crashes on
 the state reported, or that changes nothing and so comes back forever, defeats the command: hence the two rules
@@ -16,19 +17,23 @@ in `standing` below -- a step is offered only when the files it opens are there,
 the stage will read rather than by what one file holds. Each command step is held as the words of that command and
 printed with `shlex.join`, so the line is one a researcher can paste back with a space anywhere in the path.
 
-`Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) will serialise and what the
-missing-credentials section (bautheac/doxo#176) will add a field to: `todo` names the step `next` recommends --
-a stage, or one of the two steps a person does by hand -- so a reader that needs the step rather than its
-sentence does not derive it a second time, and `argv` is that step's command as a list, which is what an agent
-should be given: no shell, no quoting, no way to split a path in the wrong place.
+`Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) will serialise: `todo` names the
+step `next` recommends -- a stage, or one of the two steps a person does by hand -- so a reader that needs the step
+rather than its sentence does not derive it a second time, and `argv` is that step's command as a list, which is
+what an agent should be given: no shell, no quoting, no way to split a path in the wrong place. `missing_keys` is
+the same step's answer to what it still waits on (bautheac/doxo#176), so a key is set before a run stops for it
+rather than after.
 """
 import argparse
+import ast
 import glob
 import os
 import shlex
+from importlib.resources import files
 from typing import NamedTuple
 
-from doxo import search_files, shortlist
+from doxo import credentials, search_files, shortlist
+from doxo.cli import command_module
 from doxo.kept_rows import RANK, work_id
 from doxo.review import find
 from doxo.work_ids import WorkIds
@@ -36,6 +41,11 @@ from doxo.work_ids import WorkIds
 # What a **Review** with no **Search** in it is told to run: the setup command that writes a Search definition
 # and its folder (bautheac/doxo#160). No stage does that, and no search-* folder of its own makes a Search.
 NEW_SEARCH = "doxo new-search <query>"
+
+# The command a researcher runs to put one key where doxo reads it (bautheac/doxo#159), named with a placeholder
+# the way `doxo --help` names an argument: the report names the keys it is missing, and this is what to do with
+# each of them. No value is ever printed beside a name, and none is needed to say how to set it.
+KEYS_TO_SET = "doxo keys set <name>"
 
 # The screen the count of awaiting decisions is taken from, and the file the next step names: the authoritative
 # one, which `doxo add` trusts and `doxo screen --accept` appends an agent's decisions into
@@ -100,6 +110,8 @@ class Standing(NamedTuple):
     stage name -- one `doxo --help` lists -- for a step a command answers, and `screen` or `seeds` for one of the
     two steps a person does by hand, which have no command to run and so no credential to wait on: for those two,
     and for a **Review** with nothing runnable yet, `argv` is empty and only `next` says anything.
+    `missing_keys` is what that command stops for and nothing sets -- `None` for the two steps a person does by
+    hand, which wait on no key, so a reader can tell them from a command that asked for keys and already has them.
     """
 
     name: str  # the Search's folder name, which is exactly what a stage takes on the command line
@@ -108,6 +120,7 @@ class Standing(NamedTuple):
     todo: str
     next: str
     argv: tuple = ()  # what `next` was made from, for a reader that should not have to split a shell line
+    missing_keys: tuple | None = None  # the credentials `argv` stops without; None where it is no command at all
 
 
 class Step(NamedTuple):
@@ -303,6 +316,38 @@ def exported_since(review, paths):
     return all(os.path.getmtime(path) <= written for path in paths)
 
 
+def stops_without(command):
+    """The credentials `command` stops for, read out of the module that runs it.
+
+    Not imported, and not restated here as a table of the flow. The command's own rule is that no module is
+    imported unless its subcommand runs (`doxo/cli.py`), and a second list of these names would be a second owner
+    of what each stage stops for, free to drift from the stage it describes. `ASKS_WITH` is a top-level literal of
+    every stage exactly so that it can be read out of the file, which is how `tests/test_credentials.py` and
+    `tests/test_readme_sources_table.py` get the same answer (bautheac/doxo#176).
+    """
+    module = files("doxo").joinpath(f"{command_module(command)}.py")
+    for node in ast.iter_child_nodes(ast.parse(module.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "ASKS_WITH" for t in node.targets):
+            return tuple(ast.literal_eval(node.value))
+    return ()  # a module that declares no name stops for no key
+
+
+def missing_keys(argv):
+    """The credentials the recommended command stops for and nothing sets: the names, never a value.
+
+    None where the step is no command at all -- one of the two steps a person does by hand -- because such a step
+    waits on no key, and an empty list would say a command was asked and came up clean. Whether a name is set is
+    `credentials.state`'s answer rather than a reading of the environment here, because the two places are not
+    alike: a name the environment holds empty is set to the value the researcher gave it, while a name the
+    credentials file holds blank is a placeholder and still stops the stage (ADR 0007). Only the state says which
+    is which, and only the two states beginning `not set` are ones a stage stops for.
+    """
+    if not argv:
+        return None
+    return tuple(name for name in stops_without(argv[1])
+                 if credentials.state(name).startswith(credentials.NOT_SET))
+
+
 def standing(search, review):
     """Where one **Search** stands, in the order docs/reference.md runs the stages.
 
@@ -372,7 +417,7 @@ def standing(search, review):
     )
     todo = next(step for step in steps if step.runs and step.owed)
     return Standing(name, tuple(stage for stage, _ in OUTPUT if ran(stage, search, review)), unscreened,
-                    todo.name, todo.next, todo.argv)
+                    todo.name, todo.next, todo.argv, missing_keys(todo.argv))
 
 
 def report(review):
@@ -386,9 +431,10 @@ def main(argv):
     parser = argparse.ArgumentParser(
         prog="doxo status",
         description="Report where each Search of the Review stands: the stages whose output files are there, the "
-                    "works with no line in screening_decisions.txt, and the one step to run next. Reads this "
-                    "folder's files and nothing else: it asks no source and writes no file, so it is always safe "
-                    "to run. With no Search yet it points at doxo new-search.",
+                    "works with no line in screening_decisions.txt, the one step to run next, and the credentials "
+                    "that step still waits on. Reads this folder's files and your own credentials file: it asks no "
+                    "source and writes no file, so it is always safe to run. With no Search yet it points at doxo "
+                    "new-search.",
     )
     parser.parse_args(argv)  # the Review and its Searches come from doxo.toml, never from the command line
     review = find()
@@ -404,3 +450,5 @@ def main(argv):
         print(f"  stages run: {', '.join(one.done) if one.done else 'none'}")
         print(f"  unscreened: {len(one.unscreened)} works with no line in {DECISIONS}")
         print(f"  next: {one.next}")
+        if one.missing_keys:
+            print(f"  missing keys: {', '.join(one.missing_keys)} (run {KEYS_TO_SET})")
