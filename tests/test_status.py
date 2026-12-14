@@ -297,7 +297,7 @@ class OneSearch(unittest.TestCase):
         self.review.bibliography.write_text("@article{W0001,\n title = {One work}\n}\n", encoding="utf-8")
         self.assertIn(NEXT + "doxo sync --dry-run", self.status())
 
-        (self.search / "fulltext" / "inbox").mkdir(parents=True)
+        (self.search / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
         (self.search / "fulltext" / "inbox" / "download-W0001.pdf").write_bytes(b"%PDF\nOne work\n")
 
         self.assertIn(NEXT + f"doxo inbox {NAME}", self.status())
@@ -437,7 +437,7 @@ class RecommendationsThatCanRun(unittest.TestCase):
         self.assertIn(UNSCREENED + "1 work", printed, "the count is the authoritative file alone: W0002 stays owed a line")
         self.assertIn(NEXT + f"screen 1 works into {self.search / DECISIONS}", printed)
 
-    def hand_round(self, route, pdf=True, versions=True):
+    def hand_round(self, route, pdf="someone-elses-copy.pdf", versions=True):
         """Bring the Search to step 6 of the flow: a round done, a Shortlist with that route, and a stray PDF."""
         self.screen("W0001 inc I1\nW0002 inc I1\n")
         self.snowball_round()
@@ -449,8 +449,31 @@ class RecommendationsThatCanRun(unittest.TestCase):
         if versions:
             (self.search / "versions.tsv").write_text("W0001\tfound\n", encoding="utf-8")
         if pdf:
-            (self.search / "fulltext" / "inbox").mkdir(parents=True)
-            (self.search / "fulltext" / "inbox" / "someone-elses-copy.pdf").write_bytes(b"%PDF\nUnrelated\n")
+            (self.search / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
+            (self.search / "fulltext" / "inbox" / pdf).write_bytes(b"%PDF\nUnrelated\n")
+
+    def test_a_copy_waiting_without_a_pdf_suffix_is_still_the_inbox_step(self):
+        """`doxo inbox` reads every entry of the folder, so the report counts them the same way.
+
+        A PDF downloaded by hand arrives as `paper.PDF`, or as `paper`, as often as it arrives with the lowercase
+        extension the stage's own message shows. An extension filter skipped it and sent the researcher to
+        `doxo bibliography` with the copy still sitting unfiled (docs/reference.md, step 6).
+        """
+        for named in ("One_Work.PDF", "downloaded-copy", "one-more.pdf"):
+            with self.subTest(inbox=named):
+                self.hand_round("none found", pdf=named)
+                self.assertIn(NEXT + f"doxo inbox {NAME}", status(self, self.review))
+
+    def test_an_entry_the_reader_refuses_is_not_counted_as_a_waiting_copy(self):
+        """A login page saved into the inbox stays there by design, and `doxo inbox` says so and moves on."""
+        self.hand_round("none found", pdf=None)
+        (self.search / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
+        (self.search / "fulltext" / "inbox" / "paywall-login.html").write_text("<html>login</html>", encoding="utf-8")
+
+        printed = status(self, self.review)
+
+        self.assertNotIn("doxo inbox", printed, "a file that is not a PDF is not work for doxo inbox")
+        self.assertIn(NEXT + "doxo bibliography", printed)
 
     def test_a_pdf_no_work_wants_does_not_hold_the_report_on_inbox(self):
         """`doxo inbox` files only the works still needing a copy and deliberately leaves the rest in the folder.
@@ -473,6 +496,39 @@ class RecommendationsThatCanRun(unittest.TestCase):
         printed = status(self, self.review)
 
         self.assertIn(NEXT + f"doxo inbox {NAME}", printed)
+
+    def test_one_id_naming_two_works_is_reported_rather_than_ending_the_report(self):
+        """`shortlist.needing_copy` stops a run on a clash; a report answers it and carries on.
+
+        The selector reads every **Shortlist** of the **Review** as one, and one ID naming two different **Works**
+        ends it with `sys.exit`. Taken literally that kills the whole of `doxo status` -- every **Search**,
+        including ones whose next step is only the screening -- on data the researcher has to fix by hand. The
+        clash is the state of the two **Searches** that hold it, and `doxo check` is the command that names the ID
+        and the files (docs/reference.md, "Data traps").
+        """
+        other, untouched = self.review.search("search-b"), self.review.search("search-c")
+        other.mkdir()
+        untouched.mkdir()
+        self.screen("W0001 inc I1\nW0002 inc I1\n")
+        self.snowball_round()
+        write(self.search / "expand.jsonl", [])
+        write(self.search / "included.jsonl", [
+            {"id": "W0001", "status": "inc", "code": "I1", "title": "One work", "doi": "10.1/aaa",
+             "access_route": "none found"},
+            {"id": "W0002", "status": "inc", "code": "I1", "title": "Two work", "doi": "10.1/two",
+             "access_route": "none found"}])
+        # The same ID on the two Shortlists, for two works that share no identifier and no title.
+        write(other / "included.jsonl", [
+            {"id": "W0001", "status": "inc", "code": "I1", "title": "A different work", "doi": "10.1/bbb",
+             "access_route": "none found"}])
+
+        printed = status(self, self.review)  # exits 0: the clash is reported, not fatal
+
+        blocks = [block.splitlines()[0] for block in printed.strip().split("\n\n")]
+        self.assertEqual(blocks, ["search-b:", "search-c:", f"{NAME}:"],
+                         "the report died on the clashing Searches instead of listing all three")
+        self.assertIn(NEXT + "doxo check", printed, "the clashing Search was not sent to the gate that names it")
+        self.assertIn(NEXT + "doxo search search-c", printed, "the unaffected Search lost its own next step")
 
     def test_a_search_with_nothing_included_names_no_stage_that_needs_a_shortlist(self):
         self.screen("W0001 exc E1\nW0002 exc E2\n")

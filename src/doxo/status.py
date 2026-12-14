@@ -77,9 +77,10 @@ OUTPUT = (
     ("bibliography", REVIEW),
 )
 
-# The PDFs `doxo versions` ends by telling the researcher to download by hand, which `doxo inbox` files under
-# their work IDs. While one of these is still lying there, `doxo inbox` is the step owed.
-WAITING = "fulltext/inbox/*.pdf"
+# The folder `doxo versions` ends by telling the researcher to download by hand into, and the marker every PDF
+# starts with: `doxo inbox` files what it finds there under its work IDs, and an entry it cannot read stays.
+INBOX = "fulltext/inbox/*"
+PDF_MAGIC = b"%PDF"
 
 # The table above, asked by stage name.
 FILES = dict(OUTPUT)
@@ -210,6 +211,40 @@ def shortlist_rows(search):
     return shortlist.read(search) if shortlisted(search) else []
 
 
+def needs_a_copy(search):
+    """(whether a **Work** still needs a copy, the line the selector stopped with, or an empty string).
+
+    `shortlist.needing_copy` is the stages' own answer -- the works `doxo versions` hunts and `doxo inbox` files --
+    so the next step cannot drift from what a run would do. It reads every **Shortlist** of the **Review** as one,
+    and stops where one ID names two different **Works**. That is a fact about the data rather than a step of the
+    flow, and `doxo status` is a report: the stop comes back as state, so the **Searches** beside it are still
+    read, and the clashing one is sent to `doxo check`, which is the command that names the IDs and the files.
+    """
+    try:
+        return bool(shortlist.needing_copy(search)), ""
+    except SystemExit as stopped:
+        return False, str(stopped.code)
+
+
+def unfiled(search):
+    """The PDFs lying in the **Search**'s `fulltext/inbox/` for `doxo inbox` to file.
+
+    Every entry the reader would accept, not every name ending in `.pdf`: `inbox.main` walks the folder and hands
+    each file to the reader, and a copy downloaded by hand arrives as `paper.PDF`, or as `paper`, as often as it
+    arrives with the extension the stage's own message suggests. An entry the reader refuses is left there on
+    purpose, so counting it would recommend a run that changes nothing.
+    """
+    lying = []
+    for name in glob.glob(os.path.join(glob.escape(search), "fulltext/inbox/*")):
+        try:
+            with open(name, "rb") as f:
+                if f.read(4) == PDF_MAGIC:  # what the reader starts by checking, before any name
+                    lying.append(name)
+        except OSError:  # a folder, or a file that cannot be opened: doxo inbox leaves it and moves on
+            pass
+    return lying
+
+
 def standing(search, review):
     """Where one **Search** stands, in the order docs/reference.md runs the stages.
 
@@ -229,20 +264,14 @@ def standing(search, review):
     # leave it owed. A row answered "none found" is settled: that is a real answer, and asking again costs a
     # request on every run for the same sentence.
     unlooked = (row for row in ids.one_per_work(rows) if not shortlist.excluded(row))
-    waiting = glob.glob(os.path.join(glob.escape(search), WAITING))
+    waiting = unfiled(search)
     snowballed = ran("snowball", search, review)
     short = shortlisted(search)
+    to_hunt, clashing = needs_a_copy(search) if short else (False, "")
     # `doxo bibliography` and `doxo sync` take the whole Review and read the Shortlist of each Search that has
     # one, so one **Search** with rows is enough for them to run; a Review none has screened into stops on the
     # file that was never written. `doxo check` reads either state, so it is the step left when they are not.
     shortlists = any(shortlisted(s) for s in review.all_searches())
-    # `doxo versions` writes versions.tsv only for the works it hunts, and `shortlist.needing_copy` is that list:
-    # a Work of the Shortlist with no open copy known anywhere in the Review and no PDF held for it. Asked with an
-    # empty list the stage prints `found 0 of 0` and leaves no file at all, so the step is not owed -- the same
-    # no-op loop as a Work a later screen takes back out, and the reason the question is asked of the stage's own
-    # selector rather than of the file. It reads the Review only, and stops on the one clash the stages that take
-    # the whole Shortlist stop on.
-    to_hunt = bool(shortlist.needing_copy(search)) if short else False
     seed_file, screen_file = os.path.join(search, SEEDS), os.path.join(search, DECISIONS)
     steps = (
         Step("search", not ran("search", search, review), ("doxo", "search", name)),
@@ -261,6 +290,12 @@ def standing(search, review):
         # A row answered "none found" hands the work to `doxo versions` rather than back to `doxo access`: asking
         # the same question again settles no more than the answer on the row already did.
         Step("access", any(not row.get("access_route") for row in unlooked), ("doxo", "access", name), runs=short),
+        # One ID naming two different Works is the state the copy question stops on, and no step past it can be
+        # read from the files: `doxo check` names the ID, the two Searches and the rows, and writes nothing.
+        Step("clash", bool(clashing), ("doxo", "check")),
+        # `doxo versions` writes versions.tsv only for the works it hunts, so with nothing to hunt the stage prints
+        # `found 0 of 0` and leaves no file: the same no-op loop as a Work a later screen took back out, asked of
+        # the stage's own selector instead of the file.
         Step("versions", to_hunt and not ran("versions", search, review), ("doxo", "versions", name), runs=short),
         # A PDF of a Work whose copy is already held is left in the inbox by design -- `doxo inbox` matches only
         # the works still needing one -- so an inbox that is not empty is not a step owed unless there is still a
