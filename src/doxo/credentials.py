@@ -350,11 +350,17 @@ def _locked(folder):
         sys.exit(f"doxo cannot open the lock beside the credentials file {folder / 'credentials.toml'}: "
                  f"{failure.strerror or 'it is not writable'}, {write_tail(folder / 'credentials.toml')}")
     try:
-        if LOCK == "flock":
-            fcntl.flock(handle, fcntl.LOCK_EX)
-        elif LOCK == "locking":
-            _wait_for_bytes(handle)
-        else:
+        try:  # acquisition is the call a filesystem can refuse (ENOLCK, EOPNOTSUPP), so it is named here
+            if LOCK == "flock":
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            elif LOCK == "locking":
+                _wait_for_bytes(handle)
+        except OSError as failure:
+            # Writing unlocked is exactly what this lock exists to prevent: two runs would each report
+            # success, and the last to replace would silently drop the other's credential.
+            sys.exit(f"doxo cannot lock the credentials file {folder / 'credentials.toml'}: "
+                     f"{failure.strerror or 'the lock was refused'}, {write_tail(folder / 'credentials.toml')}")
+        if LOCK is None:
             sys.exit(f"doxo cannot lock the credentials file {credentials_file()} on this platform, "
                      f"{write_tail(credentials_file())}: set the credential in the environment instead")
         yield

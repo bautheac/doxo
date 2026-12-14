@@ -1083,6 +1083,26 @@ class StoringAndReportingACredential(unittest.TestCase):
             self.assertIn("credentials.toml", stopped)
             self.assertFalse(file.exists(), "a store that could not take the lock wrote anyway")
 
+    def test_a_filesystem_that_refuses_the_lock_writes_nothing(self):
+        """A mount that answers ENOLCK or EOPNOTSUPP is a refusal naming the file, not an OSError.
+
+        Writing unlocked is the one thing the lock forbids -- two runs would each report success and the last
+        to replace would drop the other's key -- so acquisition failure declines the write and leaves the
+        bytes alone, the same shape as every other path into this file.
+        """
+        with credentials_home('core_api_key = "Kk-11111111"') as file:
+            before = file.read_bytes()
+            with faked(offline):
+                with mock.patch("fcntl.flock", side_effect=OSError(37, "No locks available")):
+                    with self.assertRaises(SystemExit) as refused:
+                        self.module().store("altero_api_key", "Kk-22222222")
+
+            stopped = str(refused.exception.code)
+            self.assertIn("credentials.toml", stopped, stopped)
+            self.assertIn("lock", stopped.lower(), stopped)
+            self.assertNotIn("Kk-11111111", stopped, "the refusal quoted a key from the file")
+            self.assertEqual(file.read_bytes(), before, "a store that could not lock wrote anyway")
+
     def test_without_an_interprocess_lock_the_store_refuses_rather_than_risk_a_lost_key(self):
         """No `fcntl`, no write. The re-read check narrows the read-to-replace window and does not close it.
 
