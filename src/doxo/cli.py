@@ -60,6 +60,7 @@ STAGES = (
 # ticket adds one row here and its module: see the docstring.
 SETUP = (
     ("guide", "guide", "print the workflow of the installed version, for the researcher and their agent"),
+    ("new-search", "new_search", "create a Search and its search.toml from the queries you give"),
 )
 
 # The line under that heading. Its first word is followed by one space, which is how a reader of `doxo
