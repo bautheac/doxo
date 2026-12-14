@@ -16,15 +16,23 @@ the state reported, or that changes nothing and so comes back forever, defeats t
 in `standing` below -- a step is offered only when the files it opens are there, and it is judged owed by what
 the stage will read rather than by what one file holds. Each command step is held as the words of that command and
 printed with `shlex.join`, so the line is one a researcher can paste back with a space anywhere in the path.
+Because an agent obeys the line, the other half of the rule is which steps do **not** carry a command: three of
+them belong to a person, and they are stated as sentences with `argv` left empty, so nothing running this report
+takes a judgment call for a human being as a step of its own.
 
 `Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) serialises: `todo` names the
-step `next` recommends -- a stage, or one of the two steps a person does by hand -- so a reader that needs the step
-rather than its sentence does not derive it a second time, and `argv` is that step's command as a list, which is
-what an agent should be given: no shell, no quoting, no way to split a path in the wrong place. `missing_keys` is
+step `next` recommends -- a stage, or one of the three hand steps: the screening, the seed list, and the
+acceptance of an agent's draft (bautheac/doxo#180) -- so a reader that needs the step rather than its sentence
+does not derive it a second time, and `argv` is a command step's command as a list, which is what an agent should
+be given: no shell, no quoting, no way to split a path in the wrong place. `argv` is empty for a hand step, which
+is how the document says a step is not the reader's to run. Accepting a draft is the clearest case for it: the
+agent that judged those **Works** is the one party that must not carry them into the file the run trusts, so the
+words go in the sentence and no list, whatever else the reader is allowed to do with the rest. `missing_keys` is
 the same step's answer to what it still waits on (bautheac/doxo#176), so a key is set before a run stops for it
 rather than after. The text report prints nothing for both of its answers -- no command, and a command that needs
 no key -- so `--json` is where `None` and `()` stay apart: `null` for a step with no command, `[]` for a command
-that stops for nothing.
+that stops for nothing. `unaccepted` (bautheac/doxo#180) counts the agent lines a **Search** has not taken up yet,
+and is the one place a reader learns that count when it is zero.
 """
 import argparse
 import ast
@@ -53,12 +61,12 @@ KEYS_TO_SET = "doxo keys set <name>"
 # The version of the `--json` document (bautheac/doxo#175), printed first so a reader knows which shape it holds
 # before it reads anything else. A field is added by raising this number, never by changing what one means: an
 # agent acts on this output, and a silent change of shape is an action taken on the wrong field.
-FORMAT = 1
+FORMAT = 2
 
-# The screen the count of awaiting decisions is taken from, and the file the next step names: the authoritative
-# one, which `doxo add` trusts and `doxo screen --accept` appends an agent's decisions into
-# (bautheac/doxo#178, bautheac/doxo#179). The count is against this file alone, as the line says. The next step
-# is decided over every file below instead, because that is what a run acts on, and the two differ.
+# The screen the `unscreened` count is taken from, and the file the next step names: the authoritative one, which
+# `doxo add` trusts and `doxo screen --accept` appends an agent's decisions into (bautheac/doxo#178). That count
+# is against this file alone, as its line says. The next step and the `unaccepted` count below are decided over
+# every file in the list instead, because that is what a run acts on, and the two differ.
 DECISIONS = "screening_decisions.txt"
 
 # The other screens `doxo add` reads, in the order it reads them: the rounds it globs between the first and the
@@ -68,6 +76,14 @@ DECISIONS = "screening_decisions.txt"
 # reading here cannot drift from the stage it describes without a gate going red.
 ROUNDS = "screening-snowball-*.txt"
 LATER = ("screening-rescreen.txt", "screening-extra.txt")
+
+# The agent **Screener**'s own screen: a proposal no stage reads until a person takes it up with
+# `doxo screen --accept` (bautheac/doxo#178). It is not one of the screens above, and never becomes one: `add`
+# builds the **Shortlist** without it, so an agent's judgment reaches a **Work** only through the human file.
+# The name is `doxo screen`'s own (`screen.AGENT`), written again here because this module is the one that file's
+# reader imports, so it cannot import back. One test runs the stage against the count below, which is what stops
+# the two spellings from drifting apart in peace.
+AGENT = "screening-agent.txt"
 
 # The seed list a snowball round reads, written by hand from the decisions above (docs/reference.md,
 # "Starting a new Search", step 3). Only the first round is a step of the flow, so only it is asked for.
@@ -115,11 +131,15 @@ class Standing(NamedTuple):
     `done` names the stages of it whose output file is there, in the order the flow runs them; `unscreened`
     holds the First ID of every **Work** with no line in `screening_decisions.txt`; `todo` is the step `next`
     recommends, `next` the sentence printed after `next: `, and `argv` that step's command as words. `todo` is a
-    stage name -- one `doxo --help` lists -- for a step a command answers, and `screen` or `seeds` for one of the
-    two steps a person does by hand, which have no command to run and so no credential to wait on: for those two,
-    and for a **Review** with nothing runnable yet, `argv` is empty and only `next` says anything.
-    `missing_keys` is what that command stops for and nothing sets -- `None` for the two steps a person does by
-    hand, which wait on no key, so a reader can tell them from a command that asked for keys and already has them.
+    stage name -- one `doxo --help` lists -- for a step a command answers, and `screen`, `seeds` or `accept` for
+    one of the three steps a person does by hand, which have no command to run and so no credential to wait on: for
+    those three, and for a **Review** with nothing runnable yet, `argv` is empty and only `next` says anything.
+    `accept` is a hand step even though a command exists to do it (`doxo screen --accept`), because whose judgment
+    it takes is the question, and an agent reading this document is not allowed to answer it for a person.
+    `missing_keys` is what that command stops for and nothing sets -- `None` for a step with no command at all,
+    which waits on no key, so a reader can tell it from a command that asked for keys and already has them.
+    `unaccepted` counts the lines of the agent **Screener**'s draft that no screen has taken up, and is the number
+    the `accept` step is owed for.
     """
 
     name: str  # the Search's folder name, which is exactly what a stage takes on the command line
@@ -129,6 +149,7 @@ class Standing(NamedTuple):
     next: str
     argv: tuple = ()  # what `next` was made from, for a reader that should not have to split a shell line
     missing_keys: tuple | None = None  # the credentials `argv` stops without; None where it is no command at all
+    unaccepted: int = 0  # lines of the agent screen no screen has a decision for, waiting on `doxo screen --accept`
 
 
 class Step(NamedTuple):
@@ -137,8 +158,10 @@ class Step(NamedTuple):
 
     A step a command answers is held as `argv`, the words of that command, and printed as `shlex.join(argv)`: a
     **Review** folder may hold a space, and a path interpolated raw into a line splits into the wrong words when
-    someone pastes the line back in. A step a person does by hand has no command, only `prose`, whose path is
-    quoted the same way so the file it asks for is one thing to copy.
+    someone pastes the line back in. A step a person does by hand has no `argv`, only `prose`, whose path is quoted
+    the same way so the file it asks for is one thing to copy. A hand step may still name a command in that
+    sentence -- `doxo screen --accept` is one -- and then the command is words a reader shows a person rather than
+    a list a reader runs: leaving `argv` empty is how this report says "not yours to do".
     """
 
     name: str
@@ -198,6 +221,37 @@ def judged(search, ids):
         if first not in best or RANK.get(decision, 0) >= RANK.get(best[first], 0):
             best[first] = decision
     return best
+
+
+def unaccepted(search, ids, decided):
+    """How many lines of the **Search**'s agent screen no screen `doxo add` reads has a decision for.
+
+    The count the report prints, and the number `doxo screen --accept` appends lines for (bautheac/doxo#178,
+    story 71): a test runs the stage and reads its own tally back against this one, so the two cannot disagree
+    about which lines still wait. Asked the way the stage asks it, from the two readings this module already
+    owns -- `decided`, the **Works** every screen has a line for, and `doxo work_ids` for which IDs are one
+    **Work**. Not `screening_decisions.txt` alone: `add` ranks the IDs of one **Work** by which decision is
+    strongest rather than by which file came last, so a person's `exc` sitting in `screening-rescreen.txt`
+    under another of that **Work**'s IDs settles it everywhere, and a count that missed it would tell a
+    researcher to accept a decision the run has already overruled.
+
+    Lines, not **Works**: two lines for one undecided **Work** are two lines the stage appends, and a researcher
+    counting what a run will do counts lines. Blank and `#` lines decide nothing and are counted by neither this
+    report nor the stage, and a screen-less draft says nothing, as a missing file does.
+    """
+    path = os.path.join(search, AGENT)
+    if not os.path.isfile(path):
+        return 0
+    with open(path, encoding="utf-8") as f:
+        draft = f.readlines()
+    waiting = 0
+    for line in draft:
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        if ids.first(work_id(words[0])) not in decided:
+            waiting += 1
+    return waiting
 
 
 def held_works(search, ids):
@@ -343,7 +397,7 @@ def stops_without(command):
 def missing_keys(argv):
     """The credentials the recommended command stops for and nothing sets: the names, never a value.
 
-    None where the step is no command at all -- one of the two steps a person does by hand -- because such a step
+    None where the step is no command at all -- one of the three steps a person does by hand -- because such a step
     waits on no key, and an empty list would say a command was asked and came up clean. Whether a name is set is
     `credentials.state`'s answer rather than a reading of the environment here, because the two places are not
     alike: a name the environment holds empty is set to the value the researcher gave it, while a name the
@@ -368,6 +422,7 @@ def standing(search, review):
     unscreened = tuple(sorted(
         held_works(search, ids) - {ids.first(wid) for wid in read_screen(search, DECISIONS)}))
     screens = judged(search, ids)  # {First ID: decision} as `doxo add` will read it, across every screen file
+    awaiting = unaccepted(search, ids, set(screens))
     owed = {wid for wid, decision in screens.items() if decision in ("inc", "unres")}
     rows = shortlist_rows(search)
     have = {ids.first(row["id"]) for row in rows}
@@ -388,6 +443,17 @@ def standing(search, review):
     steps = (
         Step("search", not ran("search", search, review), ("doxo", "search", name)),
         Step("dedupe", not ran("dedupe", search, review), ("doxo", "dedupe", name)),
+        # The agent's draft answers the same question the screening below does, at no cost to the researcher, so it
+        # comes first: each line `doxo screen --accept` appends settles a **Work** in the authoritative file and so
+        # shrinks `unscreened`. A draft with nothing left in it is not a step, which is what keeps this one from
+        # naming a run that appends nothing and leaves the report saying it forever.
+        #
+        # It is the third step a person does by hand, not a command: the words to run are in the sentence, but
+        # `argv` stays empty and `missing_keys` stays None, because `--json` is the protocol an agent acts on and
+        # an agent that judged these **Works** must not carry its own draft into the file the run trusts. That is
+        # the whole reason the draft is a separate file (bautheac/doxo#178, story 65).
+        Step("accept", bool(awaiting),
+             prose=f"a person accepts {awaiting} agent lines: doxo screen --accept {shlex.quote(name)}"),
         Step("screen", bool(unscreened), prose=f"screen {len(unscreened)} works into {shlex.quote(screen_file)}"),
         # A Search whose every Work was excluded has no included ids to put in a seed list and no seed to snowball
         # from, so those two steps are passed over rather than recommended for a run that finds nothing.
@@ -425,7 +491,7 @@ def standing(search, review):
     )
     todo = next(step for step in steps if step.runs and step.owed)
     return Standing(name, tuple(stage for stage, _ in OUTPUT if ran(stage, search, review)), unscreened,
-                    todo.name, todo.next, todo.argv, missing_keys(todo.argv))
+                    todo.name, todo.next, todo.argv, missing_keys(todo.argv), awaiting)
 
 
 def report(review):
@@ -443,10 +509,16 @@ def entry(one):
     cut in the wrong place here (bautheac/doxo#174, CARRY.md C51). `unscreened` goes out as the First IDs the text
     report counts, so the reader has the works and the number. `missing_keys` goes out as it is held -- `null` for
     a step a person does by hand, `[]` for a command that stops for no key -- which is the one difference the text
-    cannot show, since it prints nothing for either.
+    cannot show, since it prints nothing for either. `next_argv` is empty for each of those three hand steps, and
+    that emptiness is the document's only way of saying a step is not the reader's to run: `doxo screen --accept`
+    exists, and an agent that screened the **Works** is not the one that accepts them. `unaccepted` goes out as the
+    number, and goes out at zero
+    too: the text leaves its line off when there is nothing waiting, but a reader acting on this document needs
+    the field to be there to learn that a **Search** has no draft at all rather than one that forgot to answer.
     """
     return {"name": one.name, "done": one.done, "unscreened": one.unscreened, "todo": one.todo,
-            "next": one.next, "next_argv": one.argv, "missing_keys": one.missing_keys}
+            "next": one.next, "next_argv": one.argv, "missing_keys": one.missing_keys,
+            "unaccepted": one.unaccepted}
 
 
 def main(argv):
@@ -454,10 +526,10 @@ def main(argv):
     parser = argparse.ArgumentParser(
         prog="doxo status",
         description="Report where each Search of the Review stands: the stages whose output files are there, the "
-                    "works with no line in screening_decisions.txt, the one step to run next, and the credentials "
-                    "that step still waits on. Reads this folder's files and your own credentials file: it asks no "
-                    "source and writes no file, so it is always safe to run. With no Search yet it points at doxo "
-                    "new-search.",
+                    "works with no line in screening_decisions.txt, the agent lines still awaiting acceptance, the "
+                    "one step to run next, and the credentials that step still waits on. Reads this folder's files "
+                    "and your own credentials file: it asks no source and writes no file, so it is always safe to "
+                    "run. With no Search yet it points at doxo new-search.",
     )
     parser.add_argument("--json", action="store_true",
                         help="print the report as one JSON document instead of lines of text, for a program or an "
@@ -481,6 +553,8 @@ def main(argv):
         print(f"{one.name}:")
         print(f"  stages run: {', '.join(one.done) if one.done else 'none'}")
         print(f"  unscreened: {len(one.unscreened)} works with no line in {DECISIONS}")
+        if one.unaccepted:  # left off when there is no draft, the way the keys line is
+            print(f"  unaccepted: {one.unaccepted} lines of {AGENT} no screen has a decision for")
         print(f"  next: {one.next}")
         if one.missing_keys:
             print(f"  missing keys: {', '.join(one.missing_keys)} (run {KEYS_TO_SET})")

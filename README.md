@@ -108,7 +108,7 @@ doxo expand search-2026-12-14
 doxo check
 ```
 
-`doxo status` reports, for each **Search**, which stages have written their output, how many **Works** still await your decision, the one step to run next, and the credentials that step waits on. It asks no **Source** and writes no file, so run it whenever you lose your place. An agent reads `doxo status --json` instead: one document, a format version first, with each next step given as the list of words to run it with. `doxo guide` prints the whole workflow of the version you installed, and marks the steps that are a person's.
+`doxo status` reports, for each **Search**, which stages have written their output, how many **Works** still await your decision, how many agent lines still await acceptance, the one step to run next, and the credentials that step waits on. It asks no **Source** and writes no file, so run it whenever you lose your place. An agent reads `doxo status --json` instead: one document, a format version first, with each next step given as the list of words to run it with. `doxo guide` prints the whole workflow of the version you installed, and marks the steps that are a person's.
 
 [Starting a new Search](https://github.com/bautheac/doxo/blob/main/docs/reference.md#starting-a-new-search) walks through the whole sequence and names each file you write by hand.
 
