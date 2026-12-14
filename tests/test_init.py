@@ -203,6 +203,23 @@ class TheWrittenConfigIsTheOneDoxoReads(unittest.TestCase):
 
         self.assertEqual(code, 0, printed)
 
+    def test_a_folder_name_holding_del_still_gives_a_review_doxo_reads(self):
+        """DEL is the one control character `json.dumps` leaves raw and `tomllib` refuses, and a folder name is
+        a value this command has no say in: a project called `a<DEL>b` ended with a run saying the Review was
+        created and a `doxo.toml` that stops every stage on it. The standing rule of CARRY.md C48 is that every
+        writer of a config in this package escapes DEL as well as the controls below it, and `doxo new-search`
+        already learned it the hard way."""
+        here = project(self, "Marsh\x7fRestoration")
+
+        created, code = run_doxo(["init"], here, offline)
+        self.assertEqual(code, 0, created)
+        self.assertEqual(tomllib.loads((here / "doxo.toml").read_text())["collection"], "Marsh\x7fRestoration")
+        self.assertNotIn("\x7f", (here / "doxo.toml").read_text(), "the config holds a raw DEL")
+
+        printed, code = run_doxo(["check"], here, offline)
+
+        self.assertEqual(code, 0, printed)
+
 
 class AsksNothingSendsNothing(unittest.TestCase):
     def test_it_reaches_no_source_and_holds_no_key_value(self):

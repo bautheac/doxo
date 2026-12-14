@@ -387,7 +387,8 @@ class CopiesThePreviousSearch(unittest.TestCase):
         """The copy goes through the command's own escaper, so a value needing escapes survives it.
 
         Re-emitting the earlier file's text would be the easy way to write a definition no stage can read: a raw
-        DEL is what `tomllib` refuses, and `quoted` is the one place that lesson lives in this package.
+        DEL is what `tomllib` refuses. Two escapers in this package hold that lesson now, this one and
+        `doxo init`'s, and one shared writer is filed as bautheac/doxo#235.
         """
         review = throwaway_review(self, PREVIOUS)
         (review.search(PREVIOUS) / "search.toml").write_text(HARD, encoding="utf-8")

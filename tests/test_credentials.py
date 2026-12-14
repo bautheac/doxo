@@ -1171,6 +1171,37 @@ class StoringAndReportingACredential(unittest.TestCase):
                 self.assertEqual(held, f'zotero_user_id = "{DIGITS}"\n', f"{label}: the file was written")
                 self.assertEqual(names, ["credentials.toml"], f"{label}: a part file was left behind")
 
+    def test_an_address_with_more_than_one_domain_label_is_stored(self):
+        """A university's polite-pool address is the shape Crossref asks for, and it has dots in the domain.
+
+        `j.smith@cs.mit.edu` names a person, a department and a host: a rule that read the last label as the
+        whole domain refused the address the service told the researcher to give, and the stage that asks for it
+        stops until they find a value doxo will accept. What the rule is for is the mistake, not the domain --
+        no `@` at all, nothing after it, nothing after the final dot (bautheac/doxo#154).
+        """
+        for label, value in (("a subdomain", "j.smith@cs.mit.edu"),
+                             ("three labels", "libraryThing@dc23nxw3v37q8h.data.ecm.cdc.gov"),
+                             ("one label, as before", "me@example.org")):
+            with self.subTest(address=label):
+                held, _, _, stopped = self.stored("crossref_mailto", value)
+
+                self.assertIsNone(stopped, held)
+                self.assertEqual(tomllib.loads(held), {"crossref_mailto": value})
+
+    def test_a_value_that_is_no_address_is_still_refused(self):
+        """Widening the domain did not widen what counts as an address: the three mistakes still stop."""
+        for label, value in (("no at-sign at all", "nobody-at-all"),
+                             ("nothing after the at-sign", "me@"),
+                             ("a domain with no dot", "me@localhost"),
+                             ("nothing after the last dot", "me@example.")):
+            with self.subTest(value=label):
+                stopped, held, names = self.refused("unpaywall_email", value, f'zotero_user_id = "{DIGITS}"')
+
+                self.assertIsNotNone(stopped, f"{value}: the write went through")
+                self.assertIn("address", stopped.lower(), stopped)
+                self.assertEqual(held, f'zotero_user_id = "{DIGITS}"\n', f"{value}: the file was written")
+                self.assertEqual(names, ["credentials.toml"], f"{value}: a part file was left behind")
+
     def test_an_empty_value_is_refused_because_the_lookup_would_ignore_it(self):
         """C17 at the door: a blank is never written, so it can never be silently ignored later."""
         stopped, held, names = self.refused("core_api_key", "  ")

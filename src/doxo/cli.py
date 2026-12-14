@@ -51,7 +51,7 @@ STAGES = (
     ("inbox", "inbox", "file one Search's hand-downloaded PDFs under their work IDs, only where a PDF's first pages identify the work, removing exact byte duplicates and leaving every other file in the inbox"),
     ("bibliography", "bibliography", "write the Review's one bibliography of the included works of every Search to the file the Review config names"),
     ("sync", "sync", "sync the library collection the Review config names with the shortlists of every Search of the Review, uploading a PDF only into an attachment this stage made"),
-    ("agreement", "agreement", "report how far one Search's second screener agrees with the first screen"),
+    ("agreement", "agreement", "report how far one Search's second screener agrees with the first screen, or with --agent how far an agent Screener's draft agrees with your own lines"),
     ("check", "check", "check that the committed search data of the Review agrees with itself"),
 )
 
@@ -62,9 +62,9 @@ SETUP = (
     ("guide", "guide", "print the workflow of the installed version, for the researcher and their agent"),
     ("init", "init", "create the doxo.toml and the searches folder of a new Review in this folder"),
     ("new-search", "new_search", "create a Search and its search.toml from the queries you give"),
-    ("status", "status", "report where each Search of the Review stands: which stages wrote their output, what awaits screening, and the one step to run next"),
-    ("keys", "keys", "report which credentials are set and where each is read from, and keep one you give on "
-                     "standard input in your own credentials file"),
+    ("status", "status", "report where each Search of the Review stands: which stages wrote their output, what awaits screening, how many agent lines await acceptance, the one step to run next, and the credentials that step waits on"),
+    ("keys", "keys", "report which credentials are set and where each is read from, with --check for a setup "
+                     "script, and keep one you give on standard input in your own credentials file"),
     ("screen", "screen", "accept an agent's screening decisions into the Search's own screening file, for each work that file has no line on yet"),
 )
 
