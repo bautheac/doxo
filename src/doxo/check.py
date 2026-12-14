@@ -33,7 +33,8 @@ For every `search-*` folder of the Review and the bibliography the config names:
     speaks. Under each marker line there is one entry, keyed to that ID, with the same first
     author as included.jsonl
   - every ID in a screening or seed file has a record in its search. An excluded hand-search hit
-    may instead carry its title and arXiv ID on the decision line
+    may instead carry its title and arXiv ID on the decision line. An agent's own screen,
+    `screening-agent.txt`, is not one of those files: it waits for `doxo screen --accept`
 
 The checker shares no code with the bibliography writer, on purpose: a checker that reads the file
 with the writer's parser accepts whatever the writer gets wrong (docs/adr/0001). The Review config is
@@ -163,12 +164,21 @@ def first_author_differs(expected, field):
 
 
 def screened_ids(search):
-    """(file name, work id) for every ID in a screening or seed file that needs a record."""
+    """(file name, work id) for every ID in a screening or seed file that needs a record.
+
+    The files a run acts on, which is not every file the glob below finds: `screening-agent.txt` is the agent's
+    proposal, named for `doxo screen --accept` to offer up, and no stage reads it until a person accepts it.
+    Holding a draft to the record rule would fail a **Review** that is consistent without it, and the line the
+    researcher has since accepted is checked where it counts: in the file the **Shortlist** is built from.
+    Saying how many agent decisions still wait is `doxo status`'s job, not this gate's (bautheac/doxo#180).
+    """
     def wid(token):
         return f"W{int(token):04d}" if token.isdigit() else token
 
     here = glob.escape(search)  # the folder of a Review comes from its config, so it is a path first
-    for path in sorted(glob.glob(f"{here}/screening*.txt") + glob.glob(f"{here}/seeds-*.txt")):
+    screens = [p for p in glob.glob(f"{here}/screening*.txt") + glob.glob(f"{here}/seeds-*.txt")
+               if os.path.basename(p) != "screening-agent.txt"]
+    for path in sorted(screens):
         for p in lines(path):
             if p[0].startswith("H-") and p[1:2] == ["exc"] and "arxiv" in p:
                 continue
