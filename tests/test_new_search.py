@@ -2,7 +2,8 @@
 
 A researcher gives the command their queries and gets a **Search**: the dated folder in the **Review**'s
 searches folder and its `search.toml`, with the tag, the search log path and the start year filled in
-from the date (bautheac/doxo#154, stories 35-36 and 38). The proof that matters is not that the file
+from the date, and -- after the first **Search** -- the settings of the last one taken over so only the
+queries change (bautheac/doxo#154, stories 35-38). The proof that matters is not that the file
 parses -- it is that `doxo search` runs on the file the command wrote and asks every **Source** the
 **Review** searches, of the line the researcher typed. So the tests run the command, read back what a
 researcher would find in the folder, and run the next stage over the top of it.
@@ -23,6 +24,35 @@ LOG = f"docs/research/search-log-{DAY.isoformat()}.md"
 ONE = "large language model analyst report"
 ANOTHER = '("equity research" OR "sell-side") AND analyst NOT blog'
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+
+# A **Search** the **Review** already has, of an earlier date than the one under test.
+PREVIOUS = "search-2026-01-02"
+
+
+def earlier(year, seeds=()):
+    """A **Search** definition holding one start year and those seeds, and nothing else."""
+    listed = ", ".join(f'"{seed}"' for seed in seeds)
+    return (f'tag = "lit-search-{year}"\nlog = "docs/research/search-log-{year}.md"\n'
+            f"from_year = {year}\nsemantic_scholar_seeds = [{listed}]\n"
+            f"\n[queries.Q1_words]\nquery = \"tides and the moon\"\n")
+
+
+# A previous **Search** whose topic rule holds what no definition may carry raw: DEL, a line break, a tab,
+# a backslash, both quote kinds, an accented word, a character beyond the Basic Plane. Written as TOML
+# escapes by hand, so what comes back is settled by `tomllib` and not by the command under test.
+HARD = r'''tag = "lit-search-2026-01-02"
+log = "docs/research/search-log-2026-01-02.md"
+from_year = 2018
+semantic_scholar_seeds = ["W0035", "W1141"]
+
+[topic_rule]
+topic = "analyst\u007Freport|équité"
+ai = "line\nbreak|tab\there|\\bagent\\b"
+role = "say \"hi\" or 'no' | \U0001F4C8 chart"
+
+[queries.Q1_tides]
+query = "tides and the moon"
+'''
 
 
 def refused(asked):
@@ -222,6 +252,199 @@ class WritesWhatIsTyped(unittest.TestCase):
         self.assertEqual(len(hits) - 1, 4 * len(self.CASES), "one hits row per Source and family")
 
 
+class CopiesThePreviousSearch(unittest.TestCase):
+    """A researcher's second **Search** changes the queries, not the settings (bautheac/doxo#154, story 37).
+
+    The latest **Search** the **Review** holds, by folder name, lends the new one its start year, its seeds, its
+    `[topic_rule]` and its `[agreement]` sample: a project answers those once, and a researcher who retypes them
+    retypes them wrong. The tag, the log and the queries are the new **Search**'s own, from today and from the
+    arguments. Each case runs the command and reads the file back with the parser the stages use; the ones that
+    are about what a **Source** is asked run `doxo search` over the result.
+    """
+
+    def written(self, review):
+        return tomllib.loads((review.search(NAME) / "search.toml").read_text(encoding="utf-8"))
+
+    def test_the_settings_the_previous_search_holds_are_copied(self):
+        review = throwaway_review(self, PREVIOUS)
+        held = tomllib.loads(DEFINITION.read_text(encoding="utf-8"))
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        written = self.written(review)
+        for key in ("from_year", "semantic_scholar_seeds", "topic_rule", "agreement"):
+            with self.subTest(key=key):
+                self.assertEqual(written[key], held[key], f"[{key}] did not come from the earlier Search")
+
+    def test_the_tag_the_log_and_the_queries_stay_the_new_ones(self):
+        review = throwaway_review(self, PREVIOUS)
+
+        printed, code = run_doxo(["new-search", ONE, ANOTHER], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        written = self.written(review)
+        self.assertEqual(written["tag"], f"lit-search-{DAY.isoformat()}")
+        self.assertEqual(written["log"], LOG)
+        self.assertEqual([(name, block["query"]) for name, block in written["queries"].items()],
+                         [("Q1_large_language_model", ONE), ("Q2_equity_research_sell", ANOTHER)])
+
+    def test_the_copied_start_year_is_the_one_the_sources_are_asked(self):
+        """The point of copying `from_year` is the year the next run searches from, so it is asked there."""
+        review = throwaway_review(self, PREVIOUS)
+        asked = {}
+
+        def serve(request):
+            asked[request.url.split("/")[2]] = request.params
+            return empty(request)
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+        self.assertEqual(code, 0, printed)
+        printed, code = run_doxo(["search", NAME], review.root, serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(asked["api.openalex.org"]["filter"], "from_publication_date:2018-01-01")
+        self.assertEqual(asked["api.semanticscholar.org"]["year"], "2018-")
+        self.assertIn("yearPublished>=2018", asked["api.core.ac.uk"]["q"])
+
+    def test_the_latest_search_by_folder_name_is_the_one_it_copies(self):
+        """Latest means latest by name, not most recently touched: the later folder is written first here."""
+        review = throwaway_review(self, "search-2026-03-01", "search-2026-03-02")
+        (review.search("search-2026-03-02") / "search.toml").write_text(earlier(2011, ["W0009"]))
+        (review.search("search-2026-03-01") / "search.toml").write_text(earlier(1999, ["W0001"]))
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        written = self.written(review)
+        self.assertEqual(written["from_year"], 2011, "the copy came from a Search other than the latest name")
+        self.assertEqual(written["semantic_scholar_seeds"], ["W0009"])
+
+    def test_the_copy_asks_no_source_and_never_waits_for_input(self):
+        review = throwaway_review(self, PREVIOUS)
+        asked = []
+
+        printed, code = run_doxo(["new-search", ONE], review.root, refused(asked))
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(asked, [], "reading the earlier Search asked a Source something")
+
+    def test_a_first_search_still_takes_the_defaults(self):
+        """Nothing about the first **Search** of a **Review** changes: there is no name to copy from."""
+        review = throwaway_review(self)
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        written = self.written(review)
+        self.assertEqual(written["from_year"], DAY.year - 10)
+        self.assertEqual(written["semantic_scholar_seeds"], [])
+        self.assertNotIn("topic_rule", written, "a ruleless first Search gained a topic rule")
+        self.assertNotIn("agreement", written, "a Search with no second screener gained a sample")
+
+    def test_a_previous_search_without_a_rule_or_a_sample_lends_only_what_it_holds(self):
+        review = throwaway_review(self, PREVIOUS)
+        (review.search(PREVIOUS) / "search.toml").write_text(earlier(2020, ["W0001", "W0002"]))
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        written = self.written(review)
+        self.assertEqual(written["from_year"], 2020)
+        self.assertEqual(written["semantic_scholar_seeds"], ["W0001", "W0002"])
+        self.assertNotIn("topic_rule", written)
+        self.assertNotIn("agreement", written)
+
+    def test_an_empty_rule_or_sample_lends_no_block_at_all(self):
+        """An empty `[topic_rule]` means the same **Search** as none, and `doxo snowball` stops on a key it lacks."""
+        review = throwaway_review(self, PREVIOUS)
+        (review.search(PREVIOUS) / "search.toml").write_text(earlier(2020) + "\n[topic_rule]\n\n[agreement]\n")
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        written = self.written(review)
+        self.assertEqual(written["from_year"], 2020, "a table nobody filled stopped the settings coming over")
+        self.assertNotIn("topic_rule", written, "an empty table was carried over as a rule")
+        self.assertNotIn("agreement", written, "an empty table was carried over as a sample")
+
+    def test_a_field_that_is_not_the_table_it_mimics_stops_naming_it(self):
+        """`topic_rule = "none"` reads like the word `doxo snowball` records for a ruleless Search; it is not."""
+        review = throwaway_review(self, PREVIOUS)
+        (review.search(PREVIOUS) / "search.toml").write_text(
+            earlier(2020).replace("semantic_scholar_seeds = []",
+                                  'semantic_scholar_seeds = []\ntopic_rule = "none"'))
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("topic_rule", printed)
+        self.assertIn("search.toml", printed)
+        self.assertIn("not written", printed)
+        self.assertFalse(review.search(NAME).exists(), "a stopped run reserved the Search folder")
+
+    def test_a_copied_rule_comes_back_as_it_was_held_and_doxo_search_runs_on_it(self):
+        """The copy goes through the command's own escaper, so a value needing escapes survives it.
+
+        Re-emitting the earlier file's text would be the easy way to write a definition no stage can read: a raw
+        DEL is what `tomllib` refuses, and `quoted` is the one place that lesson lives in this package.
+        """
+        review = throwaway_review(self, PREVIOUS)
+        (review.search(PREVIOUS) / "search.toml").write_text(HARD, encoding="utf-8")
+        rows = []
+
+        def serve(request):
+            rows.append(request.url.split("/")[2])
+            return empty(request)
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 0, f"{printed}: the copied rule left a definition doxo cannot read")
+        written = self.written(review)
+        self.assertEqual(written["topic_rule"], tomllib.loads(HARD)["topic_rule"])
+        self.assertEqual(written["semantic_scholar_seeds"], ["W0035", "W1141"])
+
+        printed, code = run_doxo(["search", NAME], review.root, serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(len(rows), 4, "one request per Source for the new family")
+
+    def test_a_copied_field_doxo_cannot_write_stops_naming_it_and_makes_no_folder(self):
+        review = throwaway_review(self, PREVIOUS)
+        (review.search(PREVIOUS) / "search.toml").write_text(
+            earlier(2020).replace("from_year = 2020", "from_year = 2020-05-06"))
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("from_year", printed)
+        self.assertIn(PREVIOUS, printed)
+        self.assertFalse(review.search(NAME).exists(), "a stopped run reserved the Search folder")
+
+    def test_an_earlier_search_with_no_definition_stops_naming_it(self):
+        """A **Search** doxo cannot read is not an excuse for inventing settings: the run stops and says so."""
+        review = throwaway_review(self, PREVIOUS)
+        (review.search(PREVIOUS) / "search.toml").unlink()
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn(PREVIOUS, printed)
+        self.assertIn("search.toml", printed)
+        self.assertEqual(list(review.searches.iterdir()), [review.search(PREVIOUS)],
+                         "a run that copied nothing made a folder anyway")
+
+    def test_the_search_it_copies_from_is_left_as_it_was(self):
+        review = throwaway_review(self, PREVIOUS)
+        before = tree(review.search(PREVIOUS))
+
+        printed, code = run_doxo(["new-search", ONE], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(tree(review.search(PREVIOUS)), before, "the earlier Search was rewritten")
+        self.assertEqual(sorted(path.name for path in review.search(NAME).iterdir()), ["search.toml"])
+
+
 class KeepsWhatTheReviewHas(unittest.TestCase):
     """A new Search never costs a researcher an old one, and never reaches outside the Review."""
 
@@ -256,6 +479,20 @@ class NamesTheSearch(unittest.TestCase):
         self.assertEqual(code, 0, printed)
         self.assertTrue((review.search("search-2030-01-02") / "search.toml").is_file())
         self.assertFalse(review.search(NAME).exists(), "the dated folder was made as well")
+
+    def test_a_named_folder_still_takes_the_settings_of_the_latest_search(self):
+        """`--name` moves the folder, nothing else: the copy and today's tag and log are unchanged by it."""
+        review = throwaway_review(self, PREVIOUS)
+        (review.search(PREVIOUS) / "search.toml").write_text(earlier(2011, ["W0007"]))
+
+        printed, code = run_doxo(["new-search", "--name", "search-2030-01-02", ONE], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        written = tomllib.loads((review.search("search-2030-01-02") / "search.toml").read_text())
+        self.assertEqual(written["from_year"], 2011)
+        self.assertEqual(written["semantic_scholar_seeds"], ["W0007"])
+        self.assertEqual(written["tag"], f"lit-search-{DAY.isoformat()}")
+        self.assertEqual(written["log"], LOG)
 
     def test_a_name_that_is_not_a_search_name_stops_with_one_line(self):
         for bad in ("pilot", "search-2030/inside", "search-../escape"):
