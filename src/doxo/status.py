@@ -1,14 +1,19 @@
 """`doxo status`: where each **Search** of the **Review** stands, and the one step to run next.
 
 A researcher or their agent reads this instead of memorising the stage order. `doxo --help` lists the stages;
-docs/reference.md's "Starting a new Search" is the order they run in, which is not quite the list order
-because `doxo add` runs before `doxo expand`. The report follows that order, so its `next:` line is the step
-the flow says is owed rather than the next row of the help.
+docs/reference.md's "Starting a new Search" is the order they run in, which is not quite the list order because
+`doxo add` runs before `doxo expand`. The report follows that order, so its `next:` line is the step the flow
+says is owed rather than the next row of the help.
 
 Every answer comes from a file: the **Search**'s own folder, and the bibliography the **Review** config names.
 Nothing here asks a **Source** and nothing here is written, which is what makes the command safe at any moment,
 including inside CI beside `doxo check`. It says what the files are, not whether they agree with each other:
 `doxo check` is the gate for that.
+
+The recommendation is bounded by what can actually run. An agent obeys this line, so a command that crashes on
+the state reported, or that changes nothing and so comes back forever, defeats the command: hence the two rules
+in `standing` below -- a step is offered only when the files it opens are there, and it is judged owed by what
+the stage will read rather than by what one file holds.
 
 `Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) will serialise and what the
 missing-credentials section (bautheac/doxo#176) will add a field to: `todo` names the step `next` recommends --
@@ -21,7 +26,7 @@ import os
 from typing import NamedTuple
 
 from doxo import search_files, shortlist
-from doxo.kept_rows import work_id
+from doxo.kept_rows import RANK, work_id
 from doxo.review import find
 from doxo.work_ids import WorkIds
 
@@ -29,11 +34,19 @@ from doxo.work_ids import WorkIds
 # new-search` is the setup command that does, and it is the next ticket after this one (bautheac/doxo#160).
 NEW_SEARCH = "doxo new-search <query>"
 
-# The screen the count is taken from and the file the next step names: the authoritative one, which `doxo add`
-# trusts and `doxo screen --accept` appends an agent's decisions into (bautheac/doxo#178, bautheac/doxo#179).
-# A Search whose only decisions sit in screening-snowball-*.txt or the rescreen files still owes every line of
-# this one, and this command says so rather than hiding it.
+# The screen the count of awaiting decisions is taken from, and the file the next step names: the authoritative
+# one, which `doxo add` trusts and `doxo screen --accept` appends an agent's decisions into
+# (bautheac/doxo#178, bautheac/doxo#179). The count is against this file alone, as the line says. The next step
+# is decided over every file below instead, because that is what a run acts on, and the two differ.
 DECISIONS = "screening_decisions.txt"
+
+# The other screens `doxo add` reads, in the order it reads them: the rounds it globs between the first and the
+# last two (add.py builds the same list from the same shapes). The last file naming a Work replaces the earlier
+# line, and between the IDs of one Work `inc` beats `unres` beats `exc`, so the decision a run acts on is not
+# always the one in the authoritative file. A test runs the real `doxo add` against such a disagreement, so the
+# reading here cannot drift from the stage it describes without a gate going red.
+ROUNDS = "screening-snowball-*.txt"
+LATER = ("screening-rescreen.txt", "screening-extra.txt")
 
 # The seed list a snowball round reads, written by hand from the decisions above (docs/reference.md,
 # "Starting a new Search", step 3). Only the first round is a step of the flow, so only it is asked for.
@@ -50,8 +63,7 @@ REVIEW = "<the file doxo.toml names as bibliography>"
 # Five stages are absent, for want of a file that shows them: `doxo access` adds its two fields to the file
 # `doxo add` writes, `doxo inbox` files PDFs where `doxo versions` files PDFs, `doxo sync` writes to the library
 # rather than to the Review, and `doxo agreement` and `doxo check` write nothing at all. Those five are never
-# listed as run, and the report ends by pointing at `doxo sync --dry-run`. A ticket that adds a stage adds its
-# output file here too, and its row to the flow in `standing` below.
+# listed as run. A ticket that adds a stage adds its output file here too, and its row to the flow in `standing`.
 OUTPUT = (
     ("search", "records.jsonl"),
     ("dedupe", "works.jsonl"),
@@ -88,11 +100,77 @@ class Standing(NamedTuple):
 
 
 class Step(NamedTuple):
-    """One step of the flow: what to call it, whether it is still owed, and what to tell a reader to run."""
+    """One step of the flow: what to call it, whether it is owed, what to tell a reader to run, and whether the
+    files on disk let its command run at all. A step that cannot run is passed over, not recommended."""
 
     name: str
     owed: bool
     next: str
+    runs: bool = True
+
+
+def read_screen(search, name):
+    """{work ID: decision} for each line of one screen file of the **Search**.
+
+    The reading `doxo add` makes of the same file: a line needs two words, a `#` line decides nothing, the last
+    line for an ID replaces the earlier one, and an unresolved **Work** may be spelled "unc". A file that is not
+    there says nothing about anything.
+    """
+    path = os.path.join(search, name)
+    said = {}
+    if not os.path.exists(path):
+        return said
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            words = line.split()
+            if len(words) < 2 or line.startswith("#"):
+                continue
+            said[work_id(words[0])] = "unres" if words[1] in ("unc", "unres") else words[1]
+    return said
+
+
+def screens(search):
+    """The screen files `doxo add` reads, in the order it reads them: the authoritative one, each round, the two
+    written later. The rounds are a glob, and a folder `doxo.toml` names is escaped before it is one."""
+    rounds = sorted(os.path.basename(p) for p in glob.glob(os.path.join(glob.escape(search), ROUNDS)))
+    return (DECISIONS, *rounds, *LATER)
+
+
+def judged(search, ids):
+    """{First ID: decision} for every **Work** any screen names, as `doxo add` will settle it.
+
+    `add`'s rule, mirrored rather than imported, because no module owns it: read the files in the order it reads
+    them, the last line for an ID winning, then the highest of `inc`, `unres` and `exc` among the IDs of one
+    **Work** (`kept_rows.RANK`). The next step is decided from this: a **Work** taken back out by
+    `screening-rescreen.txt` is one `doxo add` will not add, and recommending the stage for it names a command
+    that prints "nothing to add" and changes nothing, which is a report an agent runs in a circle.
+    """
+    every = {}
+    for name in screens(search):
+        every.update(read_screen(search, name))
+    best = {}
+    for wid, decision in every.items():
+        first = ids.first(wid)
+        if first not in best or RANK.get(decision, 0) >= RANK.get(best[first], 0):
+            best[first] = decision
+    return best
+
+
+def held_works(search, ids):
+    """The First ID of every **Work** the **Search**'s files hold.
+
+    `doxo search_files`'s four works files, and no others: the **Records** are not **Works**, and neither is
+    the **Shortlist**. `doxo work_ids` settles which IDs are one **Work**, since a **Work** given a second ID by
+    a later stage is still the one Work its screen was written for.
+    """
+    return {ids.first(row["id"]) for row in ids.one_per_work(list(search_files.work_rows(search)))}
+
+
+def shortlisted(search):
+    """Whether this **Search** has a **Shortlist** file. `doxo add` writes none when its screens include nothing,
+    and every stage after it opens the file without looking first: `doxo expand`, `doxo access`, `doxo versions`
+    and `doxo inbox` all die on a **Search** that has none, so none of them is a step to recommend there."""
+    return os.path.exists(shortlist.path(search))
 
 
 def ran(stage, search, review):
@@ -110,39 +188,9 @@ def ran(stage, search, review):
     return bool(glob.glob(os.path.join(glob.escape(search), output)))
 
 
-def decisions(search):
-    """{work ID: decision} for each line of the **Search**'s own `screening_decisions.txt`.
-
-    The same reading `doxo add` makes of the same file: a line needs two words, a `#` line decides nothing, the
-    last line for an ID is the one that counts, and an unresolved **Work** may be spelled "unc". A file with no
-    lines -- and one that is not there -- says nothing about anything.
-    """
-    path = os.path.join(search, DECISIONS)
-    said = {}
-    if not os.path.exists(path):
-        return said
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            words = line.split()
-            if len(words) < 2 or line.startswith("#"):
-                continue
-            said[work_id(words[0])] = "unres" if words[1] in ("unc", "unres") else words[1]
-    return said
-
-
-def held_works(search, ids):
-    """The First ID of every **Work** the **Search**'s files hold.
-
-    `doxo search_files`'s four works files, and no others: the **Records** are not **Works**, and neither is
-    the **Shortlist**. `doxo work_ids` settles which IDs are one **Work**, since a **Work** given a second ID by
-    a later stage is still the one Work its screen was written for.
-    """
-    return {ids.first(row["id"]) for row in ids.one_per_work(list(search_files.work_rows(search)))}
-
-
-def rows_of(search):
+def shortlist_rows(search):
     """Every row of the **Search**'s **Shortlist**, as `doxo add` wrote it. A new **Search** has no file."""
-    return shortlist.read(search) if os.path.exists(shortlist.path(search)) else []
+    return shortlist.read(search) if shortlisted(search) else []
 
 
 def standing(search, review):
@@ -154,41 +202,47 @@ def standing(search, review):
     """
     name = os.path.basename(os.path.abspath(search))
     ids = WorkIds.of(search)
-    said = decisions(search)
-    # A screen may name any one of a Work's IDs, and `doxo add` counts its decision for the whole Work, so the
-    # difference below is settled on First IDs on both sides.
-    unscreened = tuple(sorted(held_works(search, ids) - {ids.first(wid) for wid in said}))
-    listed = rows_of(search)
-    waiting = glob.glob(os.path.join(glob.escape(search), WAITING))
-    snowballed = ran("snowball", search, review)
-
-    # The Works the screen marks "inc" or "unres" are the ones `doxo add` owes a row for, so a row missing from
-    # the Shortlist puts `doxo add` back as the next step: that is how the second screening round after
-    # `doxo expand` reaches a researcher (docs/reference.md, "Starting a new Search", step 5).
-    owed = {ids.first(wid) for wid, decision in said.items() if decision in ("inc", "unres")}
-    have = {ids.first(row["id"]) for row in listed}
+    unscreened = tuple(sorted(
+        held_works(search, ids) - {ids.first(wid) for wid in read_screen(search, DECISIONS)}))
+    screens = judged(search, ids)  # {First ID: decision} as `doxo add` will read it, across every screen file
+    owed = {wid for wid, decision in screens.items() if decision in ("inc", "unres")}
+    rows = shortlist_rows(search)
+    have = {ids.first(row["id"]) for row in rows}
     # `doxo access` looks at one row per Work of the Shortlist and at no excluded one, so only those rows can
     # leave it owed. A row answered "none found" is settled: that is a real answer, and asking again costs a
     # request on every run for the same sentence.
-    unlooked = (row for row in ids.one_per_work(listed) if not shortlist.excluded(row))
+    unlooked = (row for row in ids.one_per_work(rows) if not shortlist.excluded(row))
+    waiting = glob.glob(os.path.join(glob.escape(search), WAITING))
+    snowballed = ran("snowball", search, review)
+    short = shortlisted(search)
+    # `doxo bibliography` and `doxo sync` take the whole Review and read the Shortlist of each Search that has
+    # one, so one **Search** with rows is enough for them to run; a Review none has screened into stops on the
+    # file that was never written. `doxo check` reads either state, so it is the step left when they are not.
+    shortlists = any(shortlisted(s) for s in review.all_searches())
     steps = (
         Step("search", not ran("search", search, review), f"doxo search {name}"),
         Step("dedupe", not ran("dedupe", search, review), f"doxo dedupe {name}"),
         Step("screen", bool(unscreened), f"screen {len(unscreened)} works into {os.path.join(search, DECISIONS)}"),
+        # A Search whose every Work was excluded has no included ids to put in a seed list and no seed to snowball
+        # from, so those two steps are passed over rather than recommended for a run that finds nothing.
         Step("seeds", not snowballed and not os.path.exists(os.path.join(search, SEEDS)),
-             f"write the included ids of {name} into {os.path.join(search, SEEDS)}"),
-        Step("snowball", not snowballed, f"doxo snowball {name} 1 {os.path.join(search, SEEDS)}"),
+             f"write the included ids of {name} into {os.path.join(search, SEEDS)}", runs=bool(owed)),
+        Step("snowball", not snowballed, f"doxo snowball {name} 1 {os.path.join(search, SEEDS)}", runs=bool(owed)),
+        # The Works a screen marks inc or unres are the ones `doxo add` owes a row for, so a row missing from the
+        # Shortlist puts the stage back as the next step: that is how the second screening round after `doxo
+        # expand` reaches a researcher (docs/reference.md, "Starting a new Search", step 5).
         Step("add", not owed <= have, f"doxo add {name}"),
-        Step("expand", not ran("expand", search, review), f"doxo expand {name}"),
-        Step("access", any(not row.get("access_route") for row in unlooked), f"doxo access {name}"),
-        Step("versions", not ran("versions", search, review), f"doxo versions {name}"),
-        Step("inbox", bool(waiting), f"doxo inbox {name}"),
-        Step("bibliography", not ran("bibliography", search, review), "doxo bibliography"),
-        Step("sync", True, "doxo sync --dry-run"),  # no file of the Review shows the library, so this is always owed
+        Step("expand", not ran("expand", search, review), f"doxo expand {name}", runs=short),
+        Step("access", any(not row.get("access_route") for row in unlooked), f"doxo access {name}", runs=short),
+        Step("versions", not ran("versions", search, review), f"doxo versions {name}", runs=short),
+        Step("inbox", bool(waiting), f"doxo inbox {name}", runs=short),
+        Step("bibliography", not ran("bibliography", search, review), "doxo bibliography", runs=shortlists),
+        Step("sync", True, "doxo sync --dry-run", runs=shortlists),
+        Step("check", True, "doxo check"),  # the gate, always runnable: it reads the Review and writes nothing
     )
-    todo = next(step for step in steps if step.owed)
-    done = tuple(stage for stage, _ in OUTPUT if ran(stage, search, review))
-    return Standing(name, done, unscreened, todo.name, todo.next)
+    todo = next(step for step in steps if step.runs and step.owed)
+    return Standing(name, tuple(stage for stage, _ in OUTPUT if ran(stage, search, review)), unscreened,
+                    todo.name, todo.next)
 
 
 def report(review):

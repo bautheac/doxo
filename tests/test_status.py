@@ -89,6 +89,27 @@ class ReviewWithNothingYet(unittest.TestCase):
         self.assertIn("screening_decisions.txt", steps, "the help never says what the count is taken from")
 
 
+def status(case, review, cwd=None):
+    """What `doxo status` prints for this Review, proved safe on the way: no request, no write, no key.
+
+    The two things the command is contracted to do are checked on every run of it, the way
+    `tests/test_guide.py` checks them for `doxo guide`: a `serve` that records and then refuses, so a green run
+    says nothing was asked twice over, and the **Review**'s bytes compared before and after.
+    """
+    asked = []
+    before = tree(review.root)
+
+    printed, code = run_doxo(["status"], cwd or review.root, refused(asked))
+
+    case.assertEqual(code, 0, printed)
+    case.assertEqual(asked, [], "doxo status asked a source")
+    case.assertEqual(tree(review.root), before, "doxo status wrote into the Review")
+    for secret in ENV.values():
+        case.assertNotIn(secret, printed, "doxo status printed the value of a key")
+    case.assertNotIn("Traceback", printed)
+    return printed
+
+
 class OneSearch(unittest.TestCase):
     """The report of one Search, met at each point its files say it has reached."""
 
@@ -97,19 +118,7 @@ class OneSearch(unittest.TestCase):
         self.search = self.review.search(NAME)
 
     def status(self):
-        """What `doxo status` prints here, having asked no source and written no file in the printing."""
-        asked = []
-        before = tree(self.review.root)
-
-        printed, code = run_doxo(["status"], self.review.root, refused(asked))
-
-        self.assertEqual(code, 0, printed)
-        self.assertEqual(asked, [], "doxo status asked a source")
-        self.assertEqual(tree(self.review.root), before, "doxo status wrote into the Review")
-        for secret in ENV.values():
-            self.assertNotIn(secret, printed, "doxo status printed the value of a key")
-        self.assertNotIn("Traceback", printed)
-        return printed
+        return status(self, self.review)
 
     def search_the_sources(self):
         """Run the real seed search, so records.jsonl and hits.tsv are that stage's own bytes."""
@@ -281,6 +290,127 @@ class OneSearch(unittest.TestCase):
         (self.search / "fulltext" / "inbox" / "download-W0001.pdf").write_bytes(b"%PDF\nOne work\n")
 
         self.assertIn(NEXT + f"doxo inbox {NAME}", self.status())
+
+
+class RecommendationsThatCanRun(unittest.TestCase):
+    """A `next:` line is copied into a command, so that command has to run on the state being reported.
+
+    `doxo add` writes no `included.jsonl` when its screens include nothing, and the stages after it open that file
+    without looking first, so an all-excluded **Search** is one no later stage can be recommended to. The screens
+    are read the way `doxo add` reads them for the same reason: a **Work** that a later file takes back out is one
+    the stage will not add, so recommending the stage names a run that changes nothing, and the report says the
+    same thing forever -- which is precisely what an agent obeying it would do (bautheac/doxo#154, story 62).
+    """
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.search = self.review.search(NAME)
+        write(self.search / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "One work",
+                                              "doi": "10.1/one", "arxiv": "2401.00001"}])
+        # Both works name an arXiv copy, so `doxo add` settles their route without asking a source at all.
+        write(self.search / "works.jsonl", [
+            {"id": "W0001", "title": "One work", "doi": "10.1/one", "arxiv": "2401.00001"},
+            {"id": "W0002", "title": "Two work", "doi": "10.1/two", "arxiv": "2401.00002"}])
+
+    def screen(self, main, later=None):
+        """Write the Search's screens: the authoritative file, and the rescreen file if there is one."""
+        (self.search / DECISIONS).write_text(main, encoding="utf-8")
+        if later:
+            (self.search / "screening-rescreen.txt").write_text(later, encoding="utf-8")
+
+    def snowball_round(self):
+        """Give the Search its first round: docs/reference.md runs the seed list and `doxo snowball` before
+        `doxo add`, so a report that is meant to reach the Shortlist stages needs one behind it."""
+        (self.search / SEEDS).write_text("W0001\nW0002\n", encoding="utf-8")
+        write(self.search / "snowball-1.jsonl", [])
+
+    def test_add_is_owed_until_the_stage_has_written_the_shortlist(self):
+        self.screen("W0001 inc I1\nW0002 inc I1\n")
+        self.snowball_round()
+
+        first = status(self, self.review)
+
+        self.assertIn(NEXT + f"doxo add {NAME}", first)
+        printed, code = run_doxo(["add", NAME], self.review.root, offline)
+        self.assertEqual(code, 0, printed)
+
+        again = status(self, self.review)
+        self.assertIn(RUN + "search, dedupe, snowball, add\n", again)
+        self.assertNotIn(NEXT + f"doxo add {NAME}", again, "the report still says add after add wrote the file")
+        self.assertIn(NEXT + f"doxo expand {NAME}", again, "the Shortlist now exists, so expand is what is owed")
+
+    def test_a_work_a_later_screen_takes_back_out_does_not_keep_add_owed(self):
+        """`screening-rescreen.txt` replaces the authoritative line for a Work, as it does for `doxo add`."""
+        self.screen("W0001 inc I1\nW0002 inc I1\n", "W0001 exc E1\nW0002 exc E1\n")
+        self.snowball_round()
+
+        printed = status(self, self.review)
+
+        self.assertIn(NEXT + "doxo check", printed)
+        self.assertNotIn("doxo add", printed, "a Work every screen takes back out is reported as owed a row")
+        said, code = run_doxo(["add", NAME], self.review.root, offline)  # the stage agrees with the report
+        self.assertIn("nothing to add", said)
+        self.assertEqual(code, 1, said)
+        self.assertFalse((self.search / "included.jsonl").exists())
+
+    def test_the_stronger_decision_between_two_ids_of_one_work_is_the_one_that_counts(self):
+        """`doxo add` takes inc over unres over exc between the IDs of one Work, whichever order they were written.
+
+        A "duplicate" line on the second ID of a Work the first ID includes must not read here as the Work being
+        taken back out: the stage adds it all the same, and a report that thought otherwise would keep naming a
+        command that has nothing left to do for it (add.py settles this with kept_rows.RANK).
+        """
+        write(self.search / "works.jsonl", [
+            {"id": "W0001", "title": "One work", "doi": "10.1/one", "arxiv": "2401.00001"},
+            {"id": "W0002", "title": "The same work again", "doi": "10.1/two", "arxiv": "2401.00002",
+             "merged_into": "W0001"}])
+        self.screen("W0002 exc E1\nW0001 inc I1\n")
+        self.snowball_round()
+
+        printed = status(self, self.review)
+
+        self.assertIn(NEXT + f"doxo add {NAME}", printed)
+        said, code = run_doxo(["add", NAME], self.review.root, offline)
+        self.assertEqual(code, 0, said)
+        self.assertIn("are one work, screened exc and inc: taken as inc", " ".join(said.split()))
+        self.assertNotIn(NEXT + f"doxo add {NAME}", status(self, self.review),
+                         "the report names doxo add after the run took the Work in")
+
+    def test_a_round_screen_alone_is_counted_as_unscreened_but_decides_the_next_step(self):
+        """The count is the authoritative file alone; the step is what a run acts on. Two facts, two readings."""
+        self.screen("W0001 unres U1\n", None)
+        (self.search / "screening-snowball-1.txt").write_text("W0002 exc E2\n", encoding="utf-8")
+
+        printed = status(self, self.review)
+
+        self.assertIn(UNSCREENED + "1 work", printed, "the count is the authoritative file alone: W0002 stays owed a line")
+        self.assertIn(NEXT + f"screen 1 works into {self.search / DECISIONS}", printed)
+
+    def test_a_search_with_nothing_included_names_no_stage_that_needs_a_shortlist(self):
+        self.screen("W0001 exc E1\nW0002 exc E2\n")
+
+        printed = status(self, self.review)
+
+        for stage in ("add", "expand", "access", "versions", "inbox", "bibliography", "sync"):
+            self.assertNotIn(f"doxo {stage}", printed, f"the report names doxo {stage} on a no-Shortlist Search")
+        self.assertNotIn("write the included ids", printed, "nothing was included, so there is no seed list to write")
+        self.assertIn(NEXT + "doxo check", printed)
+        said, code = run_doxo(["check"], self.review.root, offline)
+        self.assertNotIn("Traceback", said)
+        self.assertIn(code, (0, 1), said)
+
+    def test_another_search_with_a_shortlist_lets_the_review_wide_stages_be_named(self):
+        """`doxo bibliography` and `doxo sync` read the Shortlists that exist, not one Search's own."""
+        other = self.review.search("search-b")
+        other.mkdir()
+        write(other / "included.jsonl", [
+            {"id": "W0003", "status": "inc", "code": "I1", "title": "Three", "access_route": "arXiv"}])
+        self.screen("W0001 exc E1\nW0002 exc E2\n")
+
+        printed = status(self, self.review)
+
+        block = [b for b in printed.strip().split("\n\n") if b.startswith(f"{NAME}:")][0]
+        self.assertIn(NEXT + "doxo bibliography", block, "the Review has rows to export, so bibliography is owed")
 
 
 class ReportNamesOnlyWhatDoxoOffers(unittest.TestCase):
