@@ -353,6 +353,17 @@ class MeasuresWhatItCan(unittest.TestCase):
         self.assertEqual(code, 0, printed)
         self.assertEqual(printed.splitlines()[0], "works: agent=1 human=1 both=1")
 
+    def test_a_decision_word_doxo_does_not_know_is_compared_as_written(self):
+        """Only "unc" is renamed. `add` puts neither this word nor that judgment on the Shortlist, and this
+        report keeps them apart instead of folding anything else into `inc`, `unres` or `exc`."""
+        printed, code = self.agree(self.screened("1 maybe - undecided\n", "1 inc I9\n"))
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(printed, "works: agent=1 human=1 both=1\n"
+                                  "agent vs human: n=1 agreement=0.0% kappa=0.00\n"
+                                  "agent vs human, both decided: n=1 agreement=0.0% kappa=0.00\n"
+                                  "  W0001 agent=inc I9 human=maybe - undecided\n")
+
 
 class ReadsTheReviewAndStops(unittest.TestCase):
     """What the command spares, and what it says when there is nothing to read."""
