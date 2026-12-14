@@ -60,63 +60,45 @@ Pin an exact version, and commit `uv.lock` with your data. The version records w
 
 ## Quick start
 
-**1. Describe your review.** At the root of your project, create `doxo.toml`:
+The whole short path, run in the folder your research lives in:
 
 ```
-format = 1
-searches = "research"                     # the folder that holds your searches
-bibliography = "research/references.bib"  # where doxo writes the bibliography
-collection = "My review"                  # the Zotero collection doxo sync fills
+uv tool install doxo
+doxo init
+doxo keys set openalex_api_key
+doxo new-search 'large language model "analyst report" AND moon'
+doxo status
 ```
 
-doxo finds this file from any subfolder, the way git finds `.git`.
+**1. Create the Review.** `doxo init` writes `doxo.toml` with the defaults `doxo guide` shows, names the library collection after the folder, and makes the `research` folder that holds your **Searches**. It adds one line to `AGENTS.md` and to `CLAUDE.md` sending an agent to `doxo guide` before it runs a stage. Running it again leaves a `doxo.toml` that already exists as it is, so a researcher and an agent can both run it without checking first.
 
-**2. Describe one search.** A search is a folder in `research` whose name starts with `search-`. Create `research/search-2026-12-14/search.toml`:
-
-```
-tag = "lit-search-2026-12-14"                     # tag on the library items doxo sync creates
-log = "research/search-log-2026-12-14.md"         # your search log, named in the bibliography
-from_year = 2018                                  # ignore anything published earlier
-semantic_scholar_seeds = []
-
-[topic_rule]   # optional: regular expressions a snowball candidate's title and abstract must match
-topic = 'equity research|analyst report'
-ai = 'language model|llm|machine learning'
-role = 'information discovery|interpretation'
-
-[queries.Q1_llm_analyst]   # one block per query; give each its own name before the first _
-boolean = '("large language model" OR LLM) AND ("analyst report" OR "equity research")'
-plain = 'large language model analyst report equity research'
-arxiv = '(abs:"large language model" OR abs:LLM) AND abs:"equity research"'
-```
-
-`boolean` goes to OpenAlex and CORE, `plain` to Semantic Scholar and Crossref, and `arxiv` to arXiv. [The Search definition](https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-search-definition) explains every key.
-
-**3. Set your keys** as environment variables, or in `~/.config/doxo/credentials.toml`. doxo reads the environment first, and that file only for a name the environment does not hold. It never prints a key:
-
-```
-export openalex_api_key=...
-export core_api_key=...
-export unpaywall_email=you@example.org
-```
-
-Or keep one in that file without opening an editor, giving doxo the value on standard input so it never stands on a command line, in a shell history, or in an agent's transcript:
+**2. Set your keys.** This one step belongs to a person: a key that reaches a command line lands in a shell history and in whatever read that run, so doxo reads it from standard input instead. One command per key, and the value on the line after it -- at a terminal with no prompt and no echo, from a pipe whatever the pipe holds:
 
 ```
 doxo keys set openalex_api_key
+doxo keys set core_api_key
+doxo keys set unpaywall_email
 ```
 
-The run reads one line, replaces whatever that name already held, keeps every other name, and prints the name back rather than the value. A name doxo does not read is refused, with the list of the ones it does.
+The run prints the name back rather than the value, replaces whatever that name already held, and keeps every other name in the file. `doxo keys` lists which credentials are set and where each is read from; `doxo keys --check` is that answer for a setup script. An environment variable of the same name still wins, which is how a CI job supplies its own. Later stages want more variables: each line of [The stages](https://github.com/bautheac/doxo/blob/main/README.md#the-stages) says which, and [The Sources table](https://github.com/bautheac/doxo/blob/main/README.md#the-sources-table) where to get them.
 
-Later stages need more variables. Each line in the stage list below says which.
-
-**4. Run the stages**, from the project root, screening by hand between them:
+**3. Make a Search.** One argument is one query family, written the way you would type it into a search box:
 
 ```
+doxo new-search 'large language model "analyst report" AND moon' 'tide OR "tidal power"'
+```
+
+The command makes the `search-<date>` folder and writes its `search.toml` -- the `tag` and the search-log path come from that date -- and copies `from_year`, the seeds, any `[topic_rule]` and any `[agreement]` from the **Review**'s latest **Search**. doxo translates each query per **Source**: OpenAlex and CORE are asked it as written, Semantic Scholar and Crossref get its words and phrases, arXiv each term as `all:<term>`. Write the file by hand only to change what is copied; [The Search definition](https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-search-definition) explains every key.
+
+**4. Run the stages**, and let doxo say which one is next:
+
+```
+doxo status
 doxo search search-2026-12-14
 doxo dedupe search-2026-12-14
-# screen: one line per paper in research/search-2026-12-14/screening_decisions.txt: ID, decision, reason code,
-#   such as "W0042 inc I1" or "W0043 exc E2" (codes are yours; doxo add stops on an inc line without one)
+# screen by hand: one line per paper in research/search-2026-12-14/screening_decisions.txt --
+#   ID, decision, reason code, such as "W0042 inc I1" (the codes are yours; doxo add stops on an
+#   inc line without one)
 # seeds: the IDs you included, one per line, in research/search-2026-12-14/seeds-1.txt
 doxo snowball search-2026-12-14 1 research/search-2026-12-14/seeds-1.txt
 # screen the snowball results the same way
@@ -126,11 +108,13 @@ doxo expand search-2026-12-14
 doxo check
 ```
 
+`doxo status` reports, for each **Search**, which stages have written their output, how many **Works** still await your decision, the one step to run next, and the credentials that step waits on. It asks no **Source** and writes no file, so run it whenever you lose your place. An agent reads `doxo status --json` instead: one document, a format version first, with each next step given as the list of words to run it with. `doxo guide` prints the whole workflow of the version you installed, and marks the steps that are a person's.
+
 [Starting a new Search](https://github.com/bautheac/doxo/blob/main/docs/reference.md#starting-a-new-search) walks through the whole sequence and names each file you write by hand.
 
 ## The stages
 
-`doxo --help` lists the same stages, and `doxo <stage> --help` shows each stage's arguments and the files it writes. Each line ends with the environment variables that stage needs. Run `doxo guide` for the whole workflow in one read, from the config files you write by hand to the step where you do the screening.
+`doxo --help` lists the same stages, and `doxo <stage> --help` shows each stage's arguments and the files it writes. Each line ends with the environment variables that stage needs. Run `doxo guide` for the whole workflow in one read, from the setup commands that start a **Review** to the step where you do the screening.
 
 1. **`doxo search <search> [source:query]`** searches all four sources with your queries, skipping OpenAlex when `openalex_api_key` is not set and CORE when `core_api_key` is not set, and uses `semantic_scholar_api_key` if it is set.
 2. **`doxo dedupe [--retry-not-held] <search>`** merges the results into one row per paper, each with a permanent ID. Uses `semantic_scholar_api_key` if it is set.

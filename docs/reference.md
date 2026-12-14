@@ -163,7 +163,29 @@ A PDF fetched from a source you did not choose is untrusted input. Read it with 
 
 ## The Search definition
 
-`<search dir>/search.toml` holds what is particular to one **Search**. Copy an earlier one when you start a **Search**.
+`<search dir>/search.toml` holds what is particular to one **Search**. `doxo new-search` writes a whole one when it makes the folder ([Setup commands](#setup-commands)), and copies `from_year`, `semantic_scholar_seeds`, `[topic_rule]` and `[agreement]` from the **Review**'s latest **Search**; editing the file, or copying an earlier one, is how you change what the command leaves out. This is a **Search**'s file with a topic rule and one written-out query family added by hand:
+
+```
+tag = "lit-search-2026-12-14"  # the tag doxo sync puts on this Search's library items
+log = "docs/research/search-log-2026-12-14.md"  # your search log, named at the head of the bibliography
+from_year = 2016  # the seed search asks for nothing published earlier
+semantic_scholar_seeds = []  # IDs of seed Works that OpenAlex lacks
+
+[topic_rule]
+topic = 'equity research|analyst report'
+ai = 'language model|llm|machine learning'
+role = 'information discovery|interpretation'
+
+[queries.Q1_large_language_model]
+query = 'large language model "analyst report" AND moon'
+
+[queries.Q2_tide_tidal_power]
+boolean = '("tide" OR "tidal power") AND moon'
+plain = 'tides and the moon'
+arxiv = '(abs:"tide" OR abs:"tidal power") AND abs:moon'
+```
+
+A family takes one `query` line, which doxo reads and translates for each **Source**, or the three strings to send as written, or the line with any of the three beside it as an override: `Q1` above is translated, and `Q2` is sent as it stands. A file `doxo new-search` writes holds them in this order: the fields, then `[topic_rule]`, then the `[queries…]` blocks in argument order, then `[agreement]` -- and leaves out whatever it had nothing to copy. Every key:
 
 | Key | What it is | Read by |
 | --- | --- | --- |
