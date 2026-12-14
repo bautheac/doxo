@@ -29,6 +29,12 @@ def semantic_scholar(path, *, params=None, headers=None, body=None, request=fetc
     return request("https://api.semanticscholar.org/" + path, params=params, headers=headers, body=body)
 
 
+def semantic_scholar_has_key():
+    """Whether a Semantic Scholar request will carry a key. A stage asks so it can say it had none: the
+    anonymous pool answers without one, so the lookups go out either way."""
+    return bool(credential("semantic_scholar_api_key"))
+
+
 def crossref(path, *, params=None, request=fetch):
     """Ask Crossref for `path`, which starts after the host. The `mailto` parameter is the
     crossref_mailto variable, added beside the caller's params; unset, it is a KeyError, as every caller
