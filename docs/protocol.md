@@ -99,7 +99,7 @@ Keep one log per **Search** in the research project that holds the **Review**, b
 
 ## Credentials
 
-doxo reads every credential from an environment variable, under the name the last column below gives, and from nowhere else: not a field of `doxo.toml`, not a key file, not a word on the command line. Set the variables in whatever way your machine uses, and a run inherits them. Never copy a key into a repository, and never paste one into a chat with an AI assistant.
+doxo reads each credential first from an environment variable, under the name the last column below gives, and then -- for a name the environment does not hold -- from `credentials.toml` in a `doxo` folder under `$XDG_CONFIG_HOME`, or `~/.config` when that is unset ([ADR 0007](adr/0007-credentials-can-come-from-a-per-user-file.md)). Never a field of `doxo.toml`, which is committed with the search, and never a word on a stage's command line. Set the variables in whatever way your machine uses, and a run inherits them. Never copy a key into a repository, and never paste one into a chat with an AI assistant.
 
 A stage missing a variable it needs stops before it opens a data file or asks a source anything, and its one line names every variable that is missing, without a value. doxo never prints a key, so its output is safe to keep in a search log. The [README](../README.md) keeps the same list as one table of every **Source**, with the stages that use each one.
 

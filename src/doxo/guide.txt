@@ -77,14 +77,32 @@ https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-review-config
 https://github.com/bautheac/doxo/blob/main/docs/reference.md#starting-a-new-search
 
 
-Keys: environment variables, and nowhere else  (HUMAN)
-------------------------------------------------------
+Keys: an environment variable first, then your own file  (HUMAN)
+----------------------------------------------------------------
 
-doxo reads every credential from an environment variable. Never a field of
-doxo.toml, never a key file, never a word on the command line. Set them in
-your shell, or in CI secrets, or in whatever you keep them in, and a run
-inherits them. doxo prints a name and never a value, and writes no value into
-a data file, so its output is safe to paste into a log or a review.
+doxo reads each credential from an environment variable first. For a name the
+environment does not hold, it reads your own credentials file:
+credentials.toml in a doxo folder under $XDG_CONFIG_HOME, or under ~/.config
+when that is unset. One name per line, written name = "value", and doxo makes
+the file readable by you alone. It sits outside every project on purpose: no
+git add of a research project can reach it, and a Review you share carries no
+key in it. Never a field of doxo.toml, and never a word on a stage's command
+line, where a key would land in a shell history and in a log.
+
+To store a key, add one line to that file:
+
+    openalex_api_key = "your-key"
+
+Keep the file readable by you alone (0600), and its folder too (0700): it holds
+keys. An environment variable still wins, empty or not, so a launcher or a CI
+job that exports a name keeps the run reproducible whatever the file holds. A
+blank value in the file means the opposite: a line left empty is a placeholder
+rather than a key, so the name counts as unset and a stage stops for it. And a
+file that is not valid TOML stops a run with one line naming it, because doxo
+will not guess at a key file it cannot read.
+
+doxo prints a name and never a value, and writes no value into a data file, so
+its output is safe to paste into a log or a review.
 
 The names, and the stages that ask each one:
 
@@ -98,10 +116,11 @@ The names, and the stages that ask each one:
     altero_api_key              sync
     altero_user_id              sync
 
-A stage missing a variable it needs stops before it opens a data file or asks
-a Source anything, with one line naming every variable it lacks, so a single
-run tells you all there is to set. What each key is for, and where to get
-one:
+A stage missing a credential it needs stops before it opens a data file or asks
+a Source anything, with one line naming every one it lacks and saying how to
+set it, so a single run tells you all there is to set. A credentials file that
+is not valid TOML stops a run the same way, naming the file and no
+value. What each key is for, and where to get one:
 https://github.com/bautheac/doxo/blob/main/docs/reference.md#credentials
 
 
