@@ -315,6 +315,13 @@ cannot mark: one with no code after the decision, or one whose third word is
 `agent`. That word is the mark doxo puts on an accepted line, never a code an
 agent writes into a draft.
 
+An agent's part ends with the draft: it writes that file, tells the researcher
+how many Works it screened and which it left unresolved, and stops. The agent
+that wrote a draft must not run `doxo screen --accept` on it -- accepting a
+judgment is the researcher's own act. `doxo status` holds the line the same
+way: for a Search waiting on acceptance it names the step as a person's, and
+its JSON report gives a reader no words to run for it.
+
 The researcher reads the draft and runs `doxo screen --accept <search>`, which
 appends to screening_decisions.txt every agent line whose Work no screen of the
 Search has a decision for yet, and ends each line it adds with that mark. The
