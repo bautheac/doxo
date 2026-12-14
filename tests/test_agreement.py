@@ -212,7 +212,7 @@ class Command(unittest.TestCase):
         printed, code = run_doxo(["agreement", "--help"], serve=offline)
 
         self.assertEqual(code, 0)
-        self.assertIn("usage: doxo agreement [-h] <search>", printed)
+        self.assertIn("usage: doxo agreement [-h] [--agent] <search>", printed)
         self.assertIn("writes nothing", printed.lower())
         self.assertIn("not a path", printed)  # the argument's own help says what it must not be
 

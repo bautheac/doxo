@@ -108,7 +108,7 @@ doxo expand search-2026-12-14
 doxo check
 ```
 
-`doxo status` reports, for each **Search**, which stages have written their output, how many **Works** still await your decision, the one step to run next, and the credentials that step waits on. It asks no **Source** and writes no file, so run it whenever you lose your place. An agent reads `doxo status --json` instead: one document, a format version first, with each next step given as the list of words to run it with. `doxo guide` prints the whole workflow of the version you installed, and marks the steps that are a person's.
+`doxo status` reports, for each **Search**, which stages have written their output, how many **Works** still await your decision, how many agent lines still await acceptance, the one step to run next, and the credentials that step waits on. It asks no **Source** and writes no file, so run it whenever you lose your place. An agent reads `doxo status --json` instead: one document, a format version first, with each next step given as the list of words to run it with. `doxo guide` prints the whole workflow of the version you installed, and marks the steps that are a person's.
 
 [Starting a new Search](https://github.com/bautheac/doxo/blob/main/docs/reference.md#starting-a-new-search) walks through the whole sequence and names each file you write by hand.
 
@@ -126,7 +126,7 @@ doxo check
 8. **`doxo inbox <search>`** files the PDFs you downloaded yourself under their paper IDs. Needs nothing.
 9. **`doxo bibliography`** writes one BibTeX file of every included paper. Needs `crossref_mailto`.
 10. **`doxo sync [--overwrite] [--dry-run]`** copies the **Shortlist** into your Zotero library. Needs `zotero_api_key` and `zotero_user_id`; `zotero_api_url` only to reach Altero or another server that speaks the Zotero API.
-11. **`doxo agreement <search>`** reports how far a second screener agrees with the first. Needs nothing.
+11. **`doxo agreement [--agent] <search>`** reports how far a second screener agrees with the first, or with `--agent` how far your agent **Screener** agrees with you. Needs nothing.
 12. **`doxo check`** checks that your committed data and bibliography agree, and prints a coverage line for each source a search skipped for want of its key. It exits 1 on a problem, so CI can run it. Needs nothing.
 
 ## Keep your data safe

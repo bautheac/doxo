@@ -24,13 +24,17 @@ NAME = "search-under-test"
 # The two files a researcher writes, named the way the report names them.
 DECISIONS, SEEDS = "screening_decisions.txt", "seeds-1.txt"
 
+# The agent Screener's own screen: a proposal no stage reads until `doxo screen --accept` takes it up.
+AGENT = "screening-agent.txt"
+
 # A PDF as `doxo inbox` will read it: the marker one starts with and the trailer one ends with. A download cut
 # off before the trailer stays in the inbox, so it is nobody's next step.
 PDF, CUT_OFF = b"%PDF-1.7\nTitle of W0001\n%%EOF\n", b"%PDF-1.7\nstopped mid-page"
 
-# The head of each of the three lines `doxo status` prints under a Search's name.
+# The head of each of the lines `doxo status` prints under a Search's name.
 RUN = "  stages run: "
 UNSCREENED = "  unscreened: "
+UNACCEPTED = "  unaccepted: "
 NEXT = "  next: "
 
 
@@ -807,6 +811,146 @@ class SeveralSearches(unittest.TestCase):
 
         self.assertEqual(code, 0, printed)
         self.assertIn(f"{NAME}:", printed)
+
+
+class AgentDecisionsAwaitingAcceptance(unittest.TestCase):
+    """The lines of the agent **Screener**'s own screen that no screen has taken up (story 71).
+
+    A researcher who lets an agent judge **Works** forgets the draft is sitting there, and nothing else says so:
+    `doxo add` ignores `screening-agent.txt` until it is accepted, and `doxo check` is told in its own code to say
+    nothing about it (bautheac/doxo#178). So the report states the number, on the same reading the stage that
+    takes the draft up uses -- the **Work** rather than the ID, and every screen `doxo add` reads rather than the
+    authoritative file alone.
+    """
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.search = self.review.search(NAME)
+        write(self.search / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "One work",
+                                              "doi": "10.1/one", "arxiv": "2401.00001"}])
+        write(self.search / "works.jsonl", [
+            {"id": "W0001", "title": "One work", "doi": "10.1/one", "arxiv": "2401.00001"},
+            {"id": "W0002", "title": "Two work", "doi": "10.1/two", "arxiv": "2401.00002"}])
+
+    def draft(self, *lines):
+        """Write the agent's screen, the file `doxo screen --accept` reads, holding these lines."""
+        (self.search / AGENT).write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+
+    def decide(self, *lines):
+        """Write the researcher's own screen, the file `doxo add` trusts."""
+        (self.search / DECISIONS).write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+
+    def test_the_draft_awaiting_acceptance_is_counted_by_line(self):
+        self.draft("W0001 inc I1 first pass", "W0002 exc E2 off topic")
+
+        printed = status(self, self.review)
+
+        self.assertIn(UNACCEPTED + "2 lines of screening-agent.txt", printed,
+                      "the report says nothing about a draft nobody has accepted")
+
+    def test_a_search_with_no_draft_says_nothing(self):
+        """No file, no line: the count is left off rather than printed as a zero, as the keys line is.
+
+        Almost every **Search** of almost every **Review** has never had an agent screener, and a line saying so
+        on each of them is noise that teaches the reader to ignore the report.
+        """
+        self.decide("W0001 inc I1")
+
+        printed = status(self, self.review)
+
+        self.assertNotIn(UNACCEPTED, printed)
+
+    def test_a_work_decided_in_a_later_screen_awaits_nothing(self):
+        """Decided is asked of every screen `doxo add` reads, not of `screening_decisions.txt` alone.
+
+        The ticket's wording is narrower than the truth, and the narrower reading is the one that sends a
+        researcher to run a command over a decision the run already made: `add.py` settles the IDs of one **Work**
+        by which decision is strongest, not by which file was written last, so the `exc` below already beats the
+        agent's `inc` wherever it is appended to (bautheac/doxo#178, the class of defect bautheac/doxo#174 spent
+        its review rounds on).
+        """
+        self.decide("W0001 inc I1")
+        (self.search / "screening-rescreen.txt").write_text("W0002 exc E2\n", encoding="utf-8")
+        self.draft("W0002 inc I1 looks relevant")
+
+        printed = status(self, self.review)
+
+        self.assertNotIn(UNACCEPTED, printed, "a Work the rescreen file settled is offered up for acceptance")
+        self.assertIn(NEXT + f"screen 1 works into {self.search / DECISIONS}", printed,
+                      "the step owed is the person's own line for the Work, not a run over the draft")
+
+    def test_a_work_decided_under_its_other_id_awaits_nothing(self):
+        """The same **Work** by any of its IDs: a draft for an alias is the one decision already taken.
+
+        `doxo dedupe` marks a duplicate `merged_into` an earlier **Work**, and a person screening from the
+        **Shortlist** writes whichever ID was in front of them.
+        """
+        write(self.search / "works.jsonl", [
+            {"id": "W0001", "title": "One work", "doi": "10.1/one", "arxiv": "2401.00001"},
+            {"id": "W0002", "title": "The same work again", "doi": "10.1/two", "arxiv": "2401.00002",
+             "merged_into": "W0001"}])
+        self.decide("W0001 exc E2")
+        self.draft("W0002 inc I1 the agent did not notice the duplicate")
+
+        printed = status(self, self.review)
+
+        self.assertNotIn(UNACCEPTED, printed, "an agent line for a Work a person excluded gains a second decision")
+
+    def test_a_work_decided_in_a_round_alone_awaits_nothing_yet_is_still_unscreened(self):
+        """The two counts read different files, on purpose, so they can and do disagree.
+
+        A **Work** judged in `screening-snowball-1.txt` has no line in the authoritative file, so it is still owed
+        one, and its draft is still nothing `doxo add` will read: the draft line drops out, the screening line stays.
+        """
+        self.decide("W0001 inc I1")
+        (self.search / "screening-snowball-1.txt").write_text("W0002 exc E2\n", encoding="utf-8")
+        self.draft("W0002 exc E2 the round agrees")
+
+        printed = status(self, self.review)
+
+        self.assertNotIn(UNACCEPTED, printed, "a draft the round already settled was counted as waiting")
+        self.assertIn(UNSCREENED + "1 work", printed, "the authoritative file alone is what the other line counts")
+
+    def test_the_draft_comes_before_the_hand_screening_and_the_stage_agrees_with_the_number(self):
+        """The step is owed first, and the count is the number `doxo screen --accept` then appends.
+
+        Run for real, not restated: the report and the stage read the same draft through different code, and the
+        two spellings of "awaiting acceptance" have to be the same lines. A `#` line is in neither count, as it is
+        in no screen (bautheac/doxo#178).
+        """
+        self.draft("W0001 inc I1 first pass", "W0002 exc E2 off topic", "# a note the screener left")
+
+        printed = status(self, self.review)
+
+        self.assertIn(UNACCEPTED + "2 lines of screening-agent.txt no screen has a decision for", printed)
+        self.assertIn(NEXT + f"a person accepts 2 agent lines: doxo screen --accept {NAME}", printed,
+                      "the report does not hand the draft over as the researcher's own step")
+
+        said, code = run_doxo(["screen", "--accept", NAME], self.review.root, offline)
+
+        self.assertEqual(code, 0, said)
+        self.assertIn("accepted 2 agent decisions, skipped 0", said,
+                      f"doxo screen --accept disagrees with the {printed!r} report on what was waiting: {said}")
+        again = status(self, self.review)
+        self.assertNotIn(UNACCEPTED, again, "the report still counts lines the run has already taken up")
+        self.assertIn(NEXT + f"write the included ids of {NAME} into", again,
+                      "accepting the draft settled both Works, so the screening step is gone")
+
+    def test_the_report_never_runs_the_acceptance_itself(self):
+        """`doxo status` is a report: it states the draft and stops, and accepting it is what a person then does.
+
+        The line above asks a person to run the command, so the report must not answer its own request: this run
+        goes through `test_status.status`, which diffs every byte of the **Review** before and after.
+        """
+        self.draft("W0001 inc I1 first pass", "W0002 exc E2 off topic")
+        before = tree(self.review.root)
+
+        printed = status(self, self.review)
+
+        self.assertEqual(tree(self.review.root), before, "the report accepted the draft it was only to report")
+        self.assertFalse((self.search / DECISIONS).exists(),
+                         "the authoritative file appeared without a person deciding anything")
+        self.assertIn(NEXT + "a person accepts 2 agent lines:", printed)
 
 
 if __name__ == "__main__":
