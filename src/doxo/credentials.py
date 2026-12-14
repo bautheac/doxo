@@ -262,16 +262,19 @@ def store(name, value):
     holds besides `name` stays line for line, comments and blanks included, and only the line for `name` is
     replaced: a file whose text doxo cannot rewrite without changing another name is refused rather than
     quietly tidied.
+
+    **The invariant:** every path into that file -- making the folder, taking the lock, reading what is there,
+    writing the replacement -- goes through handling that names the file and never a value, and leaves the bytes
+    it found. A new filesystem call in here without it is the bug this sentence exists to prevent, because the
+    promise every stop line in this module makes is exactly that one line, not a traceback.
     """
     path = credentials_file()
     kept = refusal(name, value)
     if kept:
         sys.exit(f"doxo will not store {name}: {kept}, {write_tail(path)}")
     folder = path.parent
-    folder.mkdir(parents=True, exist_ok=True)
-    with _locked(folder):
-        os.chmod(folder, MODE_FOLDER)  # said every time: mkdir's mode is cut by the umask, not doxo's
-        lines = path.read_text().splitlines() if path.exists() else []
+    with guarded(folder), _locked(folder):
+        lines = existing_lines(path)
         if any(TABLE_LINE.match(line) for line in lines):
             sys.exit(f"doxo will not write the credentials file {path}: it holds a table, and doxo reads one "
                      f"flat list of names, {write_tail(path)}")
@@ -341,7 +344,11 @@ def _locked(folder):
     byte-range branch has no test here: this box's CPython has no `os.locking` at all, and the repository has
     no Windows runner, so it is written against the documented call and waits for a platform to prove it.
     """
-    handle = os.open(folder / "credentials.toml.lock", os.O_RDWR | os.O_CREAT, MODE_FILE)
+    try:  # the lock file is a filesystem call like the rest, so its failure is named, not raised
+        handle = os.open(folder / "credentials.toml.lock", os.O_RDWR | os.O_CREAT, MODE_FILE)
+    except OSError as failure:
+        sys.exit(f"doxo cannot open the lock beside the credentials file {folder / 'credentials.toml'}: "
+                 f"{failure.strerror or 'it is not writable'}, {write_tail(folder / 'credentials.toml')}")
     try:
         if LOCK == "flock":
             fcntl.flock(handle, fcntl.LOCK_EX)
@@ -384,6 +391,38 @@ def quoted(value):
     basic string. `_refuse_a_rewrite_that_loses_a_name` parses the line anyway, so that claim is checked and
     not assumed."""
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def existing_lines(path):
+    """The file's own lines, or one line saying doxo cannot use it: never a traceback, never a value.
+
+    A *text* reader rather than `_parsed`, because the writer keeps the comments, the blank lines and the order
+    of the names doxo does not own -- all of which parsing would discard. Same arms as `_parsed`: no file is
+    nothing to keep, a file that cannot be opened and a file that is not text both refuse naming the file.
+    """
+    try:
+        return path.read_text().splitlines() if path.exists() else []
+    except (OSError, UnicodeDecodeError) as failure:
+        reason = failure.strerror if isinstance(failure, OSError) else None
+        sys.exit(f"doxo cannot read the credentials file {path}: {reason or 'it is not text doxo can read'}, "
+                 f"{write_tail(path)}")
+
+
+@contextlib.contextmanager
+def guarded(folder):
+    """Make the config folder, and say it is 0700; or refuse in one line naming what lives in it.
+
+    The folder holds the key file and its lock, so an uncreatable or unchmodable one is the same failure as an
+    unreadable file: doxo declines and leaves nothing half-made.
+    """
+    file = folder / "credentials.toml"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, MODE_FOLDER)  # said every time: mkdir's mode is cut by the umask, not doxo's
+    except OSError as failure:
+        sys.exit(f"doxo cannot use the folder of the credentials file {file}: "
+                 f"{failure.strerror or 'it is not writable'}, {write_tail(file)}")
+    yield
 
 
 def _refuse_a_rewrite_that_loses_a_name(path, text, name, value):

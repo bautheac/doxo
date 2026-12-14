@@ -988,6 +988,65 @@ class StoringAndReportingACredential(unittest.TestCase):
                                                               "altero_api_key": "Kk-22222222"},
                              "the second store dropped a name the first one kept")
 
+    def test_store_refuses_a_file_it_cannot_read_and_leaves_the_bytes(self):
+        """The writer reads the file as text, so the writer needs the same guarded failure as the lookup.
+
+        A file saved in another encoding, or one this run may not open, used to raise straight through `store`:
+        a traceback instead of the one line, and no promise about the bytes. Each case is checked on the file
+        as much as on the line -- a refusal that had truncated the file would still print the right sentence.
+        """
+        broken = b'core_api_key = "\xff\xfe not text"'
+        plain = b'core_api_key = "Kk-11111111"\n'
+        for label, break_the_file, expected in (
+                ("not UTF-8", lambda f: f.write_bytes(broken), broken),
+                ("not readable", lambda f: os.chmod(f, 0o000), plain)):
+            with self.subTest(file=label):
+                with credentials_home('core_api_key = "Kk-11111111"') as file:
+                    break_the_file(file)
+                    with faked(offline):
+                        with self.assertRaises(SystemExit) as refused:
+                            self.module().store("openalex_api_key", "sk-A1b2C3d4E5")
+
+                    os.chmod(file, 0o600)  # so the bytes can be read back, however the file was broken
+                    stopped = str(refused.exception.code)
+                    self.assertIn("credentials.toml", stopped, stopped)
+                    self.assertNotIn("Traceback", stopped)
+                    self.assertNotIn("Kk-11111111", stopped, "the refusal quoted a key from the file")
+                    self.assertEqual(file.read_bytes(), expected, f"{label}: the file was rewritten")
+
+    def test_store_refuses_a_folder_it_cannot_make_and_creates_nothing(self):
+        """Making the folder is a filesystem call like the rest, so it answers with the same one line."""
+        with credentials_home() as file:
+            with faked(offline):
+                with mock.patch.object(pathlib.Path, "mkdir", side_effect=OSError(13, "Permission denied")):
+                    with self.assertRaises(SystemExit) as refused:
+                        self.module().store("openalex_api_key", "sk-A1b2C3d4E5")
+
+            stopped = str(refused.exception.code)
+            self.assertIn("credentials.toml", stopped, stopped)
+            self.assertIn("cannot use the folder", stopped, stopped)
+            self.assertFalse(file.exists(), "a folder doxo cannot make still got a key file")
+
+    def test_store_refuses_a_lock_it_cannot_open_and_writes_nothing(self):
+        """The sidecar lock is a filesystem call too: no write happens without it, and no traceback."""
+        real = os.open
+
+        with credentials_home() as file:
+            def refusing_lock(path, *args, **kw):
+                if str(path).endswith(".lock"):
+                    raise OSError(13, "Permission denied")
+                return real(path, *args, **kw)
+
+            with faked(offline):
+                with mock.patch("os.open", side_effect=refusing_lock):
+                    with self.assertRaises(SystemExit) as refused:
+                        self.module().store("openalex_api_key", "sk-A1b2C3d4E5")
+
+            stopped = str(refused.exception.code)
+            self.assertIn("cannot open the lock", stopped, stopped)
+            self.assertIn("credentials.toml", stopped)
+            self.assertFalse(file.exists(), "a store that could not take the lock wrote anyway")
+
     def test_without_an_interprocess_lock_the_store_refuses_rather_than_risk_a_lost_key(self):
         """No `fcntl`, no write. The re-read check narrows the read-to-replace window and does not close it.
 
