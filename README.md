@@ -45,7 +45,7 @@ uv tool install doxo
 doxo init
 ```
 
-`doxo init` writes `doxo.toml` with the defaults `doxo guide` shows, naming the library collection after the folder, and creates the `research` folder that holds your **Searches**, so nothing has to be configured by hand. Where `doxo.toml` already exists it changes nothing and says so: you or your agent can run it without checking first.
+`doxo init` writes `doxo.toml` with the defaults `doxo guide` shows, naming the library collection after the folder, and creates the `research` folder that holds your **Searches**, so nothing has to be configured by hand. It adds one line to `AGENTS.md` and to `CLAUDE.md` telling an agent to run `doxo guide` before it runs a stage, creating either file if it is missing and never adding the line twice. Where `doxo.toml` already exists it leaves that file alone and says so, and points the agent files at the guide all the same: you or your agent can run it without checking first.
 
 `pipx install doxo` or `pip install doxo` work too.
 
