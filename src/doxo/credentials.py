@@ -401,7 +401,10 @@ def existing_lines(path):
     nothing to keep, a file that cannot be opened and a file that is not text both refuse naming the file.
     """
     try:
-        return path.read_text().splitlines() if path.exists() else []
+        # utf-8, named: the reader of this file is `tomllib`, which demands utf-8, so the writer may not
+        # follow the process's locale -- under an ASCII locale a valid file would read as broken, and a
+        # non-ASCII value would be written in whatever the locale offers and then fail the next lookup.
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     except (OSError, UnicodeDecodeError) as failure:
         reason = failure.strerror if isinstance(failure, OSError) else None
         sys.exit(f"doxo cannot read the credentials file {path}: {reason or 'it is not text doxo can read'}, "
@@ -460,7 +463,7 @@ def _write_0600(path, text):
     try:
         handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, MODE_FILE)
         made = True
-        with os.fdopen(handle, "w") as opened:
+        with os.fdopen(handle, "w", encoding="utf-8") as opened:
             opened.write(text)
         os.chmod(part, MODE_FILE)
         os.replace(part, path)
@@ -468,5 +471,10 @@ def _write_0600(path, text):
         sys.exit(f"doxo could not write the credentials file {path}: "
                  f"{failure.strerror or 'the write failed'}, {write_tail(path)}")
     finally:
-        if made and part.exists():  # a part this run never opened belongs to whoever made it, and stays
-            part.unlink()
+        # A part this run never opened belongs to whoever made it, and stays. Clearing it cannot fail the
+        # run a second time: the file is already where it is, and a stray part says so in the folder.
+        if made and part.exists():
+            try:
+                part.unlink()
+            except OSError:
+                pass

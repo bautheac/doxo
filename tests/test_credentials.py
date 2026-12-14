@@ -797,7 +797,7 @@ class StoringAndReportingACredential(unittest.TestCase):
                                 self.module().store(name, value)
                             except SystemExit as refused:
                                 stopped = str(refused.code) or said.getvalue()
-            held = file.read_text() if file.exists() else None
+            held = file.read_text(encoding="utf-8") if file.exists() else None
             # The lock sidecar a write leaves beside the file is not a part of the write: what is checked is
             # that no half-written file stayed behind, and that nothing a refusal was not supposed to make did.
             names = sorted(other.name for other in file.parent.iterdir()
@@ -950,6 +950,42 @@ class StoringAndReportingACredential(unittest.TestCase):
                 with faked(offline):
                     self.assertEqual(self.module().credential("core_api_key"), good, "it did not read back")
 
+    def test_the_store_writes_utf_8_as_the_lookup_reads_it(self):
+        """utf-8 is named on both text streams, because `tomllib` reads the file as utf-8.
+
+        A writer that followed the process's locale would, under an ASCII one, call a valid file unreadable, or
+        write bytes the next lookup could not parse: one file, two encodings, and no error worth the name. A
+        non-ASCII comment is the smallest case that shows it, because nothing about a key has to be exotic.
+        """
+        comment = "# la cl\u00e9 de la machine de travail"
+
+        held, _, _, stopped = self.stored("core_api_key", "Kk-12345678", comment)
+        self.assertIsNone(stopped, held)
+        self.assertIn(comment, held, "the non-ASCII comment did not survive the rewrite")
+
+        # The locale is not what decides this: both text streams must name utf-8, however the process is
+        # configured. A box in UTF-8 mode would pass a behaviour-only test whatever the code did, so the two
+        # calls are wrapped to demand the keyword -- the invariant, asserted rather than assumed.
+        real_read, real_fdopen = pathlib.Path.read_text, os.fdopen
+
+        def strict_read(self_path, *args, **kw):
+            assert kw.get("encoding") == "utf-8", "path.read_text() would follow the process's locale"
+            return real_read(self_path, *args, **kw)
+
+        def strict_fdopen(handle, mode="r", *args, **kw):
+            assert kw.get("encoding") == "utf-8", "os.fdopen() would follow the process's locale"
+            return real_fdopen(handle, mode, *args, **kw)
+
+        with mock.patch.object(pathlib.Path, "read_text", strict_read), mock.patch("os.fdopen", strict_fdopen):
+            held, _, _, stopped = self.stored("altero_api_key", "Kk-98765432", held.rstrip("\n"))
+        self.assertIsNone(stopped, held)
+        self.assertIn(comment, held, "the second store dropped the comment")
+        with credentials_home(held.rstrip("\n")):
+            with unset("core_api_key"):
+                with faked(offline):
+                    self.assertEqual(self.module().credential("core_api_key"), "Kk-12345678",
+                                     "the file the store wrote is not the file the lookup reads")
+
     def test_the_platform_wait_the_store_uses_is_the_one_it_claims(self):
         """`LOCK` is the whole answer to "can two writers wait for each other here", so say what it is.
 
@@ -1095,7 +1131,7 @@ class StoringAndReportingACredential(unittest.TestCase):
                 ("a space in it", "core_api_key", f"sk-A1b2C3 {SECRET}", "one word"),
                 ("no address", "crossref_mailto", "nobody-at-all", "address"),
                 ("no link", "altero_api_url", "library.example", "link"),
-                ("too short", "openalex_api_key", "sk", "short"),
+                ("too short", "openalex_api_key", "sk9", "short"),
                 ("the trial key", "serpapi_key", "demo", "watermark"),
                 ("a control character", "openalex_api_key", f"sk-A1b2C3\x1b{SECRET}", "control character"),
                 ("a link for a key", "openalex_api_key", "https://example.org/k", "colon"),
