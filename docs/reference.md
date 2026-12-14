@@ -37,7 +37,7 @@ doxo reads the config and checks `format` before any stage opens a data file or 
 
 ## Stages in detail
 
-The stages run in this order, and `doxo --help` lists them the same way. `doxo <stage> --help` gives that stage's arguments and what it writes. A stage that works on one **Search** takes its folder name, such as `search-2026-12-10`, never a path: a name doxo has no folder for stops the run and lists the **Searches** the **Review** holds. Each line ends with the environment variables that stage asks with, and the environment is the only place doxo reads credentials from. The commands `doxo --help` lists under `setup commands` are not stages, so they take no row below: `doxo guide` prints this whole workflow for the version that is installed, and asks nothing and writes nothing.
+The stages run in this order, and `doxo --help` lists them the same way. `doxo <stage> --help` gives that stage's arguments and what it writes. A stage that works on one **Search** takes its folder name, such as `search-2026-12-10`, never a path: a name doxo has no folder for stops the run and lists the **Searches** the **Review** holds. Each line ends with the credentials that stage asks with, and [Credentials](#credentials) says the two places doxo reads them from. The commands `doxo --help` lists under `setup commands` are not stages, so they take no row below: `doxo guide` prints this whole workflow for the version that is installed, and asks nothing and writes nothing, and `doxo keys` reports which credentials are set and writes one.
 
 1. **`doxo search <search> [source:query]`** the seed search, across OpenAlex, Semantic Scholar, CORE and arXiv, writing `<search>/records.jsonl` and `<search>/hits.tsv`. Asks with `openalex_api_key` and `core_api_key`, and with `semantic_scholar_api_key` where it is set.
 2. **`doxo dedupe [--retry-not-held] <search>`** turns the **Records** into **Works** by DOI, arXiv ID and normalised title, writing `<search>/works.jsonl`. It asks arXiv, which needs nothing, and Semantic Scholar only to find the DOI or arXiv ID a new **Work** lacks (see [Data traps](#data-traps)), with `semantic_scholar_api_key` where it is set. `--retry-not-held` asks Semantic Scholar again for the keys it did not hold; the answers are kept in `<search>/lookups.jsonl`.
@@ -56,11 +56,20 @@ The stages run in this order, and `doxo --help` lists them the same way. `doxo <
 
 ## Credentials
 
-doxo reads every key from an environment variable, under the names the stage list above gives. Not a field of `doxo.toml`, not a key file, not a word on the command line. Where you keep them is your own business: set them in your shell, in your secret store, or in CI secrets, and the run inherits them.
+doxo looks each credential up in two places, in this order ([ADR 0007](adr/0007-credentials-can-come-from-a-per-user-file.md)):
+
+1. **Your environment**, under the names the stage list above gives. Set them in your shell, in your secret store, or in CI, and the run inherits them. Where you keep them is your own business: doxo names no tool that stores a key.
+2. **Your own credentials file**, for a name the environment does not hold: `credentials.toml` in a `doxo` folder under `$XDG_CONFIG_HOME`, or under `~/.config` when that is unset. It is flat TOML, one `name = "value"` line each, and doxo makes it readable by you alone (0600, in a 0700 folder).
+
+The file is outside every project on purpose: there is no path from inside a **Review** to it, so `git add` cannot commit a key, and a project you share carries none. `doxo.toml` stays the place for what is safe to commit.
+
+`doxo keys list` reports every credential and where it comes from, `doxo keys where <name>` answers for one, `doxo keys set <name> <value>` writes one into that file, and `doxo keys --check` prints the names nothing sets and exits 1 if there are any. The value is an argument: doxo never asks for one on stdin, so it stays out of a terminal's history and out of a log. Nothing doxo prints is ever a value -- a name, and where it comes from, only.
+
+An environment variable wins over the file even when it is empty, because an empty variable is what your shell said, and a launcher must not be overridden by a file it never set. A blank value *in the file* means the opposite: a hand-edited line left empty is a placeholder, so the name counts as unset and a stage stops for it. `doxo keys list` tells the two apart, and `doxo keys set` refuses to store a blank.
 
 The names are lower-case, one per service, and [docs/protocol.md](protocol.md) says what each service needs and where to get a key: `openalex_api_key`, `semantic_scholar_api_key`, `core_api_key`, `unpaywall_email`, `crossref_mailto`, `serpapi_key`, `altero_api_url`, `altero_api_key`, `altero_user_id`.
 
-A stage missing a variable it needs stops before it opens a data file or asks a source anything. Its one line names every missing variable, so one run tells you everything to set. doxo never prints a key value, and writes none into a data file, so its output is safe to paste into a log or a review.
+A stage missing a credential it needs stops before it opens a data file or asks a source anything. Its one line names every one it lacks and says how to set it -- `doxo keys set <name> <value>`, or the environment variable -- so a single run tells you everything to set. A credentials file that is not valid TOML, or that holds one of these names as something other than text, stops the run with one line naming the file; no key is taken from it, and your files are not written. doxo never prints a key value, and writes none into a data file, so its output is safe to paste into a log or a review.
 
 Shadow libraries are never a source. A paywalled PDF comes from your own library login, downloaded by hand into `<search>/fulltext/inbox/` for `doxo inbox`.
 

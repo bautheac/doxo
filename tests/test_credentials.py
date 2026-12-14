@@ -1,28 +1,47 @@
 """Credentials: name the variable, never a store.
 
-doxo asks its sources with environment variables and nothing else: not a field of doxo.toml, not a key
-file, not a word on the command line. Three rules follow, and all three are proved through the command
+doxo asks its sources with credentials it finds in two places: the environment first, then one file of the
+researcher's own, outside every project (bautheac/doxo#158, ADR 0007). Not a field of doxo.toml, which is
+committed with the search, and not a word on the command line. Four rules, each proved through the command
 with the network faked, on a throwaway **Review**.
 
-A stage missing a variable it needs stops before it opens or asks anything, and names it: so a key
-never set costs one line rather than half a run and a traceback. No run ever prints or writes a value:
-the fake values are distinct strings, and none of them may appear anywhere a researcher would paste a
-log. And every subcommand's --help says which variables that stage asks with, and nothing about where
-they came from: no store, no path, no tool.
+A stage missing a credential it needs stops before it opens or asks anything, and names it and says where to
+set it: so a key never set costs one line rather than half a run and a traceback. No run ever prints or
+writes a value: the fake values are distinct strings, and none of them may appear anywhere a researcher would
+paste a log. Every subcommand's --help says which credentials that stage asks with, and nothing about where
+they came from: no store, no tool. The file is read only for a name the environment does not hold, and an
+empty value written in the file is a placeholder rather than a credential while an empty one in the
+environment is a value -- said apart, so neither is silently ignored. And nothing a test runs reaches the
+config folder this machine really uses: `faked` points XDG_CONFIG_HOME at a throwaway one.
 
 The stages that ask with a key are the eight that reach a source. dedupe asks arXiv, and Semantic Scholar with a key only where set, and inbox,
 agreement and check ask nothing, so they declare none and their help must name none. Each stage names
 its variables in ASKS_WITH, read here out of the file rather than by importing it, and what it declares
 is checked against what its code actually reads: a preflight cannot quietly fall behind a new lookup.
 """
-import ast, contextlib, os, pathlib, re, unittest
+import ast, contextlib, os, pathlib, re, tempfile, unittest
+from unittest import mock
 
-from fake_network import ENV, Response, offline, run_doxo, throwaway_review, work, write
+from fake_network import (ENV, Response, assert_stopped, credentials_home, offline, run_doxo,
+                          throwaway_review, work, write)
 
 SEARCH = "search-2026-12-10"
 EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+# A value to plant in a credentials file, distinct from every ENV value, so a leak out of the file is as
+# visible to a test as a leak out of the environment already is.
+SECRET = "SECRET-not-really-a-key-4711"
+DIGITS = "471147114711"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PKG = ROOT / "src" / "doxo"
+
+
+def home_config(home, line):
+    """A stand-in home folder holding `~/.config/doxo/credentials.toml` with that line, and the file's path."""
+    folder = pathlib.Path(home) / ".config" / "doxo"
+    folder.mkdir(parents=True)
+    path = folder / "credentials.toml"
+    path.write_text(line + "\n")
+    return path
 
 
 def assigned(constant, source):
@@ -411,12 +430,22 @@ class OneLookupReadsEveryCredential(unittest.TestCase):
 class DeclarationsMatchTheCode(unittest.TestCase):
     """What a stage declares is what its code can read, so its preflight can never be one name short."""
 
-    def test_a_variable_read_outright_is_one_the_stage_declares(self):
+    def test_a_variable_a_stage_declares_is_one_its_code_can_read(self):
+        """The declaration is not a wish: a name none of the stage's code can reach is refused.
+
+        The other direction -- a name the code reads is one the stage declares -- is carried by
+        `test_a_credential_the_stage_itself_looks_up_is_one_it_declares` below for a stage's own file, and by
+        `OneLookupReadsEveryCredential` above for the shared one: a stage reads a credential only by naming it
+        in a lookup, since no module but the credentials one may read the environment at all. What this test
+        used to add, an outright `os.environ[...]` read that skipped the preflight, is out of reach by that
+        gate -- nothing in the package spells one since bautheac/doxo#156 moved every stage onto the lookup --
+        so its first assertion could no longer fail, and it has gone rather than sit there looking like
+        coverage.
+        """
         for stage, module in STAGES:
             with self.subTest(stage=stage):
                 hard, optional = read_names(reachable(module))
                 declared = set(asks_with(module))
-                self.assertTrue(hard <= declared, f"doxo {stage} reads {sorted(hard - declared)} with no preflight")
                 self.assertTrue(declared <= hard | optional,
                                 f"doxo {stage} declares {sorted(declared - hard - optional)} it never reads")
 
@@ -438,6 +467,166 @@ class DeclarationsMatchTheCode(unittest.TestCase):
                 unknown = used - set(ENV)
                 self.assertEqual(unknown, set(), f"doxo {stage} uses a name doxo has never heard: {sorted(unknown)}")
 
+
+class ACredentialFileIsTheSecondPlace(unittest.TestCase):
+    """A credential is read from the researcher's own file when the environment does not hold it.
+
+    doxo looks a name up in the environment first, then in `credentials.toml` under the config folder
+    XDG_CONFIG_HOME names (bautheac/doxo#158, ADR 0007). Every run points that folder at a throwaway one, so
+    the config this machine really uses is read by nothing and written by nothing.
+
+    `search` asks OpenAlex with openalex_api_key as an `api_key` parameter and CORE with core_api_key as a
+    bearer token, so which value doxo used is read back off the ask rather than off anything it prints.
+    """
+
+    def setUp(self):
+        self.review = throwaway_review(self, SEARCH)
+
+    def answers(self, asked):
+        """A serve that records each request and answers it with nothing, so a run goes on to the end."""
+        def serve(request):
+            asked.append(request)
+            if "arxiv" in request.url:
+                return Response(EMPTY_FEED)
+            return Response({"results": [], "meta": {"count": 0}, "total": 0, "data": [], "totalHits": 0})
+        return serve
+
+    def searched(self, *lines, without=(), holds=None, home=None, asked=None, xdg=True):
+        """Run `doxo search` against a credentials file of `lines`, standing in HOME where one is given.
+
+        A name in `without` is set nowhere at all, so the file is the only place it can come from; `holds`
+        goes into the overlay rather than the shell, because the faked world is what a run reads. `xdg=False`
+        leaves the config variable empty, which is the unset case: doxo then reads the file under HOME.
+        """
+        seen = asked if asked is not None else []
+
+        with credentials_home(*lines, xdg=xdg):
+            with unset(*without):
+                with mock.patch.dict(ENV, holds or {}):
+                    with mock.patch.dict(os.environ, {"HOME": home} if home else {}):
+                        return run_doxo(["search", SEARCH], self.review.root, self.answers(seen))
+
+    def sent(self, asked, name):
+        """The `api_key` parameter of the ask that went to OpenAlex, or None where there was none."""
+        return next((r.params.get("api_key") for r in asked if "openalex" in r.url), None)
+
+    def test_a_value_from_the_file_is_the_one_sent(self):
+        asked = []
+        run = self.searched('openalex_api_key = "key-from-the-file"',
+                            'core_api_key = "core-from-the-file"',
+                            without=("openalex_api_key", "core_api_key"), asked=asked)
+
+        self.assertEqual(run.code, 0, run.printed)
+        self.assertEqual(self.sent(asked, "openalex"), "key-from-the-file")
+        bearer = next(({k.lower(): v for k, v in r.headers.items()}.get("authorization")
+                       for r in asked if "core" in r.url), None)
+        self.assertEqual(bearer, "Bearer core-from-the-file")
+
+    def test_the_environment_wins_over_the_file(self):
+        """Both places hold the name: the environment's value is what goes out, and the file is not read
+        for it -- which is what a researcher's launcher and CI depend on (ADR 0007)."""
+        asked = []
+        run = self.searched('openalex_api_key = "key-from-the-file"', asked=asked)
+
+        self.assertEqual(run.code, 0, run.printed)
+        self.assertEqual(self.sent(asked, "openalex"), ENV["openalex_api_key"])
+
+    def test_an_empty_environment_value_is_still_the_environments(self):
+        """Set-but-empty in the environment means set to nothing: the file is not reached for it.
+
+        That is what a shell that exports a name and forgets the value has always meant, and adding a second
+        source does not change it. The other empty -- a blank value in the file -- is the test after this one
+        and the opposite answer, on purpose: a file is edited by hand, and a blank line means "to fill in".
+        """
+        asked = []
+        run = self.searched('openalex_api_key = "key-from-the-file"', holds={"openalex_api_key": ""},
+                            asked=asked)
+
+        self.assertEqual(run.code, 0, f"an empty variable stopped a run it used to let through: {run.printed}")
+        self.assertIn("openalex", "".join(r.url for r in asked), "the stage skipped OpenAlex altogether")
+        self.assertNotEqual(self.sent(asked, "openalex"), "key-from-the-file",
+                            "the file's value was sent beside an environment that already holds the name")
+
+    def test_an_empty_value_in_the_file_leaves_the_name_unset(self):
+        """A blank line in the file is a placeholder, so the stage stops and names what to set."""
+        asked = []
+        run = self.searched('openalex_api_key = ""', 'core_api_key = "core-from-the-file"',
+                            without=("openalex_api_key",), asked=asked)
+
+        self.assertEqual(run.code, 1, run.printed)
+        self.assertIn("openalex_api_key", run.printed)
+        self.assertIn("environment", run.printed, "the line says the other place it could be set")
+        self.assertIn("doxo keys set openalex_api_key", run.printed, "the line does not name the fix")
+        self.assertEqual(run.printed.count("\n"), 1, f"a stop is one line, not a traceback: {run.printed!r}")
+        self.assertEqual(asked, [], "the stage asked a source on a credential the file left blank")
+
+    def test_no_credentials_file_means_not_set_and_is_not_an_error(self):
+        """The folder is there and the file is not: the run stops for the key it lacks, not for the file."""
+        run = self.searched(without=("openalex_api_key", "core_api_key"))
+
+        self.assertEqual(run.code, 1, run.printed)
+        self.assertIn("openalex_api_key", run.printed)
+        self.assertNotIn("TOML", run.printed, "a file that is simply not there is not an unreadable file")
+
+    def test_a_file_that_is_not_toml_stops_the_run_and_keeps_its_values(self):
+        self.unreadable_file(f"openalex_api_key = {SECRET}", SECRET, "not TOML")
+
+    def test_a_name_held_as_a_number_stops_the_run_naming_the_file(self):
+        """doxo would send `471147114711` where a key belongs, so it stops instead -- and does not print it."""
+        self.unreadable_file(f"openalex_api_key = {DIGITS}", DIGITS, "other than text")
+
+    def unreadable_file(self, line, planted, *named):
+        """One search run against a file holding `line`, which doxo cannot use: one line naming the file.
+
+        `assert_stopped` is the shape a stopped run leaves -- exit 1, that file as it was, one line naming it
+        and saying nothing was written, and no key printed -- with the file's own text planted as one of the
+        overlay's values, so the loop it was written for holds the file to that rule too. The run must also
+        ask no source and write nothing into the **Review** with a credential it could not read.
+        """
+        asked = []
+        with mock.patch.dict(ENV, {"planted-in-the-file": planted}):
+            with credentials_home(line) as file:
+                with unset("openalex_api_key", "core_api_key"):
+                    before = tree(self.review.root)
+
+                    assert_stopped(self, ["search", SEARCH], self.review.root, file, refused(asked), *named)
+
+                    self.assertEqual(tree(self.review.root), before, "doxo wrote with an unreadable file")
+                    run = run_doxo(["search", SEARCH], self.review.root, refused([]))
+                    self.assertEqual(run.printed.count("\n"), 1, f"one line, not a traceback: {run.printed!r}")
+                    self.assertEqual(asked, [], "a source was asked on a file doxo cannot read")
+
+    def test_xdg_points_at_the_file_and_home_is_neither_read_nor_written(self):
+        """The file doxo reads is the one XDG_CONFIG_HOME names, not the one sitting in the home folder.
+
+        Nothing else in this suite isolates HOME, so it is stood in for here as well: the stand-in holds a
+        file of its own, and is checked to have kept its exact bytes, so a run that reached it -- or wrote to
+        it -- could not pass unnoticed.
+        """
+        line = 'openalex_api_key = "key-from-the-home-folder"'
+
+        with tempfile.TemporaryDirectory() as home:
+            kept = home_config(home, line)
+            run = self.searched(without=("openalex_api_key", "core_api_key"), home=home)
+
+            self.assertEqual(run.code, 1, run.printed)
+            self.assertIn("openalex_api_key", run.printed, "the stop was not for the name it should be")
+            self.assertNotIn("key-from-the-home-folder", run.printed, "the home folder's file was read out")
+            self.assertEqual(kept.read_text(), line + "\n", "doxo touched the home folder's file")
+
+    def test_with_xdg_unset_the_file_is_found_under_home(self):
+        """`~/.config/doxo/credentials.toml` is the default, so a researcher with no XDG_CONFIG_HOME still has
+        a file doxo reads. HOME is stood in for, because the machine's own is never opened."""
+        line = 'openalex_api_key = "key-from-the-home-folder"'
+        asked = []
+
+        with tempfile.TemporaryDirectory() as home:
+            home_config(home, line + "\ncore_api_key = \"core-from-the-home-folder\"")
+            run = self.searched(without=("openalex_api_key", "core_api_key"), home=home, asked=asked,
+                                xdg=False)
+
+            self.assertEqual(run.code, 0, run.printed)
+            self.assertEqual(self.sent(asked, "openalex"), "key-from-the-home-folder")
 
 if __name__ == "__main__":
     unittest.main()
