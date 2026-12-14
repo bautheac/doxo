@@ -17,6 +17,7 @@ import shutil
 import stat
 import tomllib
 import unittest
+from unittest import mock
 
 from fake_network import ENV, assert_stopped, credentials_home, offline, run_doxo
 
@@ -26,6 +27,18 @@ KEY = "Kk-12345678"
 OLD = "Kk-11111111"
 KEPT = "Ss-87654321"
 NEWER = "Kk-55555555"
+
+
+class Terminal:
+    """A standard input that says it is a terminal, so `read_line` takes its no-echo arm.
+
+    `run_doxo` installs whatever it is handed, because a stand-in stream is the only terminal a test suite
+    running with its output redirected can have; `getpass` is patched over beside it, since the real one opens
+    `/dev/tty`, which this process has no claim on.
+    """
+
+    def isatty(self):
+        return True
 
 
 def assert_no_value(case, printed):
@@ -149,17 +162,72 @@ class StoringAKey(unittest.TestCase):
             self.assertEqual(held.count("serpapi_key"), 1, "the run duplicated a name it was not asked about")
             self.assertEqual(held.count("core_api_key"), 1, "the old value is still in the file too")
 
-    def test_a_value_on_the_command_line_is_no_way_to_set_a_key(self):
-        """The story is the point: the value comes in on stdin, so there is no word for it to take.
+    def test_a_value_on_the_command_line_is_refused_without_being_repeated(self):
+        """The story is the point, and so is the way the refusal says it: no word of what was typed back.
 
-        A run that gave the key as another argument is refused and writes nothing, so a key cannot reach the
-        file by a route that also puts it in a shell history and in an agent's transcript.
+        A key given as an argument is the mistake an older command tempts, or a line copied out of a log. The
+        run turns it away and writes nothing -- and the line that turns it away is written here rather than by
+        argparse, because argparse answers an unexpected word by printing it, which would put the key in the
+        terminal, the shell log and the transcript: the exact exposure the command exists to close.
+        """
+        for label, words in (("after the name", ["keys", "set", "core_api_key", KEY]),
+                             ("as an option", ["keys", "set", "core_api_key", f"--value={KEY}"])):
+            with self.subTest(given=label):
+                with credentials_home() as file:
+                    printed, code = run_doxo(words, serve=offline, stdin=f"{OLD}\n")
+
+                    self.assertEqual(code, 2, printed)
+                    self.assertNotIn("unrecognized", printed, "argparse echoed the word it refused")
+                    assert_no_value(self, printed)
+                    self.assertFalse(file.exists(), "the command took a value off the command line")
+
+    def test_a_terminal_that_hands_over_no_line_refuses_rather_than_crashing(self):
+        """`getpass` raises where a pipe returns nothing, and the answer is the same one line.
+
+        The suite's stdin is a stand-in that is never a terminal, so this is the only thing standing between a
+        researcher's Ctrl-D and a traceback: a stream that says `isatty`, and the terminal read failing the way
+        the real one does. Delete the guard and this is the test that says so.
+        """
+        with credentials_home(f'serpapi_key = "{KEPT}"') as file:
+            with mock.patch("getpass.getpass", side_effect=EOFError):
+                printed, code = run_doxo(["keys", "set", "core_api_key"], serve=offline, stdin=Terminal())
+
+            self.assertEqual(code, 1, printed)
+            self.assertNotIn("Traceback", printed)
+            self.assertEqual(printed.count("\n"), 1, f"a stop is one line: {printed!r}")
+            self.assertIn("empty value", printed, printed)
+            assert_no_value(self, printed)
+            self.assertEqual(file.read_text(), f'serpapi_key = "{KEPT}"\n', "the refusal wrote")
+
+    def test_the_line_typed_at_a_terminal_is_the_value_that_lands(self):
+        """The no-echo read is the arm a researcher at a keyboard uses, so it stores what it returns.
+
+        It is also the only way the suite can reach `read_line`'s terminal branch at all: without this, the
+        branch could be deleted and every test here would stay green.
         """
         with credentials_home() as file:
-            printed, code = run_doxo(["keys", "set", "core_api_key", KEY], serve=offline, stdin=f"{KEY}\n")
+            with mock.patch("getpass.getpass", return_value=KEY):
+                printed, code = run_doxo(["keys", "set", "core_api_key"], serve=offline, stdin=Terminal())
 
-            self.assertEqual(code, 2, printed)
-            self.assertFalse(file.exists(), "the command took a value off the command line")
+            self.assertEqual(code, 0, printed)
+            self.assertEqual(tomllib.loads(file.read_text()), {"core_api_key": KEY})
+            assert_no_value(self, printed)
+
+    def test_a_shut_standard_input_refuses_in_one_line_too(self):
+        """The command run with `<&-`: there is no stream, and that is not a crash.
+
+        Nothing to read is the third way to give doxo no key, and it ends where an empty pipe ends -- one line
+        naming the file it spared, and nothing written.
+        """
+        with credentials_home() as file:
+            printed, code = run_doxo(["keys", "set", "core_api_key"], serve=offline, stdin=None)
+
+            self.assertEqual(code, 1, printed)
+            self.assertNotIn("Traceback", printed, printed)
+            self.assertEqual(printed.count("\n"), 1, printed)
+            assert_no_value(self, printed)
+            self.assertFalse(file.exists(), "a shut descriptor wrote a file")
+
 
     def test_the_run_prints_one_line_naming_the_name_and_never_the_value(self):
         """What a researcher keeps of a stored key is one line, and it says which name went in.

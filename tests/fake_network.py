@@ -250,7 +250,7 @@ def chdir(path):
 HELP_SIZE = {"COLUMNS": "80", "LINES": "24"}
 
 
-def run_doxo(argv, cwd=None, serve=offline, stdin=None):
+def run_doxo(argv, cwd=None, serve=offline, stdin=""):
     """Run the `doxo` command in this process, and return what it printed and its exit code.
 
     argv is the words after the command name; cwd is the folder the researcher runs from, inside
@@ -259,12 +259,13 @@ def run_doxo(argv, cwd=None, serve=offline, stdin=None):
     answer for fails the test. The help comes back at HELP_SIZE, so it does not depend on the width
     of the shell that ran the suite; the variables go back as they were with the rest of the fake.
 
-    `stdin` is the text the researcher gives the command -- one line for the command that reads a
-    credential (bautheac/doxo#159). Whatever it is, the run gets its own input rather than this
-    machine's: a run with none sees an empty one, so a test can never wait on the terminal that
-    launched the suite, and a text that ends in a newline reaches the command as one line.
+    `stdin` is what the researcher gives the command: a string is the text (one line, for the command that
+    reads a credential -- bautheac/doxo#159), anything else is installed as the stream itself, and the default
+    is an empty input. Every run gets its own standard input rather than this machine's, so a test can never
+    wait on the terminal that launched the suite, `stdin=None` is a shut descriptor rather than an empty one,
+    and an object of the test's making can answer `isatty` when a run has to be proved on a terminal.
     """
-    incoming = io.StringIO(stdin or "")
+    incoming = io.StringIO(stdin) if isinstance(stdin, str) else stdin
     with faked(serve, stderr=True) as printed, mock.patch.dict(os.environ, HELP_SIZE), \
             mock.patch.object(sys, "stdin", incoming):
         code = 0
@@ -282,7 +283,7 @@ def run_doxo(argv, cwd=None, serve=offline, stdin=None):
     return Run(printed.getvalue(), code)
 
 
-def assert_stopped(case, argv, cwd, path, serve, *named, stdin=None):
+def assert_stopped(case, argv, cwd, path, serve, *named, stdin=""):
     """Prove that a run stopped: exit 1, that file as it was, one line saying why, and no key printed.
 
     The shape every stage's "a request that survives retries writes nothing" test needs. Six of them had
