@@ -2,10 +2,12 @@
 
 The table is the one place a researcher sees every service doxo contacts before signing up for a key, so
 each cell is a fact the code can disagree with: which variable a stage reads, whether it stops without it or
-only sends it when it happens to be set, and which stages ask that service at all. `tests/test_docs.py`
-binds the per-stage lines to each stage's own help; nothing there checks a table read the other way round,
-per service, and a credential the code never reads is invisible to it. The same goes for the credential list
-in `docs/protocol.md`, which once promised an OpenCitations token and an SSRN email no stage ever asked for.
+only sends it when it happens to be set, and which stages ask that service at all. A stage that skips a
+**Source** over a missing key instead of stopping names those variables in `SKIPS_WITHOUT`, and the Required?
+cell has to agree with it. `tests/test_docs.py` binds the per-stage lines to each stage's own help; nothing
+there checks a table read the other way round, per service, and a credential the code never reads is
+invisible to it. The same goes for the credential list in `docs/protocol.md`, which once promised an
+OpenCitations token and an SSRN email no stage ever asked for.
 """
 import ast, pathlib, re, unittest
 
@@ -54,13 +56,29 @@ def help_credentials(stage):
     return {name for name in ENV if name in printed}
 
 
-def stops_without(module):
-    """The variables a stage stops without: its `ASKS_WITH`, read out of the file so the stage is not
-    imported, which is what `tests/test_credentials.py` does for the same reason."""
-    for node in ast.parse((PACKAGE / f"{module}.py").read_text()).body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "ASKS_WITH" for t in node.targets):
-            return set(ast.literal_eval(node.value))
+def names_of(tree, constant):
+    """The credential names a module-level constant holds, as a set, or none where it has no line.
+
+    A tuple is read as its names and a dict as its values, which is how `ASKS_WITH` and `SKIPS_WITHOUT`
+    each spell them.
+    """
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == constant for t in node.targets):
+            value = ast.literal_eval(node.value)
+            return set(value.values() if isinstance(value, dict) else value)
     return set()
+
+
+def stops_without(module):
+    """The variables a stage stops without: what it asks with, less what it skips a Source over.
+
+    Both are read out of the file so the stage is not imported, which is what `tests/test_credentials.py`
+    does for the same reason. `ASKS_WITH` is every variable a stage asks its sources with; `SKIPS_WITHOUT`
+    names the ones it gives up a Source over instead of stopping, which today is `doxo search` alone. A
+    stage with no `SKIPS_WITHOUT` stops for everything it asks with, exactly as before.
+    """
+    tree = ast.parse((PACKAGE / f"{module}.py").read_text())
+    return names_of(tree, "ASKS_WITH") - names_of(tree, "SKIPS_WITHOUT")
 
 
 class SourcesTable(unittest.TestCase):

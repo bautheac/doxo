@@ -174,7 +174,12 @@ def nothing_found(asked):
 
 
 class MissingVariableStops(unittest.TestCase):
-    """With one required variable unset, the stage stops before any ask, names it, writes nothing."""
+    """With one required variable unset, the stage stops before any ask, names it, writes nothing.
+
+    `doxo search` no longer stops for a key it asks only one Source with: it skips that Source and runs the
+    rest, which is what tests/test_search_skips.py proves. Its rerun of a single Source still stops here,
+    because a keyless Source is all that run had to ask.
+    """
 
     def setUp(self):
         """The stage takes a Search name, so it needs a Review to name a Search in."""
@@ -216,11 +221,6 @@ class MissingVariableStops(unittest.TestCase):
                     self.assertNotIn(value, run.printed, f"a value reached the output of doxo {argv[0]}")
                 for store in STORES:
                     self.assertNotIn(store, run.printed.lower(), f"doxo {argv[0]} named where keys live")
-
-    def test_search_stops_for_the_openalex_and_core_keys(self):
-        # search asks OpenAlex and CORE with these. Semantic Scholar is asked with its key only when
-        # one is set, so a run goes on without it: see test_it_goes_on_without_a_semantic_scholar_key.
-        self.stops(["search", SEARCH], "openalex_api_key", "core_api_key")
 
     def test_it_goes_on_without_a_semantic_scholar_key(self):
         """The one optional key of the seed search stays optional: no stop, and no key header sent."""
