@@ -105,7 +105,7 @@ doxo check
 
 ## The stages
 
-`doxo --help` lists the same stages, and `doxo <stage> --help` shows each stage's arguments and the files it writes. Each line ends with the environment variables that stage needs.
+`doxo --help` lists the same stages, and `doxo <stage> --help` shows each stage's arguments and the files it writes. Each line ends with the environment variables that stage needs. Run `doxo guide` for the whole workflow in one read, from the config files you write by hand to the step where you do the screening.
 
 1. **`doxo search <search> [source:query]`** searches all four sources with your queries. Needs `openalex_api_key` and `core_api_key`, and uses `semantic_scholar_api_key` if it is set.
 2. **`doxo dedupe [--retry-not-held] <search>`** merges the results into one row per paper, each with a permanent ID. Uses `semantic_scholar_api_key` if it is set.

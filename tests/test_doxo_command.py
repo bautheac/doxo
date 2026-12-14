@@ -25,7 +25,7 @@ class Help(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("usage: doxo", printed)
         # argparse wraps the help at its own width, so the sentence is read back unwrapped.
-        self.assertIn("one subcommand per stage, in stage order", " ".join(printed.split()))
+        self.assertIn("the stages in stage order, and the setup commands around them", " ".join(printed.split()))
 
     def test_a_bare_doxo_asks_for_a_stage(self):
         printed, code = run_doxo([], serve=offline)
