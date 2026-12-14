@@ -274,7 +274,7 @@ class RefusingAKey(unittest.TestCase):
         """
         with credentials_home(f'serpapi_key = "{ENV["serpapi_key"]}"') as file:
             assert_stopped(self, ["keys", "set", "openalex_api_key"], None, file, offline, "colon",
-                           stdin=ENV["altero_api_url"])
+                           stdin=ENV["zotero_api_url"])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ faked below its redirect and error handling, so those run for real. Importing
 are not reached.
 
 pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
-Anything else is unreadable. Library is an in-memory Altero for `doxo sync`.
+Anything else is unreadable. Library is an in-memory Zotero library for `doxo sync`.
 
 run_doxo(argv, cwd, serve, stdin) runs the `doxo` command in this process, from a folder of the test's
 choosing, and returns what it printed and its exit code. It installs the offline world with
@@ -26,8 +26,11 @@ DEFINITION = pathlib.Path(__file__).parent / "fixtures/search.toml"
 # Distinct values, so a test can assert that none is ever printed.
 ENV = {name: f"SECRET-{name}" for name in (
     "openalex_api_key", "semantic_scholar_api_key", "core_api_key", "serpapi_key",
-    "crossref_mailto", "unpaywall_email", "altero_api_key", "altero_user_id")}
-ENV["altero_api_url"] = "https://library.example"
+    "crossref_mailto", "unpaywall_email", "zotero_api_key", "zotero_user_id")}
+# Not the default: `zotero_api_url` is set here to the self-hosted case, so a run that ignores it and asks
+# api.zotero.org anyway is caught by every library test at once. The default is pinned on purpose in
+# tests/test_library_sync.py.
+ENV["zotero_api_url"] = "https://library.example"
 
 # Where a faked run looks for a credentials file. doxo reads one through XDG_CONFIG_HOME (ADR 0007), so a run
 # must never reach the folder this machine really uses: an empty throwaway folder means "no file" for a plain
@@ -96,7 +99,7 @@ class PdfReader:
 
 
 class Library:
-    """An in-memory Altero, as far as `doxo sync` uses it. items maps each key to that item's data.
+    """An in-memory Zotero library, as far as `doxo sync` uses it. items maps each key to that item's data.
 
     Listings are paged as Zotero pages them: 25 unless limit asks for more, never over 100.
     A PUT replaces the item and is refused (412) if the item changed since the version it names.
@@ -140,7 +143,7 @@ class Library:
         if request.url.startswith(self.STORAGE):
             self.uploads[request.url[len(self.STORAGE):]][2] = request.body[1:-1]  # between prefix and suffix
             return Response("", 201)
-        path = request.url.split(f"/users/{ENV['altero_user_id']}", 1)[-1]
+        path = request.url.split(f"/users/{ENV['zotero_user_id']}", 1)[-1]
         parts, post = path.strip("/").split("/"), request.method == "POST"
         if path == "/collections":
             if post:

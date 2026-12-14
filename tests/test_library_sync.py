@@ -6,7 +6,8 @@ The collection is the one the **Review** config names, so every **Review** here 
 import copy, hashlib, importlib, json, os, sys, unittest, urllib.error
 from unittest import mock
 
-from fake_network import ENV, Library, Response, faked, offline, run_doxo, throwaway_review, work, write
+from fake_network import (ENV, Library, Response, credentials_home, faked, offline, run_doxo, throwaway_review,
+                          work, write)
 
 SEARCH = "search-under-test"
 COLLECTION = "Test"
@@ -584,13 +585,13 @@ class Redirected(Sync):
             with self.subTest(target):
                 first, second = self.redirected_sync(target)
 
-                self.assertIn(ENV["altero_api_key"], str(first))
-                self.assertNotIn(ENV["altero_api_key"], str(second))
+                self.assertIn(ENV["zotero_api_key"], str(first))
+                self.assertNotIn(ENV["zotero_api_key"], str(second))
 
     def test_key_is_kept_when_the_library_redirects_within_itself(self):
         first, second = self.redirected_sync("https://library.example/collections/moved")
 
-        self.assertIn(ENV["altero_api_key"], str(second))
+        self.assertIn(ENV["zotero_api_key"], str(second))
 
 
 class ConfiguredPlaces(unittest.TestCase):
@@ -645,7 +646,7 @@ class Command(unittest.TestCase):
         words = " ".join(printed.split())
         self.assertIn("the collection comes from doxo.toml", words)
         self.assertIn("--dry-run lists what would be created, changed and attached", words)
-        for variable in ("altero_api_url", "altero_api_key", "altero_user_id"):
+        for variable in ("zotero_api_url", "zotero_api_key", "zotero_user_id"):
             self.assertIn(variable, words)
         self.assertIn("never prints a key", words)
 
@@ -714,6 +715,125 @@ class Command(unittest.TestCase):
             self.assertNotIn(secret, printed)
 
 
+class LibraryAddress(Sync):
+    """Where the stage asks the library, and the old names it refuses to ask it under.
+
+    `zotero_api_url` is the one library credential `doxo sync` does not stop for: the default is Zotero at
+    `https://api.zotero.org`, and Altero -- or any other Zotero-compatible server -- is reached by setting it
+    (bautheac/doxo#164). A credential left under its old spelling stops the run instead of being read as the
+    new one, so a half-finished upgrade says what to rename rather than sending a request with no key in it.
+    """
+
+    # Distinct from every ENV value, so the test can say the refusal named the variable and not its content.
+    OLD = "SECRET-the-old-altero-key"
+
+    def setUp(self):
+        super().setUp()
+        self.shortlist(work("W0001", access_route="none found"))
+
+    def asked(self, *options, serve=None):
+        """(the URL of every request the run made, what it printed, its exit code)."""
+        seen = []
+
+        def record(request):
+            seen.append(request.url)
+            return (serve or self.library)(request)
+
+        printed, code = run_doxo(["sync", *options], self.review.root, record)
+        return seen, printed, code
+
+    @staticmethod
+    def hosts(urls):
+        """The host of each request, which is the whole of what these tests are about."""
+        return [url.split("/")[2] for url in urls]
+
+    def test_a_run_that_sets_no_url_asks_the_default_zotero_api(self):
+        """No `zotero_api_url` anywhere: not in the fake overlay, not in the shell that runs the suite."""
+        with mock.patch.dict(ENV), mock.patch.dict(os.environ):
+            ENV.pop("zotero_api_url", None)
+            os.environ.pop("zotero_api_url", None)
+            urls, printed, code = self.asked("--dry-run")
+
+        self.assertEqual(code, 0, printed)
+        self.assertTrue(urls, "the run asked the library nothing, so no default was ever shown")
+        self.assertEqual(set(self.hosts(urls)), {"api.zotero.org"})
+
+    def test_a_blank_url_is_no_address_and_the_default_stands(self):
+        """A name set empty in the environment is still a name set, but it is not a server to ask."""
+        with mock.patch.dict(ENV, {"zotero_api_url": ""}):
+            urls, printed, code = self.asked("--dry-run")
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(set(self.hosts(urls)), {"api.zotero.org"})
+
+    def test_the_url_variable_is_the_way_to_ask_another_server(self):
+        urls, printed, code = self.asked("--dry-run")
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(set(self.hosts(urls)), {"library.example"})
+
+    def test_a_trailing_slash_on_the_url_does_not_double_the_path(self):
+        with mock.patch.dict(ENV, {"zotero_api_url": "https://library.example/"}):
+            urls, printed, code = self.asked("--dry-run")
+
+        self.assertEqual(code, 0, printed)
+        self.assertTrue(urls, "the run asked the library nothing, so the address was never shown")
+        for url in urls:
+            self.assertFalse("//users" in url, f"{url} asks an empty user, so the slash was left in")
+            self.assertTrue(url.startswith("https://library.example/users/"), url)
+
+    def test_an_old_library_variable_stops_the_run_before_it_asks_anything(self):
+        before = copy.deepcopy((self.library.collections, self.library.items))
+
+        with mock.patch.dict(os.environ, {"altero_api_key": self.OLD}):
+            urls, printed, code = self.asked("--dry-run", serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(urls, [], "the run asked the library before refusing the old name")
+        self.assertEqual(printed.splitlines(), [
+            "doxo no longer reads altero_api_key: it is zotero_api_key now. Rename it in your environment "
+            "or your credentials file, so nothing was written"])
+        self.assertEqual((self.library.collections, self.library.items), before)
+        self.assertNotIn(self.OLD, printed, "the refusal said what the old variable holds, not its name")
+
+    def test_one_line_names_every_old_variable_and_its_new_name(self):
+        with mock.patch.dict(os.environ, {"altero_api_url": self.OLD, "altero_user_id": self.OLD}):
+            urls, printed, code = self.asked("--dry-run", serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(urls, [], "the run asked the library before refusing the old names")
+        self.assertEqual(len(printed.splitlines()), 1, f"the refusal is {len(printed.splitlines())} lines")
+        for old, new in (("altero_api_url", "zotero_api_url"), ("altero_user_id", "zotero_user_id")):
+            self.assertIn(old, printed, f"{old} is refused without being named")
+            self.assertIn(new, printed, f"{old} is refused without saying what replaces it")
+        self.assertNotIn("altero_api_key", printed, "the refusal named a variable nothing was set under")
+        self.assertNotIn(self.OLD, printed)
+
+    def test_an_old_name_in_the_credentials_file_stops_the_run_too(self):
+        """A key written under the old name by an earlier doxo is the same half-finished upgrade."""
+        with credentials_home(f'altero_user_id = "{self.OLD}"'):
+            urls, printed, code = self.asked("--dry-run", serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(urls, [], "the run asked the library before refusing the old name")
+        self.assertIn("altero_user_id", printed)
+        self.assertIn("zotero_user_id", printed)
+        self.assertNotIn(self.OLD, printed)
+
+
+    def test_the_old_name_is_not_one_the_credentials_file_takes(self):
+        """The rename closed the way in as well as the way out: an old name is no name doxo reads, so `doxo
+        keys set` refuses it and the refusal points at the name that works (bautheac/doxo#164)."""
+        with credentials_home() as file:
+            printed, code = run_doxo(["keys", "set", "altero_api_key"], serve=offline, stdin=self.OLD)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(file.read_text() if file.exists() else "", "", "the old name was written to the file")
+        self.assertIn("altero_api_key", printed, "the refusal did not say which name it turned down")
+        self.assertIn("zotero_api_key", printed, "the refusal did not name the credential that is read")
+        self.assertNotIn(self.OLD, printed, "the refusal echoed what came in on standard input")
+
+
 class WrittenBytes(Sync):
     """What a real run sends the library, byte for byte, for one Review and this library.
 
@@ -743,7 +863,7 @@ class WrittenBytes(Sync):
         def serve(request):
             if request.method != "GET":
                 headers = {k.lower(): v for k, v in request.headers.items()}
-                path = request.url.split(f"/users/{ENV['altero_user_id']}", 1)[-1]
+                path = request.url.split(f"/users/{ENV['zotero_user_id']}", 1)[-1]
                 sent.append((request.method, path, headers.get("if-unmodified-since-version"),
                              request.body.decode()))
             return library(request)

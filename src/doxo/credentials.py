@@ -58,8 +58,15 @@ LOCK = "flock" if fcntl is not None else ("locking" if hasattr(os, "locking") el
 # those declarations the same, so a name a stage starts reading cannot miss the place that sets it. A name
 # outside it is nothing doxo reads, so `store` refuses to write one.
 CREDENTIAL_NAMES = ("openalex_api_key", "semantic_scholar_api_key", "core_api_key", "serpapi_key",
-                    "crossref_mailto", "unpaywall_email", "altero_api_url", "altero_api_key",
-                    "altero_user_id")
+                    "crossref_mailto", "unpaywall_email", "zotero_api_url", "zotero_api_key",
+                    "zotero_user_id")
+
+# A credential doxo renamed is not read under its old name, and the old name is not aliased to the new one:
+# two spellings deciding one key is the ambiguity this module exists to remove. What an old name still set
+# means is an upgrade that stopped halfway, and `renamed` below is how the stage that reads the new name finds
+# out, so the researcher is told what to call it instead of meeting a stop for a key they can see they set.
+RENAMED = (("altero_api_url", "zotero_api_url"), ("altero_api_key", "zotero_api_key"),
+           ("altero_user_id", "zotero_user_id"))
 
 # What every stop line about the file says, in the same words: the run stopped, the researcher's files are as
 # they were, and nothing came out of the file. One line, naming the file, never a value.
@@ -229,6 +236,22 @@ def states():
     return [(name, state(name)) for name in CREDENTIAL_NAMES]
 
 
+def renamed():
+    """Each credential of an earlier name that is still set, with the name doxo reads now: never a value.
+
+    "Set" is what it means to `credential`: the environment holds the name, empty or not, or the credentials
+    file holds a line for it. The file is read once, for the names above and for nothing else -- an old name
+    is not in `CREDENTIAL_NAMES`, so `store` will not write one and nothing else here looks for one.
+
+    This is the only place the old spellings are reached, and it takes their presence rather than their values:
+    reading one as a credential would be the alias `RENAMED` above rules out, and no message built here can
+    carry a key, because it names the variable and not what stands on it.
+    """
+    held = file_values()
+    return [(old, new) for old, new in RENAMED
+            if os.environ.get(old) is not None or held.get(old) is not None]
+
+
 def stop_if_missing(*names):
     """Exit with one line naming every credential in `names` that nothing sets.
 
@@ -288,7 +311,7 @@ def store(name, value):
 def address(name):
     """Whether this name is one that holds a link or an address, rather than a key.
 
-    Two of the names doxo reads are not opaque tokens: `altero_api_url` is a URL, and the two places a source
+    Two of the names doxo reads are not opaque tokens: `zotero_api_url` is a URL, and the two places a source
     is asked for an e-mail address send one. A colon, a slash or an at-sign is the shape of the value those
     names want, and of nothing else: for any other name one of them means a link, a path or a user@host
     address was pasted where a key belongs, and the stage would send it as the key.

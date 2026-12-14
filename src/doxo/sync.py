@@ -1,4 +1,4 @@
-"""Push works that need library access into the **Review**'s Altero (Zotero-compatible) collection.
+"""Push works that need library access into the **Review**'s Zotero collection.
 
 `doxo sync` takes no **Search** and no collection name. The collection is the one `doxo.toml` names as
 `collection`, so a typed name can neither create a second collection nor point at another one. It syncs
@@ -20,7 +20,7 @@ An upload of this stage's own that stopped halfway is resumed: it knows its atta
 or stored, whether or not its file has arrived) gets nothing, and that attachment is never uploaded to.
 
 Targets: included works with no open-access copy, unresolved works, and every included work whose PDF
-is held in a Search's fulltext/, so that those PDFs reach Altero. Where Searches judge a work
+is held in a Search's fulltext/, so that those PDFs reach the library. Where Searches judge a work
 differently, "inc" wins over "unres" and that over "exc". A work excluded by every Search that has it is
 never added, and an item of a work every Search excludes is left untouched: no field changes and no PDF.
 Every other item is a target, and the fields this stage manages on it are brought in line with its
@@ -41,8 +41,11 @@ has in the library follows the row that speaks for it across them, tags and PDF 
 own lit-id. A new item takes the work's first ID as its lit-id, the key the bibliography uses. An item whose lit-id is on no Search's Shortlist (a record since merged or removed) is
 reported and left untouched.
 
-Asks the library with the altero_api_url, altero_api_key and altero_user_id variables, never prints a
-key, and stops before any request when one of them is missing. The requests are made by `doxo.library`,
+Asks the library with the zotero_api_key and zotero_user_id variables, and with zotero_api_url where that is
+set: unset, the stage asks Zotero's own server, and it is set only to reach Altero or any other server that
+speaks the same API. A variable of the earlier altero_ name stops the run with the name doxo reads now, rather
+than being read as that one. The stage never prints a key, and stops before any request when one of the two it
+needs is missing. The requests are made by `doxo.library`,
 with an opener of its own rather than the shared source fetcher's, borrowing that module's redirect
 handler: urllib sends a request's headers on to whatever host a redirect names, and `Zotero-API-Key` is not
 one of the handful it drops by itself.
@@ -56,12 +59,15 @@ import urllib.error
 from typing import NamedTuple
 
 from doxo import credentials, search_definition, shortlist
-from doxo.library import Altero, Library, MARKER
+from doxo.library import Library, MARKER, Zotero, api_url
 from doxo.review import find
 from doxo.work_identity import norm_doi, published
 from doxo.work_ids import WorkIds
 
-ASKS_WITH = ("altero_api_url", "altero_api_key", "altero_user_id")
+# The two the stage stops without. `zotero_api_url` is read too, and named in the help, but asks for nothing:
+# without it the stage talks to Zotero's own server, which is what a researcher who signed up at zotero.org
+# has, and it is set only to reach Altero or another server speaking the same API.
+ASKS_WITH = ("zotero_api_key", "zotero_user_id")
 
 
 CONFERENCE_DOI = ("10.1145/", "10.48448/", "10.18653/", "10.1609/aaai")
@@ -454,9 +460,12 @@ def main(argv):
                     "line keeps its old value. A PDF is uploaded only into an attachment carrying this stage's "
                     "own note, so an upload that stopped halfway is resumed rather than duplicated, and an "
                     "attachment the owner made is reported and left alone. Stops, writing nothing, when two "
-                    "collections share the name. Asks the library with the altero_api_url, altero_api_key and "
-                    "altero_user_id variables, never prints a key, and stops before any request when one of "
-                    "them is missing.",
+                    "collections share the name. Asks the library with the zotero_api_key and zotero_user_id "
+                    "variables, and with zotero_api_url where it is set: unset, it asks Zotero's own server, and "
+                    "it is set only to reach Altero or another server speaking the same API. A variable of the "
+                    "earlier altero_ name stops the run with the name doxo reads now. It never prints a key, and "
+                    "stops before any request when one of "
+                    "the two it needs is missing.",
     )
     parser.add_argument("--overwrite", action="store_true",
                         help="replace a field a person changed in the library with the shortlist's value")
@@ -466,15 +475,25 @@ def main(argv):
     # The searches folder is the one path this stage reads; it never opens the bibliography, so it does not
     # refuse over a place it has no business writing.
     review.stop_if_unusable("searches")
+    # A credential of the earlier name is refused rather than read under it: the upgrade stopped halfway, and
+    # what the researcher needs is the new name, not a stop for a key they can already see they set.
+    stale = credentials.renamed()
+    if stale:
+        one = len(stale) == 1
+        sys.exit(f"doxo no longer reads {' and '.join(old for old, _ in stale)}: "
+                 f"{'it is' if one else 'they are'} {' and '.join(new for _, new in stale)} now. "
+                 f"Rename {'it' if one else 'them'} in your environment or your credentials file, "
+                 "so nothing was written")
     credentials.stop_if_missing(*ASKS_WITH)
     searches = review.all_searches()
     if not searches:
         sys.exit(f"no Search in {review.searches}: nothing to sync, so {review.collection} was left untouched")
-    # Named in the guard above, so a Review doxo cannot read stops on its config and a missing key is
-    # said before any folder is listed or any request sent.
-    library = Library(Altero(credentials.credential("altero_api_url").rstrip("/"),
-                             credentials.credential("altero_api_key"),
-                             credentials.credential("altero_user_id")))
+    # The key and the user ID are named in the guard above, so a Review doxo cannot read stops on its config
+    # and a missing key is said before any folder is listed or any request sent. The address is the one
+    # credential this stage does not stop for, and `doxo.library` reads it: that module owns the address, and
+    # a stage preflights only what it declares.
+    library = Library(Zotero(api_url(), credentials.credential("zotero_api_key"),
+                             credentials.credential("zotero_user_id")))
     # Any Search of the Review reads the same Review: the Searches are the config's, and so is the collection.
     # The one thing the anchor still decides is which file goes up when two Searches hold a different PDF of
     # one work under the same ID. The earliest holds it, as the earliest speaks for every shared row does.

@@ -25,3 +25,16 @@ The two rules together mean one precedence sentence with no exception: **the env
 - **Treat an empty value the same in both places.** Simpler to state, but it forces a choice between two failures: either a hand-edited blank passes the preflight and sends a blank key (the bug in the ticket), or an environment variable set to empty starts reading the file instead, which changes what a launcher means.
 
 Decided while implementing bautheac/doxo#158 on 2026-12-14; the empties in the paragraph above were the open question the ticket's brief asked this change to settle, and the `#161` and `#168` tests named in it are what fixes the environment's meaning in trunk.
+
+## Amendment: a renamed credential is refused, not aliased
+
+doxo renamed its three library credentials to `zotero_api_url`, `zotero_api_key` and `zotero_user_id`, and gave the address a default of its own, when Zotero became the library a researcher gets without hosting anything (bautheac/doxo#164). A rename is this file's business because the old names can still be sitting in it.
+
+The old name is not read as the new one. Two spellings deciding one credential is the ambiguity this ADR exists to remove, and an alias would keep a dead name live forever in a file nobody audits. Instead `renamed()` reports each old name that is still set -- held by the environment, or holding a line here -- and the stage that reads the new one stops with a single line naming every replacement, before it asks the library anything.
+
+Two consequences come from where that rule sits:
+
+- **This module holds the check because no other module may.** A stage reads a credential by naming it in `credential("…")`, and `tests/test_credentials.py` holds each stage to its `ASKS_WITH`: a literal lookup of an old spelling in `sync.py` is either refused by that gate, or makes a dead name one the stage stops for. This is the only module allowed to reach the environment, so the old spellings are written down here and nowhere else in the package.
+- **A stale line here is unwritable rather than harmless.** `store` takes only a name in `CREDENTIAL_NAMES`, so after the rename `doxo keys set altero_api_key` is refused: the file cannot gain a stale line, and one already in it is what the stop line above is for. A line for a name doxo no longer reads is otherwise left alone -- it is the researcher's own line, and nothing sends it anywhere.
+
+Amended while implementing bautheac/doxo#164 on 2026-12-14.
