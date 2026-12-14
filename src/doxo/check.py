@@ -4,6 +4,11 @@
 come from the Review config (see `doxo.review`). Writes nothing. Prints one line per problem and
 exits 1 if there is any, 0 if there is none, so that CI can run it.
 
+It also reads each Search's `hits.tsv` and prints one `coverage:` line for every **Source** that
+**Search** last skipped for want of its key. That is a report of what the **Search** covered, not a
+problem: a researcher who starts with the free **Sources** has a consistent **Review**, and the line is
+there so an audit of it cannot read a skipped **Source** as a **Source** with nothing to find.
+
 A config that points a path at a place which is not there -- a searches folder that does not exist, a
 bibliography that could never be written -- ends the run with one line naming the field, before any data
 is read: a checker that found no Search would report the Review as consistent, and a green gate that read
@@ -176,8 +181,49 @@ def screened_ids(search):
                 yield "title_pass.txt", wid(token)
 
 
+def tab_rows(path):
+    """The rows of a tab-separated file, cut on the tab and on nothing else.
+
+    Not `lines`, which cuts on arbitrary whitespace and is right for the screening and seed files that are
+    written that way: a query family is a TOML table key, and a quoted key may hold a space, so whitespace
+    would turn `Q1 alpha` into two columns and read the next one as the family.
+    """
+    with open(path, encoding="utf-8") as f:
+        return [row.rstrip("\n").split("\t") for row in f if row.strip()]
+
+
+def skipped_sources(search):
+    """The Sources this Search answered nothing for, as (source, variable, [query families]).
+
+    `hits.tsv` keeps a row per run, so a pair's last row is what the **Search** holds now: a rerun after the
+    key arrived leaves its own row and settles the skip, though the earlier row stays in the file as
+    history. One entry per **Source**, because one missing key costs that **Source** under every query
+    family of the **Search**, and the auditor wants the **Source**, not a line per pair.
+    """
+    path = f"{search}/hits.tsv"
+    last = {}  # (source, query family) -> the http cell of its latest row, which is today's answer
+    for fields in tab_rows(path) if os.path.exists(path) else []:
+        if len(fields) > 2:
+            last[(fields[0], fields[1])] = fields[2]
+    by_source = {}  # (source, variable) -> the query families still left skipped under it
+    for (source, family), http in last.items():
+        if http.startswith("skipped:"):
+            by_source.setdefault((source, http[len("skipped:"):]), []).append(family)
+    return [(source, var, families) for (source, var), families in by_source.items()]
+
+
 def check(review):
+    """(problems, included works, coverage notes) for the **Searches** of a **Review**.
+
+    A coverage note says a **Source** a **Search** last skipped for want of its key. It is never a problem:
+    a **Review** whose only gap is a key nobody set stays green, and says what it did not cover.
+    """
     searches = [s.rstrip("/") for s in sorted(glob.glob(f"{glob.escape(str(review.searches))}/search-*/"))]
+    coverage = []
+    for search in searches:
+        for source, var, families in skipped_sources(search):
+            coverage.append(f"coverage: {os.path.basename(search)} skipped {source} for "
+                            f"{', '.join(families)}: no {var} environment variable is set")
     problems, included = [], {}  # included: the work's first ID -> its row
     records = {s: [r for path in glob.glob(f"{glob.escape(s)}/*.jsonl") for r in rows(path) if "id" in r]
                for s in searches}
@@ -237,7 +283,7 @@ def check(review):
         # file is no problem, and the checks above are all there is to say.
         if included:
             problems.append(f"{review.bibliography.name}: not written yet: run doxo bibliography")
-        return problems, len(included)
+        return problems, len(included), coverage
 
     bib_name = review.bibliography.name
     above, blocks = bib_entries(review.bibliography)
@@ -257,7 +303,7 @@ def check(review):
         problem = entry_problem(wid, included[wid].get("authors"), entry)
         if problem:
             problems.append(f"{bib_name}: {problem}")
-    return problems, len(included)
+    return problems, len(included), coverage
 
 
 def main(argv):
@@ -265,12 +311,16 @@ def main(argv):
     parser = argparse.ArgumentParser(
         prog="doxo check",
         description="Check that the Review's committed search data agrees with itself, and its "
-                    "bibliography with that data. Writes nothing. Exits 1 on any problem, 0 if there "
+                    "bibliography with that data. Prints a coverage line for every Source a Search "
+                    "skipped for want of its key, which reports the search rather than faulting it. "
+                    "Writes nothing. Exits 1 on any problem, 0 if there "
                     "is none, so that CI can run it.",
     )
     parser.parse_args(argv)  # the searches and the bibliography come from doxo.toml, not the command
     review = find()
     review.stop_if_unusable("searches", "bibliography")
-    problems, n = check(review)
+    problems, n, coverage = check(review)
+    for note in coverage:  # what the Search did not cover, ahead of whether what it wrote agrees
+        print(note)
     print("\n".join(problems) if problems else f"search data consistent: {n} included works")
     sys.exit(1 if problems else 0)

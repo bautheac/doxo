@@ -12,9 +12,13 @@ set or not, and naming one on the command line stops rather than silently doing 
 
 Writes <search>/records.jsonl (one normalised record per hit) and <search>/hits.tsv
 (source, query, http, hits reported, records kept). A run with no source:query truncates both.
-Asks with the openalex_api_key and core_api_key variables, never prints a key, and stops before any
-request when one of them is missing; semantic_scholar_api_key is sent too where it is set. A
-source:query rerun asks one source, so it needs that source's key alone, and arXiv needs none.
+Asks with the openalex_api_key and core_api_key variables, never prints a key; semantic_scholar_api_key
+is sent too where it is set. A Source whose key is missing is skipped rather than fatal: one warning line
+names the variable, its rows say "skipped:<variable>" under http, and no request reaches it, so a
+researcher starts with the Sources that need no key. A source:query rerun asks one source, so it needs
+that source's key alone, and arXiv needs none. The run stops and writes nothing only when every Source it
+was asked for is missing its key: a rerun of one keyless Source, or a Review that turns off the Sources
+that need no key.
 A query that still fails after retries, on any page, has "failed:<status or error>"
 under http, and the run goes on. Its records, if any, are partial.
 """
@@ -26,11 +30,24 @@ from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
 
 PER_QUERY = 50
-ASKS_WITH = ("openalex_api_key", "core_api_key")  # semantic_scholar_api_key is welcome, not needed
-# A source:query reruns one source alone, so it needs that source's key alone: Semantic Scholar works
-# without one and arXiv needs none. A word that is no source's name asks for all of them.
-ASKS_BY_SOURCE = {"openalex": ("openalex_api_key",), "semanticscholar": (), "core": ("core_api_key",),
-                  "arxiv": ()}
+ASKS_WITH = ()  # it stops for no key: it gives up the one Source whose key is missing, and asks the rest
+# The Sources doxo search skips when their key is not set, each with the variable that would hold it and the
+# lookup that says whether it does. Semantic Scholar is asked with its key only where it is set and arXiv
+# needs none, so neither is here: the run stops, and writes nothing, only when every Source it was asked for
+# is one of these and has no key. A source:query rerun asks one Source, so its own key is the only one it
+# needs.
+SKIPS_WITHOUT = {"openalex": ("openalex_api_key", sources.openalex_has_key),
+                 "core": ("core_api_key", sources.core_has_key)}
+
+
+def keyless_sources(wanted):
+    """The Sources out of `wanted` that have no key set, each with the variable that would hold it.
+
+    A Source doxo asks for free is absent from `SKIPS_WITHOUT`, so it is never missing one, and a Source
+    added to it has to say where its key is read: `doxo.sources` is where a Source's key lives.
+    """
+    return [(name, var) for name, (var, has_key) in SKIPS_WITHOUT.items()
+            if name in wanted and not has_key()]
 
 
 def inv_abstract(inv):
@@ -124,14 +141,16 @@ SOURCES = {"openalex": (openalex, "boolean"), "semanticscholar": (s2, "plain"), 
            "arxiv": (arxiv, "arxiv")}
 
 
-def ask(search, only, definition, enabled):
+def ask(search, only, definition, enabled, skipped):
     """Ask every source of every query family, and write the Search's records and hits files.
 
     `only` is a "source:query" pair to rerun, or None for the whole Search. `enabled` is the Sources this
-    Review searches: one it left out is never asked, whatever keys are set for it. Without `only` both
-    files are opened for writing, so an earlier run's rows go; with it they are appended to, and the
-    header line is not written again. A pair that still fails after retries is written up under
-    `failed:` and the run goes on, leaving partial records.
+    Review searches: one it left out is never asked, whatever keys are set for it. `skipped` maps the
+    Sources it does search but cannot ask for want of a key, to that variable: each one is sent no request
+    and gets one `skipped:<variable>` row per query family, so the file says what the run left undone.
+    Without `only` both files are opened for writing, so an earlier run's rows go; with it they are
+    appended to, and the header line is not written again. A pair that still fails after retries is
+    written up under `failed:` and the run goes on, leaving partial records.
     """
     from_year = definition["from_year"]
     # Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar), arXiv
@@ -146,6 +165,9 @@ def ask(search, only, definition, enabled):
                 if name not in enabled:
                     continue
                 if only and only != f"{name}:{qid}":
+                    continue
+                if name in skipped:
+                    hit_f.write(f"{name}\t{qid}\tskipped:{skipped[name]}\tNone\t0\n")
                     continue
                 try:
                     code, total, recs = fn(strings[idx], from_year)
@@ -168,10 +190,12 @@ def main(argv):
                     "truncates both. The queries and years come from the Search's own search.toml. "
                     "A query that still fails after retries is written as \"failed:<status or error>\" "
                     "under http and the run goes on, so its records are partial. Asks with the "
-                    "openalex_api_key and core_api_key variables, never prints a key, and stops before "
-                    "any request when one of them is missing; semantic_scholar_api_key is sent too "
-                    "where it is set. A source:query rerun needs that source's key alone, and arXiv "
-                    "needs none.",
+                    "openalex_api_key and core_api_key variables, never prints a key; "
+                    "semantic_scholar_api_key is sent too where it is set. A Source whose key is "
+                    "missing is skipped rather than fatal: one warning line names the variable, its rows "
+                    "say skipped:<variable> under http, and no request reaches it. A source:query rerun "
+                    "needs that source's key alone, and arXiv needs none; a run with no Source left to ask "
+                    "stops and writes nothing.",
     )
     search_name.add_argument(parser)
     parser.add_argument("source_query", metavar="source:query", nargs="?",
@@ -184,5 +208,11 @@ def main(argv):
     if source and not review.uses(source):
         sys.exit(f"{review.config} searches no Source named {source}, so {args.source_query} ran "
                  "nothing and wrote nothing")
-    credentials.stop_if_missing(*ASKS_BY_SOURCE.get(source, ASKS_WITH))
-    ask(search, args.source_query, search_definition.read(search, "from_year", "queries"), review.sources)
+    wanted = (source,) if source else review.sources
+    skipped = dict(keyless_sources(wanted))  # Source -> the variable it would have been asked with
+    if set(wanted) <= set(skipped):  # a rerun of one keyless Source, or a Review with no free Source left
+        credentials.stop_if_missing(*[skipped[name] for name in wanted])
+    for name, var in skipped.items():
+        print(f"skipped {name}: no {var} environment variable is set", flush=True)
+    ask(search, args.source_query, search_definition.read(search, "from_year", "queries"), review.sources,
+        skipped)

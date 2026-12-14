@@ -50,6 +50,12 @@ def core(path, *, params=None, request=fetch):
     return request("https://api.core.ac.uk/" + path, params=params, headers={"Authorization": f"Bearer {key}"})
 
 
+def core_has_key():
+    """Whether a CORE request will carry a key. `doxo search` asks so it can skip CORE rather than stop the
+    whole Search for a key the researcher never set."""
+    return credential("core_api_key") is not None
+
+
 def unpaywall(path, *, request=fetch):
     """Ask Unpaywall for `path`, which starts after the host. The unpaywall_email variable is sent as the
     `email` parameter; unset, it is a KeyError, as every caller has the key checked before it asks."""
@@ -62,6 +68,13 @@ def openalex(path, *, params=None, request=fetch):
     `api_key` parameter; unset, it is a KeyError, as every caller has the key checked before it asks."""
     key = _required("openalex_api_key", credential("openalex_api_key"))
     return request("https://api.openalex.org/" + path, params={**(params or {}), "api_key": key})
+
+
+def openalex_has_key():
+    """Whether an OpenAlex request will carry a key. `doxo search` asks so it can skip OpenAlex rather than
+    stop the whole Search for a key the researcher never set. A variable set to nothing is a key, the way
+    `_required` and every preflight have always read it."""
+    return credential("openalex_api_key") is not None
 
 
 def arxiv(params, *, request=fetch):

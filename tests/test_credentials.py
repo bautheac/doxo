@@ -5,15 +5,19 @@ file, not a word on the command line. Three rules follow, and all three are prov
 with the network faked, on a throwaway **Review**.
 
 A stage missing a variable it needs stops before it opens or asks anything, and names it: so a key
-never set costs one line rather than half a run and a traceback. No run ever prints or writes a value:
-the fake values are distinct strings, and none of them may appear anywhere a researcher would paste a
-log. And every subcommand's --help says which variables that stage asks with, and nothing about where
-they came from: no store, no path, no tool.
+never set costs one line rather than half a run and a traceback. `doxo search` asks for none up front, and is
+the exception: a key never set costs it that Source alone, which tests/test_search_skips.py proves. No run
+ever prints or writes a value: the fake values are distinct strings, and none of them may appear anywhere a
+researcher would paste a log. And every subcommand's --help says which variables that stage asks with, and
+nothing about where they came from: no store, no path, no tool.
 
-The stages that ask with a key are the eight that reach a source. dedupe asks arXiv, and Semantic Scholar with a key only where set, and inbox,
-agreement and check ask nothing, so they declare none and their help must name none. Each stage names
-its variables in ASKS_WITH, read here out of the file rather than by importing it, and what it declares
-is checked against what its code actually reads: a preflight cannot quietly fall behind a new lookup.
+The stages that ask with a key are the eight that reach a source. dedupe asks arXiv, and Semantic Scholar with
+a key only where set, and inbox, agreement and check ask nothing, so they declare none and their help must
+name none. `doxo search` declares none too: it asks OpenAlex and CORE with their keys, and skips the Source
+whose key is missing rather than stopping the Search, so it stops for no key while its help still names the
+two it sends. Each stage names its variables in ASKS_WITH, read here out of the file rather than by importing
+it, and what it declares is checked against what its code actually reads: a preflight cannot quietly fall
+behind a new lookup.
 """
 import ast, contextlib, os, pathlib, re, unittest
 
@@ -174,7 +178,12 @@ def nothing_found(asked):
 
 
 class MissingVariableStops(unittest.TestCase):
-    """With one required variable unset, the stage stops before any ask, names it, writes nothing."""
+    """With one required variable unset, the stage stops before any ask, names it, writes nothing.
+
+    `doxo search` no longer stops for a key it asks only one Source with: it skips that Source and runs the
+    rest, which is what tests/test_search_skips.py proves. Its rerun of a single Source still stops here,
+    because a keyless Source is all that run had to ask.
+    """
 
     def setUp(self):
         """The stage takes a Search name, so it needs a Review to name a Search in."""
@@ -216,11 +225,6 @@ class MissingVariableStops(unittest.TestCase):
                     self.assertNotIn(value, run.printed, f"a value reached the output of doxo {argv[0]}")
                 for store in STORES:
                     self.assertNotIn(store, run.printed.lower(), f"doxo {argv[0]} named where keys live")
-
-    def test_search_stops_for_the_openalex_and_core_keys(self):
-        # search asks OpenAlex and CORE with these. Semantic Scholar is asked with its key only when
-        # one is set, so a run goes on without it: see test_it_goes_on_without_a_semantic_scholar_key.
-        self.stops(["search", SEARCH], "openalex_api_key", "core_api_key")
 
     def test_it_goes_on_without_a_semantic_scholar_key(self):
         """The one optional key of the seed search stays optional: no stop, and no key header sent."""
