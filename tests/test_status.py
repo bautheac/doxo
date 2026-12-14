@@ -13,7 +13,7 @@ bytes against, and `doxo dedupe` needs only the arXiv check it makes about a **W
 Later tickets extend this file: `--json` (bautheac/doxo#175), the missing credentials of the next stage
 (bautheac/doxo#176), and the decisions an agent screen is waiting to have accepted (bautheac/doxo#180).
 """
-import json, os, re, shutil, shlex, tempfile, unittest
+import json, os, re, shutil, shlex, tempfile, time, unittest
 from unittest import mock
 
 import test_search
@@ -23,6 +23,10 @@ NAME = "search-under-test"
 
 # The two files a researcher writes, named the way the report names them.
 DECISIONS, SEEDS = "screening_decisions.txt", "seeds-1.txt"
+
+# A PDF as `doxo inbox` will read it: the marker one starts with and the trailer one ends with. A download cut
+# off before the trailer stays in the inbox, so it is nobody's next step.
+PDF, CUT_OFF = b"%PDF-1.7\nTitle of W0001\n%%EOF\n", b"%PDF-1.7\nstopped mid-page"
 
 # The head of each of the three lines `doxo status` prints under a Search's name.
 RUN = "  stages run: "
@@ -298,7 +302,7 @@ class OneSearch(unittest.TestCase):
         self.assertIn(NEXT + "doxo sync --dry-run", self.status())
 
         (self.search / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
-        (self.search / "fulltext" / "inbox" / "download-W0001.pdf").write_bytes(b"%PDF\nOne work\n")
+        (self.search / "fulltext" / "inbox" / "download-W0001.pdf").write_bytes(PDF)
 
         self.assertIn(NEXT + f"doxo inbox {NAME}", self.status())
 
@@ -450,7 +454,7 @@ class RecommendationsThatCanRun(unittest.TestCase):
             (self.search / "versions.tsv").write_text("W0001\tfound\n", encoding="utf-8")
         if pdf:
             (self.search / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
-            (self.search / "fulltext" / "inbox" / pdf).write_bytes(b"%PDF\nUnrelated\n")
+            (self.search / "fulltext" / "inbox" / pdf).write_bytes(PDF)
 
     def test_a_copy_waiting_without_a_pdf_suffix_is_still_the_inbox_step(self):
         """`doxo inbox` reads every entry of the folder, so the report counts them the same way.
@@ -463,6 +467,48 @@ class RecommendationsThatCanRun(unittest.TestCase):
             with self.subTest(inbox=named):
                 self.hand_round("none found", pdf=named)
                 self.assertIn(NEXT + f"doxo inbox {NAME}", status(self, self.review))
+
+    def test_a_download_cut_off_before_its_trailer_is_not_a_step_owed(self):
+        """A truncated PDF is left in the inbox by the reader, so recommending a run over it goes nowhere."""
+        self.hand_round("none found", pdf="half-a-paper.pdf")
+        (self.search / "fulltext" / "inbox" / "half-a-paper.pdf").write_bytes(CUT_OFF)
+
+        printed = status(self, self.review)
+
+        self.assertNotIn("doxo inbox", printed, "the stage leaves a PDF it cannot read, so the report loops")
+        self.assertIn(NEXT + "doxo bibliography", printed)
+
+    def test_a_second_search_screened_in_after_the_export_owes_the_bibliography_again(self):
+        """The bibliography is the **Review**'s one file, so its presence cannot settle a later **Search**.
+
+        docs/reference.md: "After changing `included.jsonl`, run `doxo bibliography` and `doxo sync`". Exported
+        for one **Search** and then screened in a second, the file is there but stale, and the next step is the
+        re-export -- not the sync, which would push a library built from half the **Review**.
+        """
+        first = self.review.search(NAME)
+        (first / "screening_decisions.txt").write_text("W0001 inc I1\nW0002 inc I1\n", encoding="utf-8")
+        self.snowball_round()
+        write(first / "expand.jsonl", [])
+        write(first / "included.jsonl", [
+            {"id": wid, "status": "inc", "code": "I1", "title": f"Title of {wid}", "doi": f"10.1/{wid.lower()}",
+             "arxiv": f"2401.0000{n}", "access_route": "arXiv"}
+            for n, wid in enumerate(("W0001", "W0002"), start=1)])
+        self.review.bibliography.write_text("@article{W0001,\n title = {One work}\n}\n", encoding="utf-8")
+        self.assertIn(NEXT + "doxo sync --dry-run", status(self, self.review))
+
+        later = self.review.search("search-b")
+        later.mkdir()
+        write(later / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "Brand new",
+                                        "doi": "10.1/new", "arxiv": None}])
+        write(later / "works.jsonl", [{"id": "W0003", "title": "Brand new", "doi": "10.1/new"}])
+        write(later / "included.jsonl", [
+            {"id": "W0003", "status": "inc", "code": "I1", "title": "Brand new", "access_route": "arXiv"}])
+        os.utime(later / "included.jsonl", (time.time() + 5, time.time() + 5))
+
+        printed = status(self, self.review)
+
+        self.assertIn(NEXT + "doxo bibliography", printed, "a Shortlist newer than the bibliography is not noticed")
+        self.assertIn(f"{NAME}:", printed)
 
     def test_an_entry_the_reader_refuses_is_not_counted_as_a_waiting_copy(self):
         """A login page saved into the inbox stays there by design, and `doxo inbox` says so and moves on."""

@@ -81,6 +81,7 @@ OUTPUT = (
 # starts with: `doxo inbox` files what it finds there under its work IDs, and an entry it cannot read stays.
 INBOX = "fulltext/inbox/*"
 PDF_MAGIC = b"%PDF"
+PDF_TRAILER = b"%%EOF"
 
 # The table above, asked by stage name.
 FILES = dict(OUTPUT)
@@ -232,17 +233,34 @@ def unfiled(search):
     Every entry the reader would accept, not every name ending in `.pdf`: `inbox.main` walks the folder and hands
     each file to the reader, and a copy downloaded by hand arrives as `paper.PDF`, or as `paper`, as often as it
     arrives with the extension the stage's own message suggests. An entry the reader refuses is left there on
-    purpose, so counting it would recommend a run that changes nothing.
+    purpose, so counting it would recommend a run that changes nothing -- and a run that changes nothing is the
+    report stuck. So the bytes are read, not the name: the marker a PDF starts with, and the trailer a cut-off
+    download lacks and `PdfReader` refuses. A whole PDF of some other work still counts: nothing short of the
+    stage's own matching can tell the two apart, and asking the stage is what the line is for.
     """
     lying = []
-    for name in glob.glob(os.path.join(glob.escape(search), "fulltext/inbox/*")):
+    for name in glob.glob(os.path.join(glob.escape(search), INBOX)):
         try:
             with open(name, "rb") as f:
-                if f.read(4) == PDF_MAGIC:  # what the reader starts by checking, before any name
-                    lying.append(name)
+                blob = f.read()
         except OSError:  # a folder, or a file that cannot be opened: doxo inbox leaves it and moves on
-            pass
+            continue
+        if blob.startswith(PDF_MAGIC) and PDF_TRAILER in blob:
+            lying.append(name)
     return lying
+
+
+def exported_since(review, paths):
+    """Whether the **Review**'s bibliography is at least as new as every **Shortlist** it exports.
+
+    `doxo bibliography` writes one file for the whole **Review**, so its presence alone says nothing about a
+    **Search** screened into it afterwards: docs/reference.md ends "after changing `included.jsonl`, run
+    `doxo bibliography` and `doxo sync`". Modification times are the only record the files leave of that.
+    """
+    if not review.bibliography.exists():
+        return False
+    written = review.bibliography.stat().st_mtime
+    return all(os.path.getmtime(path) <= written for path in paths)
 
 
 def standing(search, review):
@@ -271,7 +289,7 @@ def standing(search, review):
     # `doxo bibliography` and `doxo sync` take the whole Review and read the Shortlist of each Search that has
     # one, so one **Search** with rows is enough for them to run; a Review none has screened into stops on the
     # file that was never written. `doxo check` reads either state, so it is the step left when they are not.
-    shortlists = any(shortlisted(s) for s in review.all_searches())
+    shortlists = [shortlist.path(s) for s in review.all_searches() if shortlisted(s)]
     seed_file, screen_file = os.path.join(search, SEEDS), os.path.join(search, DECISIONS)
     steps = (
         Step("search", not ran("search", search, review), ("doxo", "search", name)),
@@ -302,7 +320,10 @@ def standing(search, review):
         # Work for it to file. Otherwise the run prints "no match, left in inbox", changes nothing, and the report
         # names the same command for the rest of the Search's life.
         Step("inbox", bool(waiting) and to_hunt, ("doxo", "inbox", name), runs=short),
-        Step("bibliography", not ran("bibliography", search, review), ("doxo", "bibliography"), runs=shortlists),
+        # The bibliography is the Review's one file, so owing it is a Review-wide question: it is owed again once
+        # any Shortlist of the Review is newer than it is, which is what "after changing included.jsonl, run doxo
+        # bibliography" means (docs/reference.md). Existence still decides the `stages run:` line above.
+        Step("bibliography", not exported_since(review, shortlists), ("doxo", "bibliography"), runs=bool(shortlists)),
         Step("sync", True, ("doxo", "sync", "--dry-run"), runs=shortlists),
         Step("check", True, ("doxo", "check")),  # the gate, always runnable: it reads the Review and writes nothing
     )
