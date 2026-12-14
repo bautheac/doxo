@@ -17,8 +17,10 @@ from unittest import mock
 
 from fake_network import ENV, offline, run_doxo, throwaway_review
 
-FIELDS = {"format": 1, "searches": "research", "bibliography": "research/references.bib",
-          "collection": "Deep Learning Review"}
+# The fields a new Review starts with, and the folder name the tests run `doxo init` in. The collection is
+# not here: it is the folder's own name, which the test that reads it has to prove rather than assume.
+FIELDS = {"format": 1, "searches": "research", "bibliography": "research/references.bib"}
+NAME = "Deep Learning Review"
 
 
 def tree(root):
@@ -38,7 +40,7 @@ def refused(asked):
     return serve
 
 
-def project(case, name="Deep Learning Review"):
+def project(case, name=NAME):
     """A bare folder to run `doxo init` in, with no `doxo.toml` in it or above it."""
     review = throwaway_review(case, no_config=True)
     here = review.root / name
@@ -63,13 +65,22 @@ def toml_example(text):
 
 
 class WritesTheReview(unittest.TestCase):
-    def test_it_writes_the_config_with_the_defaults_the_guide_shows(self):
+    def test_it_writes_the_four_fields_with_the_defaults_and_the_folder_name(self):
         here = project(self)
 
         printed, code = run_doxo(["init"], here, offline)
 
         self.assertEqual(code, 0, printed)
-        self.assertEqual(tomllib.loads((here / "doxo.toml").read_text()), FIELDS)
+        written = tomllib.loads((here / "doxo.toml").read_text())
+        self.assertEqual({name: value for name, value in written.items() if name != "collection"}, FIELDS)
+        self.assertEqual(written["collection"], NAME, "`doxo init` did not name the collection after the folder")
+
+    def test_the_collection_names_whichever_folder_it_ran_in(self):
+        here = project(self, "Tidal Marsh Restoration")
+
+        run_doxo(["init"], here, offline)
+
+        self.assertEqual(tomllib.loads((here / "doxo.toml").read_text())["collection"], "Tidal Marsh Restoration")
 
     def test_it_creates_the_searches_folder_the_config_names(self):
         """Every stage reaches a **Search** through the folder `doxo.toml` names, and `doxo check` stops when
