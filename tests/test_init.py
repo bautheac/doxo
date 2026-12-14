@@ -1,0 +1,214 @@
+"""`doxo init`: the **Review** a researcher never writes by hand.
+
+After `uv tool install doxo`, a researcher runs `doxo init` in the folder their research lives in, and that
+folder becomes a **Review**: `doxo.toml` is written with the defaults the guide shows and the searches folder
+is made, so the first **Search** costs no decisions and no field name looked up (bautheac/doxo#154). Each
+test runs the command the way the researcher or their agent does and reads what comes back: the exit code,
+the printed lines, and the files on disk.
+
+Two of its promises matter more than the rest, so they are proved rather than described. It never overwrites
+a `doxo.toml`, because losing a configured **Review** is the one thing a setup command must not do, and
+running it twice is harmless, because a researcher and an agent run it without checking first. And being a
+setup command rather than a stage, it asks no **Source** anything, needs no key, and waits for no typed
+input, so a first run can never hang.
+"""
+import io, sys, tomllib, unittest
+from unittest import mock
+
+from fake_network import ENV, offline, run_doxo, throwaway_review
+
+FIELDS = {"format": 1, "searches": "research", "bibliography": "research/references.bib",
+          "collection": "Deep Learning Review"}
+
+
+def tree(root):
+    """Every file under `root`, by path, as bytes: what a run that writes nothing must leave alone."""
+    return {str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def refused(asked):
+    """A `serve` that records what doxo asked and then refuses it, as `offline` does.
+
+    A run that reached the network fails twice over: on the list recorded here, and on the assertion
+    `offline` raises, so a green run proves nothing was asked even if the list check is removed.
+    """
+    def serve(request):
+        asked.append(request.url)
+        return offline(request)
+    return serve
+
+
+def project(case, name="Deep Learning Review"):
+    """A bare folder to run `doxo init` in, with no `doxo.toml` in it or above it."""
+    review = throwaway_review(case, no_config=True)
+    here = review.root / name
+    here.mkdir()
+    return here
+
+
+def toml_example(text):
+    """The guide's one fenced file starting with a `format` line, as the fields doxo reads from it."""
+    blocks, inside, current = [], False, []
+    for line in text.splitlines():
+        if line.strip() == "```":
+            if inside:
+                blocks.append(current)
+                current = []
+            inside = not inside
+        elif inside:
+            current.append(line)
+    shown = [block for block in blocks if block and block[0].startswith("format")]
+    assert len(shown) == 1, f"the guide fences {len(shown)} files starting with `format`, expected one"
+    return tomllib.loads("\n".join(shown[0]))
+
+
+class WritesTheReview(unittest.TestCase):
+    def test_it_writes_the_config_with_the_defaults_the_guide_shows(self):
+        here = project(self)
+
+        printed, code = run_doxo(["init"], here, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(tomllib.loads((here / "doxo.toml").read_text()), FIELDS)
+
+    def test_it_creates_the_searches_folder_the_config_names(self):
+        """Every stage reaches a **Search** through the folder `doxo.toml` names, and `doxo check` stops when
+        that folder is not there, so a config pointing at a place that does not exist is no Review at all."""
+        here = project(self)
+
+        run_doxo(["init"], here, offline)
+
+        self.assertTrue((here / "research").is_dir())
+
+    def test_it_prints_what_it_created_and_the_next_step(self):
+        here = project(self)
+
+        printed, code = run_doxo(["init"], here, offline)
+
+        self.assertEqual(code, 0, printed)
+        words = " ".join(printed.split())
+        for expected in ("doxo.toml", "research/", "Deep Learning Review", "doxo guide"):
+            self.assertIn(expected, words, f"`doxo init` printed nothing about {expected}")
+        self.assertTrue(printed.startswith("created "), f"the run never opens by saying what it made: {printed}")
+
+
+class LeavesAnExistingReviewAlone(unittest.TestCase):
+    """The idempotence contract: `doxo init` is safe to run where a Review already is configured."""
+
+    def test_a_config_that_is_already_here_is_left_as_it_is(self):
+        """Not merely left unharmed: its own values, which are not this command's defaults, stay in the file,
+        so a researcher's searches folder and collection name survive a run they did not need to make."""
+        review = throwaway_review(self, "search-under-test")
+        before = review.config.read_text()
+
+        printed, code = run_doxo(["init"], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(review.config.read_text(), before, "doxo init rewrote a Review's config")
+        self.assertIn("already here", " ".join(printed.split()), f"the run never said it changed nothing: {printed}")
+
+    def test_running_it_twice_writes_no_second_file(self):
+        here = project(self)
+        run_doxo(["init"], here, offline)
+        before = tree(here)
+
+        printed, code = run_doxo(["init"], here, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(tree(here), before, "a second `doxo init` changed the Review")
+
+
+class StopsInsideAnExistingReview(unittest.TestCase):
+    """A folder below a **Review**'s config belongs to it, and `doxo init` must not found a second Review."""
+
+    def test_a_subfolder_stops_and_names_the_config_above_it(self):
+        review = throwaway_review(self, "search-under-test")
+        sub = review.root / "notes"
+        sub.mkdir()
+        before = tree(review.root)
+
+        printed, code = run_doxo(["init"], sub, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn(str((review.root / "doxo.toml").resolve()), printed,
+                      f"the stop line does not name the config above: {printed}")
+        self.assertIn("wrote nothing", printed, f"the stop line never says it wrote nothing: {printed}")
+        self.assertEqual(tree(review.root), before, "doxo init wrote into the Review")
+        self.assertFalse((sub / "doxo.toml").exists() or (sub / "research").exists(),
+                         "doxo init made files of a second Review below the first")
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed, "the stop line printed the value of a key")
+
+
+class TheWrittenConfigIsTheOneDoxoReads(unittest.TestCase):
+    """The proof a researcher cannot make by reading the file: `doxo check` opens the Review and finds it well."""
+
+    def test_doxo_check_accepts_the_review_it_created(self):
+        here = project(self)
+        created, code = run_doxo(["init"], here, offline)
+        self.assertEqual(code, 0, created)
+
+        printed, code = run_doxo(["check"], here, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("search data consistent", printed,
+                      f"doxo check did not read the Review as a whole one: {printed}")
+        self.assertNotIn("doxo.toml", printed, f"doxo check stopped on the config `doxo init` wrote: {printed}")
+
+
+class AsksNothingSendsNothing(unittest.TestCase):
+    def test_it_reaches_no_source_and_holds_no_key_value(self):
+        here = project(self)
+        asked = []
+
+        printed, code = run_doxo(["init"], here, refused(asked))
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(asked, [], "doxo init asked a source")
+        written = (here / "doxo.toml").read_text()
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed, "doxo init printed the value of a key")
+            self.assertNotIn(secret, written, "doxo init wrote the value of a key into the Review")
+
+    def test_it_waits_for_no_input(self):
+        """Nothing in doxo reads the terminal, and a command that did would hang the researcher's first run and
+        any agent's. With stdin at end of file, an `input()` would raise instead of going unanswered."""
+        here = project(self)
+
+        with mock.patch.object(sys, "stdin", io.StringIO("")):
+            printed, code = run_doxo(["init"], here, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertTrue((here / "doxo.toml").is_file())
+
+
+class ItsPlaceInTheCommand(unittest.TestCase):
+    def test_its_help_says_a_second_run_changes_nothing(self):
+        printed, code = run_doxo(["init", "--help"], serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("usage: doxo init [-h]", printed)
+        self.assertIn("already has a doxo.toml is left as it is", " ".join(printed.split()))
+
+    def test_it_writes_the_fields_and_defaults_the_guide_shows(self):
+        """`doxo guide` and `doxo init` are the two places a first **Review**'s config is stated, one in prose
+        the researcher reads and one in the file the command writes. Two shapes there is one bug: copying the
+        guide, or running init, would leave a **Review** the other does not describe (bautheac/doxo#154)."""
+        here = project(self)
+        run_doxo(["init"], here, offline)
+
+        written = tomllib.loads((here / "doxo.toml").read_text())
+        guide, code = run_doxo(["guide"], serve=offline)
+        self.assertEqual(code, 0, guide)
+        shown = toml_example(guide)
+
+        self.assertEqual(sorted(written), sorted(shown),
+                         f"`doxo init` writes {sorted(written)}, the guide shows {sorted(shown)}")
+        for name in ("format", "searches", "bibliography"):
+            self.assertEqual(written[name], shown[name],
+                             f"`doxo init` and doxo guide disagree on {name}: {written[name]!r} "
+                             f"against {shown[name]!r}")
+
+
+if __name__ == "__main__":
+    unittest.main()
