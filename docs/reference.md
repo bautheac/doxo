@@ -37,7 +37,7 @@ doxo reads the config and checks `format` before any stage opens a data file or 
 
 ## Stages in detail
 
-The stages run in this order, and `doxo --help` lists them the same way. `doxo <stage> --help` gives that stage's arguments and what it writes. A stage that works on one **Search** takes its folder name, such as `search-2026-12-10`, never a path: a name doxo has no folder for stops the run and lists the **Searches** the **Review** holds. Each line ends with the environment variables that stage asks with, and the environment is the only place doxo reads credentials from. The commands `doxo --help` lists under `setup commands` are not stages, so they take no row below: `doxo guide` prints this whole workflow for the version that is installed, and asks nothing and writes nothing.
+The stages run in this order, and `doxo --help` lists them the same way. `doxo <stage> --help` gives that stage's arguments and what it writes. A stage that works on one **Search** takes its folder name, such as `search-2026-12-10`, never a path: a name doxo has no folder for stops the run and lists the **Searches** the **Review** holds. Each line ends with the environment variables that stage asks with, and the environment is the only place doxo reads credentials from. The commands `doxo --help` lists under `setup commands` are not stages, so they take no row below: `doxo guide` prints this whole workflow for the version that is installed, and asks nothing and writes nothing; `doxo status` says what has already been written and what to run next, and does neither (see [Status](#status)).
 
 1. **`doxo search <search> [source:query]`** the seed search, across OpenAlex, Semantic Scholar, CORE and arXiv, writing `<search>/records.jsonl` and `<search>/hits.tsv`. Asks with `openalex_api_key` and `core_api_key`, and with `semantic_scholar_api_key` where it is set.
 2. **`doxo dedupe [--retry-not-held] <search>`** turns the **Records** into **Works** by DOI, arXiv ID and normalised title, writing `<search>/works.jsonl`. It asks arXiv, which needs nothing, and Semantic Scholar only to find the DOI or arXiv ID a new **Work** lacks (see [Data traps](#data-traps)), with `semantic_scholar_api_key` where it is set. `--retry-not-held` asks Semantic Scholar again for the keys it did not hold; the answers are kept in `<search>/lookups.jsonl`.
@@ -53,6 +53,19 @@ The stages run in this order, and `doxo --help` lists them the same way. `doxo <
 12. **`doxo check`** checks that the **Review**'s committed data agrees with itself, and its bibliography with that data. It exits 1 on a problem and 0 otherwise, so CI can run it. It writes nothing and asks nothing.
 
 `doxo bibliography`, `doxo sync` and `doxo check` work on the whole **Review**, so they take no **Search** name. Run `doxo sync --dry-run` first: it lists what it would create, change and attach, old and new value for each field, and writes nothing. It also lists each field it would keep because a person changed it in the library. After changing `included.jsonl`, run `doxo bibliography` and `doxo sync`, then update the counts in the search log.
+
+## Status
+
+`doxo status` reads the files of the **Review** and prints, for each **Search**, which stages have produced their output, how many **Works** still await a decision, and the one step to run next. It asks no **Source** and writes no file, so it is always safe to run, and it is a setup command rather than a stage, so it takes no row of the list above. It says what the files are, not whether they agree with each other: `doxo check` is the gate for that.
+
+| Line | What it states |
+| --- | --- |
+| `search-2026-12-10:` | The **Search**, named as every stage takes it. |
+| `stages run:` | The stages whose output file is there: `records.jsonl` for `doxo search`, `works.jsonl` for `doxo dedupe`, any `snowball-<round>.jsonl` for `doxo snowball`, `included.jsonl` for `doxo add`, `expand.jsonl` for `doxo expand`, `versions.tsv` for `doxo versions`, and the bibliography file `doxo.toml` names for `doxo bibliography`. Five stages have no file of their own to show, so they are never listed: `doxo access` adds its two fields to the file `doxo add` wrote, `doxo inbox` files PDFs where `doxo versions` files PDFs, `doxo sync` writes to the library, and `doxo agreement` and `doxo check` write nothing. |
+| `unscreened:` | The **Works** of the **Search** with no line in `screening_decisions.txt`. A **Work** holding two IDs is counted once, under its First ID, and a line in one of the other screening files settles nothing here: this is the file `doxo add` trusts, and the file `doxo screen --accept` appends an agent's decisions into. |
+| `next:` | The step owed. In order: `doxo search`, `doxo dedupe`, the screening, the seed list, `doxo snowball`, `doxo add`, `doxo expand`, `doxo access`, `doxo versions`, `doxo inbox`, `doxo bibliography`. |
+
+That order is the order of [Starting a new Search](#starting-a-new-search), not the order of the stage list above, because `doxo add` runs before `doxo expand`. Two of those steps belong to a person rather than to a command, so their line names the file instead: the screening into `screening_decisions.txt`, and the seed list `seeds-<round>.txt` that `doxo snowball` reads. Because the screening is counted over every **Work** the **Search** holds, a second round of it comes back as the next step after `doxo expand`, and with it the second `doxo add` that step asks for. Once every file is there the line reads `doxo sync --dry-run`: nothing of the **Search** is owed, and the library is all that is left to write to. A **Review** with no **Search** in it says so and points at `doxo new-search`.
 
 ## Credentials
 

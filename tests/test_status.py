@@ -1,0 +1,315 @@
+"""`doxo status`: where each **Search** stands, read from the files its stages wrote.
+
+A researcher who has not memorised the stage order, and an agent that has not read it yet, both run this to
+find out what is owed next. Everything the report says comes from a file, so two things about the command are
+contract rather than detail: it asks no **Source**, and it writes no file. Both are proved the way
+`tests/test_guide.py` proves them for `doxo guide` -- a `serve` that records what doxo asked and then refuses it,
+so a green run says nothing was asked twice over, and the **Review**'s bytes compared before and after.
+
+The points a **Search** is met at are made by running the stages that make them, not by typing their output out:
+which file says a stage ran is the claim under test, and a fixture that guessed the name would pass a report
+reading that guess. `doxo search` answers through the faked network `tests/test_search.py` already pins its
+bytes against, and `doxo dedupe` needs only the arXiv check it makes about a **Work** that names an arXiv ID.
+Later tickets extend this file: `--json` (bautheac/doxo#175), the missing credentials of the next stage
+(bautheac/doxo#176), and the decisions an agent screen is waiting to have accepted (bautheac/doxo#180).
+"""
+import json, re, unittest
+
+import test_search
+from fake_network import ENV, Response, offline, run_doxo, throwaway_review, write
+
+NAME = "search-under-test"
+
+# The head of each of the three lines `doxo status` prints under a Search's name.
+RUN = "  stages run: "
+UNSCREENED = "  unscreened: "
+NEXT = "  next: "
+
+
+def tree(root):
+    """Every file of the Review, by path, as bytes."""
+    return {str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def refused(asked):
+    """A `serve` that records what doxo asked and then refuses it, so a green run proves nothing was asked."""
+    def serve(request):
+        asked.append(request.url)
+        return offline(request)
+    return serve
+
+
+def dedupe_answer(request):
+    """The one answer `doxo dedupe` needs for records that each carry a DOI: arXiv, finding nothing."""
+    if "arxiv" in request.url:
+        return Response(test_search.EMPTY_FEED)
+    return offline(request)
+
+
+def subcommands():
+    """Every name `doxo --help` offers, stage or setup command."""
+    printed, code = run_doxo(["--help"], serve=offline)
+    assert code == 0, printed
+    stages, setup = printed.split("setup commands:\n", 1)
+    return ({m.group(1) for m in re.finditer(r"^ {4}(\S+)\s", stages, re.M)}
+            | {m.group(1) for m in re.finditer(r"^ {2}(\S+) {2,}", setup, re.M)})
+
+
+class ReviewWithNothingYet(unittest.TestCase):
+    """What `doxo status` says before any Search exists, and what its help promises."""
+
+    def test_a_review_with_no_search_points_at_new_search(self):
+        review = throwaway_review(self)
+
+        printed, code = run_doxo(["status"], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("no Search", printed)
+        self.assertIn("doxo new-search", printed, "a researcher with no Search is sent somewhere else")
+        self.assertNotIn("Traceback", printed)
+
+    def test_a_search_folder_that_holds_no_search_is_an_empty_review(self):
+        review = throwaway_review(self, "notes-on-the-topic")  # not a search-* folder, so not a Search
+
+        printed, code = run_doxo(["status"], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("doxo new-search", printed)
+
+    def test_help_says_the_command_asks_nothing_and_writes_nothing(self):
+        printed, code = run_doxo(["status", "--help"], serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("usage: doxo status [-h]", printed)
+        steps = " ".join(printed.split())
+        self.assertIn("asks no source and writes no file", steps)
+        self.assertIn("screening_decisions.txt", steps, "the help never says what the count is taken from")
+
+
+class OneSearch(unittest.TestCase):
+    """The report of one Search, met at each point its files say it has reached."""
+
+    def setUp(self):
+        self.review = test_search.golden(self)
+        self.search = self.review.search(NAME)
+
+    def status(self):
+        """What `doxo status` prints here, having asked no source and written no file in the printing."""
+        asked = []
+        before = tree(self.review.root)
+
+        printed, code = run_doxo(["status"], self.review.root, refused(asked))
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(asked, [], "doxo status asked a source")
+        self.assertEqual(tree(self.review.root), before, "doxo status wrote into the Review")
+        for secret in ENV.values():
+            self.assertNotIn(secret, printed, "doxo status printed the value of a key")
+        self.assertNotIn("Traceback", printed)
+        return printed
+
+    def search_the_sources(self):
+        """Run the real seed search, so records.jsonl and hits.tsv are that stage's own bytes."""
+        printed, code = run_doxo(["search", NAME], self.review.root, test_search.served())
+        self.assertEqual(code, 0, printed)
+
+    def dedupe_the_records(self):
+        """Run the real dedupe, so works.jsonl holds the Works the report counts, and name them."""
+        self.search_the_sources()
+        printed, code = run_doxo(["dedupe", NAME], self.review.root, dedupe_answer)
+        self.assertEqual(code, 0, printed)
+        rows = (self.search / "works.jsonl").read_text(encoding="utf-8").splitlines()
+        return [json.loads(line)["id"] for line in rows]
+
+    def screen(self, ids, decision="inc"):
+        """Write the Search's own screening_decisions.txt, one line for each ID named."""
+        (self.search / "screening_decisions.txt").write_text(
+            "".join(f"{wid} {decision} I1\n" for wid in ids), encoding="utf-8")
+
+    def test_a_fresh_search_owes_the_seed_search(self):
+        printed = self.status()
+
+        self.assertIn(f"{NAME}:", printed)
+        self.assertIn(RUN + "none", printed)
+        self.assertIn(UNSCREENED + "0 works with no line in screening_decisions.txt", printed)
+        self.assertIn(NEXT + f"doxo search {NAME}", printed)
+
+    def test_after_the_seed_search_the_file_that_shows_it_ran_is_records(self):
+        self.search_the_sources()
+
+        printed = self.status()
+
+        self.assertIn(RUN + "search\n", printed)
+        self.assertIn(NEXT + f"doxo dedupe {NAME}", printed)
+
+    def test_works_from_the_real_stages_wait_for_a_screener(self):
+        """After `doxo search` and `doxo dedupe`, every Work of the Search is the researcher's to judge."""
+        works = self.dedupe_the_records()
+        self.assertGreater(len(works), 1, "dedupe left this test no Works to count")
+
+        printed = self.status()
+
+        self.assertIn(RUN + "search, dedupe\n", printed)
+        self.assertIn(UNSCREENED + f"{len(works)} works with no line in screening_decisions.txt", printed)
+        self.assertIn(NEXT + f"screen {len(works)} works into docs/research/{NAME}/screening_decisions.txt",
+                      printed, "the step owed does not name the file the Screener writes")
+
+    def test_screening_the_works_moves_the_next_step_to_the_seed_list(self):
+        works = self.dedupe_the_records()
+        self.screen(works)
+
+        printed = self.status()
+
+        self.assertIn(UNSCREENED + "0 works with no line in screening_decisions.txt", printed)
+        self.assertIn(NEXT + f"write the included ids of {NAME} into docs/research/{NAME}/seeds-1.txt", printed)
+
+    def test_the_seed_list_is_asked_for_once_and_a_round_moves_past_it(self):
+        """A Search with a round behind it is not asked to write a second seed list (docs/reference.md, step 3)."""
+        works = self.dedupe_the_records()
+        self.screen(works)
+        (self.search / "seeds-1.txt").write_text("W0001\n", encoding="utf-8")
+
+        self.assertIn(NEXT + f"doxo snowball {NAME} 1 docs/research/{NAME}/seeds-1.txt", self.status())
+        write(self.search / "snowball-1.jsonl", [{"id": "S1-0001", "title": "Snowballed", "passes_rule": True}])
+
+        printed = self.status()
+
+        self.assertIn(RUN + "search, dedupe, snowball\n", printed)
+        self.assertIn(UNSCREENED + "1 work", printed)  # the candidate the round found is the next one to screen
+
+    def test_a_work_is_counted_once_whichever_of_its_ids_the_screen_names(self):
+        """`doxo dedupe` may mark a Work merged_into an earlier one; a screen speaks for the Work, not the row."""
+        write(self.search / "works.jsonl", [
+            {"id": "W0001", "title": "One work", "doi": "10.1/one"},
+            {"id": "W0002", "title": "Another version of it", "doi": "10.1/two", "merged_into": "W0001"}])
+        for named in ("W0001 inc I1\n", "2 inc I1\n", "W0002 inc I1\n"):
+            with self.subTest(screen=named.strip()):
+                (self.search / "screening_decisions.txt").write_text(named, encoding="utf-8")
+                self.assertIn(UNSCREENED + "0 works with no line in screening_decisions.txt", self.status())
+
+    def test_add_is_owed_again_when_a_later_screen_includes_a_work_it_has_no_row_for(self):
+        """docs/reference.md, step 5: run `doxo expand`, screen, and run `doxo add` again."""
+        works = self.dedupe_the_records()
+        self.screen(works)
+        write(self.search / "snowball-1.jsonl", [])
+        write(self.search / "included.jsonl", [
+            {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "publisher"}])
+
+        printed = self.status()
+
+        self.assertIn(RUN + "search, dedupe, snowball, add\n", printed)
+        self.assertIn(NEXT + f"doxo add {NAME}", printed, "a screened-in Work with no Shortlist row goes unreported")
+
+    def test_a_finished_search_is_pointed_at_the_library_it_was_never_synced_to(self):
+        """Nothing of the Search is owed, so the report names the first stage that leaves no file to show."""
+        self.search_the_sources()
+        write(self.search / "works.jsonl", [{"id": "W0001", "title": "One work", "doi": "10.1/one"}])
+        self.screen(["W0001"])
+        (self.search / "seeds-1.txt").write_text("W0001\n", encoding="utf-8")
+        write(self.search / "snowball-1.jsonl", [])
+        write(self.search / "included.jsonl", [
+            {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "publisher"}])
+        write(self.search / "expand.jsonl", [])
+        (self.search / "versions.tsv").write_text("W0001\tfound\n", encoding="utf-8")
+        self.review.bibliography.write_text("@article{W0001,\n title = {One work}\n}\n", encoding="utf-8")
+
+        printed = self.status()
+
+        self.assertIn(RUN + "search, dedupe, snowball, add, expand, versions, bibliography\n", printed)
+        self.assertIn(NEXT + "doxo sync --dry-run", printed)
+
+    def test_a_pdf_left_for_doxo_inbox_is_the_step_owed(self):
+        """`doxo versions` ends by telling the researcher to download by hand; until one lands, nothing is owed."""
+        self.search_the_sources()
+        write(self.search / "works.jsonl", [{"id": "W0001", "title": "One work", "doi": "10.1/one"}])
+        self.screen(["W0001"])
+        write(self.search / "snowball-1.jsonl", [])
+        write(self.search / "included.jsonl", [
+            {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "none found"}])
+        write(self.search / "expand.jsonl", [])
+        (self.search / "versions.tsv").write_text("W0001\ttoolarge\n", encoding="utf-8")
+        self.review.bibliography.write_text("@article{W0001,\n title = {One work}\n}\n", encoding="utf-8")
+        self.assertIn(NEXT + "doxo sync --dry-run", self.status())
+
+        (self.search / "fulltext" / "inbox").mkdir(parents=True)
+        (self.search / "fulltext" / "inbox" / "download-W0001.pdf").write_bytes(b"%PDF\nOne work\n")
+
+        self.assertIn(NEXT + f"doxo inbox {NAME}", self.status())
+
+
+class ReportNamesOnlyWhatDoxoOffers(unittest.TestCase):
+    """Every stage and every command the report prints is one the installed doxo actually has.
+
+    The report is prose about a stage list, and a stage list moves: a ticket renames a stage, or a hand step
+    starts to look like a command, and the line a researcher is told to run is a line that fails. Both halves of
+    it are read back from `doxo --help`, which is where a reader of the report checks them anyway.
+    """
+
+    def report(self, review, cwd=None):
+        printed, code = run_doxo(["status"], cwd or review.root, offline)
+        self.assertEqual(code, 0, printed)
+        return printed
+
+    def test_every_stage_the_report_lists_is_a_stage_doxo_lists(self):
+        review = throwaway_review(self, NAME)
+        write(review.search(NAME) / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "One",
+                                                      "doi": "10.1/one", "arxiv": None}])
+        write(review.search(NAME) / "works.jsonl", [{"id": "W0001", "title": "One", "doi": "10.1/one"}])
+        (review.search(NAME) / "screening_decisions.txt").write_text("W0001 inc I1\n", encoding="utf-8")
+        offered = subcommands()
+
+        printed = self.report(review)
+
+        listed = [line[len(RUN):] for line in printed.splitlines() if line.startswith(RUN)]
+        self.assertEqual(len(listed), 1, printed)
+        self.assertNotEqual(listed[0], "none", "nothing was listed as run, so this test proved nothing")
+        for stage in listed[0].split(", "):
+            self.assertIn(stage, offered, f"doxo status lists {stage} as a stage; doxo --help does not")
+
+    def test_every_command_doxo_status_recommends_is_a_command_doxo_has(self):
+        """A `next:` line that starts with doxo has to name a subcommand, or the report sends a reader nowhere."""
+        review = throwaway_review(self, NAME)
+        write(review.search(NAME) / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "One",
+                                                      "doi": "10.1/one", "arxiv": None}])
+        write(review.search(NAME) / "works.jsonl", [{"id": "W0001", "title": "One", "doi": "10.1/one"}])
+        (review.search(NAME) / "screening_decisions.txt").write_text("W0001 inc I1\n", encoding="utf-8")
+        write(review.search(NAME) / "expand.jsonl", [])
+        offered = subcommands()
+
+        said = [line[len(NEXT):] for line in self.report(review).splitlines() if line.startswith(NEXT)]
+
+        self.assertTrue(said, "the report recommends nothing at all")
+        for line in said:
+            if line.startswith("doxo "):
+                self.assertIn(line.split()[1], offered, f"doxo status says to run {line!r}, which is no command")
+
+
+class SeveralSearches(unittest.TestCase):
+    """Each Search of the Review is reported on its own, and each by the name a stage takes."""
+
+    def test_each_search_gets_its_own_block_in_the_order_of_its_name(self):
+        review = throwaway_review(self, "search-b", "search-a")
+        write(review.search("search-a") / "records.jsonl", [{"source": "openalex", "query": "Q1",
+                                                            "title": "One", "doi": "10.1/one", "arxiv": None}])
+
+        printed, code = run_doxo(["status"], review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        blocks = [block.splitlines()[0] for block in printed.strip().split("\n\n")]
+        self.assertEqual(blocks, ["search-a:", "search-b:"], "the two Searches are not reported one each")
+        self.assertIn(RUN + "search\n", printed)
+        self.assertIn(UNSCREENED + "0 works", printed)
+        self.assertIn(NEXT + "doxo search search-b", printed)
+
+    def test_status_runs_from_a_folder_inside_the_review(self):
+        """Every subcommand finds doxo.toml by walking up, and so does this one."""
+        review = throwaway_review(self, NAME)
+
+        printed, code = run_doxo(["status"], review.search(NAME), offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn(f"{NAME}:", printed)
+
+
+if __name__ == "__main__":
+    unittest.main()
