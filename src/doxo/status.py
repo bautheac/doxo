@@ -55,6 +55,10 @@ LATER = ("screening-rescreen.txt", "screening-extra.txt")
 # "Starting a new Search", step 3). Only the first round is a step of the flow, so only it is asked for.
 SEEDS = "seeds-1.txt"
 
+# The file a person writes entries into beside a **Search**, which `doxo bibliography` folds into the export: the
+# only other input that bibliography reads besides the **Shortlist**s, and one no stage ever rewrites.
+MANUAL = "manual.bib"
+
 # The one file of the report that does not sit in the Search's folder: `doxo bibliography` writes the
 # bibliography the Review config names, for every Search of the Review at once.
 REVIEW = "<the file doxo.toml names as bibliography>"
@@ -228,20 +232,39 @@ def needs_a_copy(search):
 
 
 def unhunted(search, needing, ids):
-    """The **Works** needing a copy that `versions.tsv` holds no row for.
+    """The **Works** needing a copy that `versions.tsv` has no settled row for.
 
     `doxo versions` records each work as it is attempted, so a file from an earlier run covers the works that run
-    hunted and nothing else: a **Work** screened in afterwards, or a run cut short part way through, leaves its
-    rows absent. Reading the rows rather than the file's presence is what keeps the step from going quiet on a
-    **Search** whose newest work nobody has hunted yet, and the names are matched through `doxo work_ids` because
-    a hunt records a work by whichever of its IDs the **Shortlist** row carried.
+    hunted and nothing else: a **Work** screened in afterwards, or one a run cut short never reached, has no row.
+    A row reading `failed` is no hunt either -- the stage printed what failed and went on, and rerunning it is what
+    settles those works (docs/reference.md, "Data traps") -- while `none` and `toolarge` are answers: the first
+    says no open copy was found, the second sends the **Work** to the hand download `doxo inbox` files. Names are
+    matched through `doxo work_ids`, because a hunt records a work by whichever of its IDs the row carried.
     """
-    tried = set()
     path = os.path.join(search, "versions.tsv")
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            tried = {ids.first(line.split("\t", 1)[0]) for line in f.read().splitlines()[1:] if line.strip()}
-    return [wid for wid in needing if ids.first(wid) not in tried]
+    if not os.path.exists(path):
+        return list(needing)
+    with open(path, encoding="utf-8") as f:
+        rows = f.read().splitlines()[1:]  # the header, as doxo versions writes it
+    settled = {}
+    for row in rows:
+        fields = row.split("\t")
+        if fields[0]:
+            settled[ids.first(work_id(fields[0]))] = fields[1] if len(fields) > 1 else ""
+    return [wid for wid in needing if settled.get(ids.first(wid), "") in ("", "failed")]
+
+
+def export_inputs(review):
+    """Every file `doxo bibliography` reads to write the **Review**'s one bibliography.
+
+    The **Shortlist** of each **Search** that has one, and every `manual.bib` beside them: the entry made by hand
+    is folded into the export, so writing or repairing one is as much a reason to re-export as screening a new
+    **Work** in -- and `manual.bib` is one of the files a person writes, never a stage.
+    """
+    files = []
+    for search in review.all_searches():
+        files += [at for at in (shortlist.path(search), os.path.join(search, MANUAL)) if os.path.exists(at)]
+    return files
 
 
 def unfiled(search):
@@ -339,9 +362,11 @@ def standing(search, review):
         # names the same command for the rest of the Search's life.
         Step("inbox", bool(waiting) and to_hunt, ("doxo", "inbox", name), runs=short),
         # The bibliography is the Review's one file, so owing it is a Review-wide question: it is owed again once
-        # any Shortlist of the Review is newer than it is, which is what "after changing included.jsonl, run doxo
-        # bibliography" means (docs/reference.md). Existence still decides the `stages run:` line above.
-        Step("bibliography", not exported_since(review, shortlists), ("doxo", "bibliography"), runs=bool(shortlists)),
+        # any file it is written from is newer than it -- a Shortlist changed since, or a hand entry added to
+        # manual.bib -- which is what "after changing included.jsonl, run doxo bibliography" means. Existence
+        # still decides the `stages run:` line above.
+        Step("bibliography", not exported_since(review, export_inputs(review)), ("doxo", "bibliography"),
+             runs=bool(shortlists)),
         Step("sync", True, ("doxo", "sync", "--dry-run"), runs=shortlists),
         Step("check", True, ("doxo", "check")),  # the gate, always runnable: it reads the Review and writes nothing
     )

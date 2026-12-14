@@ -528,6 +528,48 @@ class RecommendationsThatCanRun(unittest.TestCase):
         self.assertIn(NEXT + f"doxo versions {NAME}", status(self, self.review),
                       "a work on the Shortlist with no row in versions.tsv is not owed a hunt")
 
+    def test_a_failed_hunt_is_owed_another(self):
+        """`failed` in versions.tsv is not a hunt: the stage printed what failed and went on.
+
+        docs/reference.md, "Data traps": "`doxo versions` tries each download once, with no retry, goes on, and
+        records the **Work** as `failed` unless it found a copy or the row already read `found` or `rejected`.
+        Rerun it to settle those works." A report that read the row as coverage would send the **Review** to the
+        export and never retry, even after the **Source** recovers.
+        """
+        self.hand_round("none found", pdf=None, versions=False)
+        hunted(self.search, "W0001", "W0002", result="failed")
+
+        self.assertIn(NEXT + f"doxo versions {NAME}", status(self, self.review))
+
+    def test_a_settled_hunt_is_not_owed_another(self):
+        """The other side of the same column: `none` is an answer, and `toolarge` is the hand download's turn."""
+        for result in ("none", "toolarge", "found"):
+            with self.subTest(result=result):
+                self.hand_round("none found", pdf=None, versions=False)
+                hunted(self.search, "W0001", "W0002", result=result)
+
+                self.assertNotIn(NEXT + f"doxo versions {NAME}", status(self, self.review))
+
+    def test_a_hand_written_bibliography_entry_owes_the_export_again(self):
+        """`manual.bib` is one of the two files `doxo bibliography` reads, and no stage ever rewrites it.
+
+        The export is owed when the entry made by hand is newer than it, not only when a **Shortlist** is: a
+        **Work** with no DOI and no arXiv ID is only in the bibliography because someone wrote its entry, and a
+        correction to that entry would otherwise never be exported.
+        """
+        self.hand_round("none found", pdf=None)
+        hunted(self.search, "W0001", "W0002", result="none")
+        write(self.search / "expand.jsonl", [])
+        self.review.bibliography.write_text("@article{W0001,\n title = {One work}\n}\n", encoding="utf-8")
+        self.assertNotIn(NEXT + "doxo bibliography", status(self, self.review))
+
+        (self.search / "manual.bib").write_text("% W0002\n@article{W0002,\n title = {Two work}\n}\n",
+                                                encoding="utf-8")
+        os.utime(self.search / "manual.bib", (time.time() + 5, time.time() + 5))
+
+        self.assertIn(NEXT + "doxo bibliography", status(self, self.review),
+                      "a manual entry newer than the bibliography is not noticed")
+
     def test_an_entry_the_reader_refuses_is_not_counted_as_a_waiting_copy(self):
         """A login page saved into the inbox stays there by design, and `doxo inbox` says so and moves on."""
         self.hand_round("none found", pdf=None)
@@ -675,11 +717,11 @@ def empty(request):
     return Response({"results": [], "meta": {"count": 0}, "total": 0})
 
 
-def hunted(folder, *ids):
-    """A versions.tsv that has hunted those works, in the shape `doxo versions` writes: header, then one row each."""
+def hunted(folder, *ids, result="found"):
+    """A versions.tsv that has hunted those works, in the shape `doxo versions` writes: header, then one row."""
     header = "id\tresult\thost\tcandidates_tried\tscholar\turl"
     (folder / "versions.tsv").write_text(
-        header + "".join(f"\n{wid}\tfound\tpublisher.example\t2\t\t" for wid in ids) + "\n", encoding="utf-8")
+        header + "".join(f"\n{wid}\t{result}\tpublisher.example\t2\t\t" for wid in ids) + "\n", encoding="utf-8")
 
 
 def recommended(printed):
