@@ -112,9 +112,9 @@ The names, and the stages that ask each one:
     semantic_scholar_api_key    optional until expand needs it
     crossref_mailto             expand, bibliography
     serpapi_key                 versions
-    altero_api_url              sync
-    altero_api_key              sync
-    altero_user_id              sync
+    zotero_api_url              sync
+    zotero_api_key              sync
+    zotero_user_id              sync
 
 A stage missing a credential it needs stops before it opens a data file or asks
 a Source anything, with one line naming every one it lacks and saying how to

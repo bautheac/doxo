@@ -34,7 +34,7 @@ doxo contacts eight services. All but arXiv want a credential, listed below by t
 | Crossref | `crossref_mailto` | **Yes** | No signup: any email you control, sent as the `mailto` parameter | `expand`, `bibliography` |
 | Unpaywall | `unpaywall_email` | **Yes** | No signup: [unpaywall.org/products/api](https://unpaywall.org/products/api) | `add`, `access` |
 | SerpAPI (Google Scholar) | `serpapi_key` | **Yes** | [serpapi.com](https://serpapi.com) — paid. Without it, skip `doxo versions` and download the PDFs yourself. | `versions` |
-| Reference library (Altero) | `altero_api_url`, `altero_api_key`, `altero_user_id` | **Yes** | Your own Altero, the self-hosted Zotero API: [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) | `sync` |
+| Reference library (Zotero) | `zotero_api_url` (optional), `zotero_api_key`, `zotero_user_id` | **Yes** | [zotero.org/settings/keys](https://www.zotero.org/settings/keys) — the key and the library ID from your Zotero settings. Altero, or any other Zotero-compatible server, is reached by setting `zotero_api_url`: [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) | `sync` |
 
 ## Install
 
@@ -66,7 +66,7 @@ Pin an exact version, and commit `uv.lock` with your data. The version records w
 format = 1
 searches = "research"                     # the folder that holds your searches
 bibliography = "research/references.bib"  # where doxo writes the bibliography
-collection = "My review"                  # the Altero collection doxo sync fills
+collection = "My review"                  # the Zotero collection doxo sync fills
 ```
 
 doxo finds this file from any subfolder, the way git finds `.git`.
@@ -141,7 +141,7 @@ doxo check
 7. **`doxo versions <search>`** downloads a free PDF of each paper that still lacks one. Needs `openalex_api_key`, `semantic_scholar_api_key` and `serpapi_key`.
 8. **`doxo inbox <search>`** files the PDFs you downloaded yourself under their paper IDs. Needs nothing.
 9. **`doxo bibliography`** writes one BibTeX file of every included paper. Needs `crossref_mailto`.
-10. **`doxo sync [--overwrite] [--dry-run]`** copies the shortlist into a Zotero-compatible library. Needs `altero_api_url`, `altero_api_key` and `altero_user_id`.
+10. **`doxo sync [--overwrite] [--dry-run]`** copies the **Shortlist** into your Zotero library. Needs `zotero_api_key` and `zotero_user_id`; `zotero_api_url` only to reach Altero or another server that speaks the Zotero API.
 11. **`doxo agreement <search>`** reports how far a second screener agrees with the first. Needs nothing.
 12. **`doxo check`** checks that your committed data and bibliography agree, and prints a coverage line for each source a search skipped for want of its key. It exits 1 on a problem, so CI can run it. Needs nothing.
 

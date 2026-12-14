@@ -12,6 +12,16 @@ uv lock --check
 PYTHONDONTWRITEBYTECODE=1 uv run -q python -W ignore::ResourceWarning -m unittest discover -q -s tests
 # The unit tests of sync's decisions fail when a branch they name is removed (bautheac/doxo#137).
 uv run -q python scripts/mutation_check.py
+# The library credentials are Zotero's. The old Altero names may be written down in three places only: the
+# rename map in credentials.py -- a line of it names the replacement beside the old name, and a stale lookup
+# without one is what this catches -- the test that runs the refusal, and the ADR that records the decision.
+# `--exclude=check.sh`: this file hunts the names, so it is the only other place they appear.
+# A hit anywhere else is a name this rename did not reach (bautheac/doxo#164).
+if grep -rIn --exclude-dir=adr --exclude=check.sh -e altero_api_url -e altero_api_key -e altero_user_id src tests docs README.md scripts | grep -v -e '^tests/test_library_sync.py:' -e '^src/doxo/credentials\.py:.*zotero_'; then
+    echo "an old Altero variable name survived above: rename it to its zotero_* name." >&2
+    echo "A refusal that names it on purpose belongs in credentials.py's RENAMED map or in tests/test_library_sync.py." >&2
+    exit 1
+fi
 # The package, its tests and this repository's own tooling, over their named folders. Not a glob over
 # the whole tree: a checkout can sit beside other checkouts of the same repository, which are not
 # this one's to lint.
