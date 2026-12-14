@@ -102,9 +102,9 @@ A step is named only when its command can run at all, because an agent follows t
 | Field | What it holds |
 | --- | --- |
 | `format` | The version of this shape: the integer `1`. A later doxo adds a field by raising the number rather than by changing what a field means, so a reader knows which shape it holds before it acts on any of it. |
-| `searches` | One object per **Search** of the **Review**, earliest first -- the order the text report prints its blocks in. An empty list means the **Review** holds no **Search** yet, which is what `doxo new-search` writes one. |
+| `searches` | One object per **Search** of the **Review**, earliest first -- the order the text report prints its blocks in. An empty list means the **Review** holds no **Search** yet, and `doxo new-search` is the command that writes one. |
 | `name` | The **Search**'s folder name: the word every stage takes on the command line, and the one the commands in `next_argv` use. |
-| `done` | The stages whose output file is there, in the order the flow runs them -- the list the `stages run:` line spells out, and the same five stages it says nothing about are absent here too. |
+| `done` | The stages whose output file is there, in the order the flow runs them -- the list the `stages run:` line spells out, and the five stages that line says nothing about are absent here as well. |
 | `unscreened` | The **First ID** of every **Work** of the **Search** with no line in `screening_decisions.txt`, as `unscreened:` counts them: the count is the length of this list, and the list says which **Works** they are. |
 | `todo` | The step `next` recommends -- a stage's name, or `screen` or `seeds` for the two steps a person does by hand, or `clash` for the one state no stage answers. Read this for what kind of step is owed; do not read it as the command, because the two differ for a clashing **Search**, whose step is `clash` and whose command is `doxo check`. |
 | `next` | The same step as one line of text, word for word what `next:` prints: a command, or the sentence a person is asked to carry out. |
