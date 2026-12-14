@@ -58,8 +58,16 @@ class WritesTheDefinition(unittest.TestCase):
         printed, code = run_doxo(["new-search", ONE], self.review.root, offline)
 
         self.assertEqual(code, 0, printed)
+        self.assertIn(f"created {NAME} with 1 query: docs/research/{NAME}/search.toml", printed)
         self.assertTrue((self.review.search(NAME) / "search.toml").is_file(),
                         f"doxo new-search left no search.toml behind: {printed}")
+
+    def test_the_printed_count_is_the_arguments_it_was_given(self):
+        """A broken shell quote eats a query, so the line says how many landed in families."""
+        printed, code = run_doxo(["new-search", ONE, ANOTHER, ONE], self.review.root, offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn(f"created {NAME} with 3 queries:", printed)
 
     def test_the_file_holds_the_date_filled_in_and_a_family_per_query(self):
         run_doxo(["new-search", ONE, ANOTHER], self.review.root, offline)
@@ -149,28 +157,69 @@ class WritesTheLineTheSourcesAreAsked(unittest.TestCase):
 
 
 class WritesWhatIsTyped(unittest.TestCase):
-    """The query line reaches the file unchanged, whatever quoting it holds, and doxo can read it back."""
+    """The query line survives the file whatever quoting it holds, and `doxo search` runs on the result.
 
-    QUERIES = ['"large language model" OR LLM', "analysts' forecasts", "bank's OR 'bond' pricing",
-               'says "both" and an apostrophe\'s too', "C++ equity research", "équité research analyst"]
+    Each case is the one a researcher can actually type, and each takes a different branch of the command's
+    writing: plain words and an apostrophe alone go in double quotes, a double quote goes in single quotes,
+    and both together, or a control character at all, go in escapes. Only the last group can be written
+    wrongly -- a raw newline in a one-line TOML string, or a character beyond the Basic Plane as the pair of
+    surrogates JSON escapes to by default -- and `tomllib`, which is what `doxo search` reads the definition
+    with, is what refuses them (found by the reviewer bot on this command).
+    """
 
-    def setUp(self):
-        self.review = throwaway_review(self)
+    CASES = (
+        ("plain words", "large language model analyst report"),
+        ("a double quote", '("large language model" OR LLM) AND "equity research"'),
+        ("an apostrophe and no double quote", "analysts' forecasts for a bank's capital"),
+        ("both quote kinds", 'says "both" and an apostrophe\'s too'),
+        ("a line break, as a pasted query holds", "bank\nAND capital"),
+        ("a carriage return", "bank\rAND capital"),
+        ("a tab", "bank\tAND capital"),
+        ("a character beyond the Basic Plane, and both quote kinds", '"bank" analyst\'s \U0001F4C8'),
+        ("a delete", "bank\x7fAND capital"),
+        ("a backslash", "C:\\ equity OR C++"),
+        ("an accented word", "équité research analyst"),
+    )
 
-        printed, code = run_doxo(["new-search", *self.QUERIES], self.review.root, offline)
+    def definition(self):
+        """One **Search** of all of them, read back with the parser the stages use."""
+        review = throwaway_review(self)
+
+        printed, code = run_doxo(["new-search", *[query for _, query in self.CASES]], review.root, offline)
+
         self.assertEqual(code, 0, printed)
-        self.definition = tomllib.loads((self.review.search(NAME) / "search.toml").read_text())
+        return review, tomllib.loads((review.search(NAME) / "search.toml").read_text())
 
     def test_each_query_comes_back_as_it_was_typed(self):
-        self.assertEqual([block["query"] for block in self.definition["queries"].values()],
-                         list(self.QUERIES))
+        _, definition = self.definition()
 
-    def test_doxo_search_runs_on_a_definition_full_of_quotation_marks(self):
-        printed, code = run_doxo(["search", NAME], self.review.root, empty)
+        self.assertEqual([block["query"] for block in definition["queries"].values()],
+                         [query for _, query in self.CASES])
+
+    def test_each_family_is_numbered_before_its_words(self):
+        """Two queries of the same shape still get two blocks: the number is what makes a family unique."""
+        _, definition = self.definition()
+
+        self.assertEqual(list(definition["queries"]),
+                         ["Q1_large_language_model", "Q2_large_language_model",
+                          "Q3_analysts_forecasts_for", "Q4_says_both_an", "Q5_bank_capital",
+                          "Q6_bank_capital", "Q7_bank_capital", "Q8_bank_analyst_s", "Q9_bank_capital",
+                          "Q10_c_equity_c", "Q11_quit_research_analyst"])
+
+    def test_doxo_search_runs_on_a_definition_holding_every_one(self):
+        review, _ = self.definition()
+        rows = []
+
+        def serve(request):
+            rows.append(request.url.split("/")[2])
+            return empty(request)
+
+        printed, code = run_doxo(["search", NAME], review.root, serve)
 
         self.assertEqual(code, 0, printed)
-        rows = (self.review.search(NAME) / "hits.tsv").read_text().splitlines()
-        self.assertEqual(len(rows) - 1, 4 * len(self.QUERIES), "one hits row per Source and family")
+        self.assertEqual(len(rows), 4 * len(self.CASES), "one request per Source and family")
+        hits = (review.search(NAME) / "hits.tsv").read_text().splitlines()
+        self.assertEqual(len(hits) - 1, 4 * len(self.CASES), "one hits row per Source and family")
 
 
 class KeepsWhatTheReviewHas(unittest.TestCase):

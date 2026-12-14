@@ -11,8 +11,12 @@ This is a setup command, not a stage: its row is in `doxo.cli.SETUP`, so `doxo -
 
 It asks no **Source**, reads no credential, and waits for no input. It translates nothing either: a query
 line doxo cannot read is `doxo search`'s to name, before it sends a request, and it names the file and the
-family that hold it -- so the line typed here reaches the file unchanged, and one bad query costs no
+family that hold it -- so a query typed here reaches its family as typed, and one bad line costs no
 **Search** folder.
+
+The file is built whole, read back with the parser `doxo search` uses, and only then is the folder made and
+the file written through `doxo safe_write`, which is why a run ends with a **Search** doxo can read or with
+the **Review** as it was.
 """
 import argparse
 import datetime
@@ -20,9 +24,11 @@ import json
 import os
 import re
 import sys
+import tomllib
 
 from doxo import search_name
 from doxo.review import find
+from doxo.safe_write import write_text
 
 # How many of a query's words go into its family's name, and how long one of them may run.
 WORDS = 3
@@ -38,18 +44,26 @@ def today():
     return datetime.date.today()
 
 
-def quoted(value):
-    """The value as a **Search** definition writes a string.
+# What no TOML string holds raw, of either quoting: the control characters, and DEL besides.
+CONTROL = {chr(code) for code in range(0x20)} | {"\x7f"}
 
-    Double quotes while the value can carry them, single quotes when it holds a double one, since a query
-    is full of those and an escaped `\\"` is not what a researcher wants to edit. Only a value holding
-    both is escaped, which is what makes the file parse whatever was typed.
+
+def quoted(value):
+    """The value as a **Search** definition writes a string, in the form it reads back from.
+
+    Double quotes while the value can carry them, single quotes when it holds a double one -- a query is
+    full of those, and an escaped `\\"` is not what a researcher wants to edit -- and an escaped string for
+    what neither can hold. No TOML string holds a control character raw, so a query pasted over two lines is
+    written as one line with `\\n` in it, which is the same query to `doxo search`.
     """
-    if not any(char in '"\\' or char < " " or char == "\x7f" for char in value):
+    raw = not any(char in CONTROL for char in value)
+    if raw and not any(char in '"\\' for char in value):
         return f'"{value}"'
-    if "'" not in value:
+    if raw and "'" not in value:
         return f"'{value}'"
-    return json.dumps(value)
+    # json's own default would write a character beyond the Basic Plane as a pair of surrogates, which is no
+    # Unicode scalar value and so no TOML character; DEL is the one control character json leaves raw.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007F")
 
 
 def family(query, number):
@@ -125,6 +139,9 @@ def main(argv):
     path = folder / "search.toml"
     log = os.path.relpath(review.searches / f"search-log-{day.isoformat()}.md", review.root)
     written = definition(day, log, args.query)
+    tomllib.loads(written)  # read back before a folder exists to hold it: a bad file costs no Search
     folder.mkdir()
-    path.write_text(written, encoding="utf-8")
-    print(f"created {name} with {len(args.query)} queries: {os.path.relpath(path, review.root)}")
+    write_text(path, written)
+    families = len(args.query)
+    print(f"created {name} with {families} {'query' if families == 1 else 'queries'}: "
+          f"{os.path.relpath(path, review.root)}")
