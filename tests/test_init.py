@@ -12,8 +12,7 @@ running it twice is harmless, because a researcher and an agent run it without c
 setup command rather than a stage, it asks no **Source** anything, needs no key, and waits for no typed
 input, so a first run can never hang.
 """
-import io, sys, tomllib, unittest
-from unittest import mock
+import tomllib, unittest
 
 from fake_network import ENV, offline, run_doxo, throwaway_review
 
@@ -220,12 +219,13 @@ class AsksNothingSendsNothing(unittest.TestCase):
             self.assertNotIn(secret, written, "doxo init wrote the value of a key into the Review")
 
     def test_it_waits_for_no_input(self):
-        """Nothing in doxo reads the terminal, and a command that did would hang the researcher's first run and
-        any agent's. With stdin at end of file, an `input()` would raise instead of going unanswered."""
+        """One doxo command reads a line you type, `doxo keys set`: it never asks for it, and it fails the
+        same way whether input exists or not. `doxo init` is not that command, and one that waited here would
+        hang the researcher's first run and any agent's: `run_doxo` hands every run an empty standard input, so
+        an `input()` in this command would raise rather than go unanswered."""
         here = project(self)
 
-        with mock.patch.object(sys, "stdin", io.StringIO("")):
-            printed, code = run_doxo(["init"], here, offline)
+        printed, code = run_doxo(["init"], here, offline)
 
         self.assertEqual(code, 0, printed)
         self.assertTrue((here / "doxo.toml").is_file())

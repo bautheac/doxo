@@ -6,16 +6,42 @@ doxo has no docs beside it to read. Every test runs the command the way those re
 they see -- the printed text, the exit code, and the two things a guide must never do: ask a **Source**
 anything, or write a file.
 
-The guide shows two files the researcher writes, fenced as a reader copies them. Those examples are the
-whole setup step for someone who has never run doxo, so they are not read as prose here: they are parsed,
-and then handed back to the command that reads them. A wording check passes a config `doxo` stops on, and
-a guide that hands out an unusable `doxo.toml` stops every stage of a **Review** before its first **Search**.
+The guide shows two files, fenced as a reader copies them: `doxo init` writes the first and `doxo
+new-search` the second. Those examples are the whole setup step for someone who has never run doxo, so
+they are not read as prose here: they are parsed, and then handed back to the command that reads them. A
+wording check passes a config `doxo` stops on, and a guide that hands out an unusable `doxo.toml` stops
+every stage of a **Review** before its first **Search**.
 """
-import tomllib, unittest
+import ast, pathlib, re, tomllib, unittest
 
+from doxo.cli import STAGES, SETUP
 from fake_network import ENV, Response, offline, run_doxo, throwaway_review
 
 FENCE = "```"
+PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "src" / "doxo"
+
+# The guarantee about typed input, as `src/doxo/guide.txt` states it and as every other place that promises
+# it must repeat it (bautheac/doxo#218). It was once "no doxo command waits for typed input", which
+# `doxo keys set` made false: the true claim is narrower, so it is written once, checked against the guide
+# and against the package below, and copied verbatim wherever a document needs it, so the sites cannot
+# drift apart a second time.
+INPUT_GUARANTEE = ("One doxo command reads a line you type, `doxo keys set`: it never asks for it, and it "
+                   "fails the same way whether input exists or not.")
+
+# The names in a module's syntax tree that mean it takes a line from the caller. Read off the tree, so a
+# module whose prose merely talks about standard input does not count: only `keys.py` reads one today.
+READS = ("input", "getpass", "stdin")
+
+
+def reads_typed_input(path):
+    """Whether this module's code, and not its comments, takes a line from the researcher."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Attribute) and node.attr in READS:
+            return True
+        if isinstance(node, ast.Name) and node.id in READS:
+            return True
+    return False
+
 
 # Fenced blocks of the guide that are not a file doxo reads, keyed by the block's first line and mapped to
 # the reason each is fenced anyway. Anything fenced is parsed as TOML unless it is named here, so a new
@@ -108,6 +134,45 @@ class Guide(unittest.TestCase):
         self.assertEqual(code, 0, printed)
         self.assertIn("usage: doxo guide [-h]", printed)
         self.assertIn("asks nothing and writes nothing", " ".join(printed.split()))
+
+
+class GuideStatesTheInputGuarantee(unittest.TestCase):
+    """The guide's promise about typed input, checked against the code rather than trusted.
+
+    An agent that believed the old sentence -- no doxo command waits for typed input -- would run
+    `doxo keys set` with nothing attached and sit there. The replacement is only honest while one command
+    reads a line, so this reads the number off the package rather than off the prose: a future stage that
+    starts asking the researcher something reddens it, and so does a guide that rewords the promise in one
+    place only (bautheac/doxo#218).
+    """
+
+    def setUp(self):
+        printed, code = run_doxo(["guide"], serve=offline)
+        self.assertEqual(code, 0, printed)
+        self.flat = " ".join(printed.split())
+
+    def commands_that_read_a_line(self):
+        """The subcommands `doxo` has whose own module reads standard input, named in help order."""
+        readers = {path.stem for path in PACKAGE.glob("*.py") if reads_typed_input(path)}
+        return [name for name, module, _ in (*STAGES, *SETUP) if module in readers]
+
+    def test_the_guide_promises_the_guarantee_once(self):
+        self.assertEqual(self.flat.count(INPUT_GUARANTEE), 1,
+                         f"the guide does not state the input guarantee once: {INPUT_GUARANTEE!r}")
+        self.assertNotIn("No doxo command waits", self.flat,
+                         "the guide is back to claiming that no command reads typed input")
+
+    def test_the_command_it_names_is_the_only_one_that_reads_a_line(self):
+        named = sorted({match.group(1) for match in re.finditer(r"reads a line you type, `doxo (\S+)", self.flat)})
+        self.assertEqual(named, sorted(self.commands_that_read_a_line()),
+                         "the guide's input guarantee names a command that reads no line, or leaves out one "
+                         "that does")
+
+    def test_the_other_place_that_promises_it_uses_the_same_words(self):
+        """`tests/test_init.py` proves `doxo init` waits for nothing, in prose, beside the guide."""
+        held = (pathlib.Path(__file__).resolve().parent / "test_init.py").read_text(encoding="utf-8")
+        self.assertIn(INPUT_GUARANTEE, " ".join(held.split()),
+                      "test_init.py and the guide no longer promise the same thing about typed input")
 
 
 class GuideShowsFilesDoxoAccepts(unittest.TestCase):
