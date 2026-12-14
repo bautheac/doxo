@@ -38,12 +38,14 @@ doxo contacts eight services. All but arXiv want a credential, listed below by t
 
 ## Install
 
-doxo is on PyPI. Install the command with [uv](https://docs.astral.sh/uv/):
+doxo is on PyPI. Install the command with [uv](https://docs.astral.sh/uv/), then run it in the folder that holds your research:
 
 ```
 uv tool install doxo
-doxo --version
+doxo init
 ```
+
+`doxo init` writes `doxo.toml` with the defaults `doxo guide` shows, naming the library collection after the folder, and creates the `research` folder that holds your **Searches**, so nothing has to be configured by hand. Where `doxo.toml` already exists it changes nothing and says so: you or your agent can run it without checking first.
 
 `pipx install doxo` or `pip install doxo` work too.
 
