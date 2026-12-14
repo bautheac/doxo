@@ -52,6 +52,14 @@ STORES = ("sops", "homelab", "/srv", "exec-env", "keyring", "dotenv", "secrets",
 HARD = re.compile(r"""os\.environ\[\s*['"](\w+)['"]""")
 SOFT = re.compile(r"""os\.environ\.get\(\s*['"](\w+)['"]""")
 
+# The one lookup. A stage asks for a credential by name, so this is where a need is written now.
+LOOKUP = re.compile(r"""credential\(\s*['"](\w+)['"]""")
+CALLED = re.compile(r"""credential\(""")
+
+# Every way a file can reach past that lookup into the environment. The scan reads the file's text rather
+# than its syntax, so it names each spelling instead of relying on the two regexes above alone.
+ENVIRONMENT = re.compile(r"""os\.(?:environ|getenv)\b|\bgetenv\s*\(|(?<![\w.])environ\s*\[|import\s+environ\b""")
+
 
 def tree(root):
     """Every file under root, with its bytes: what a refused run must leave untouched."""
@@ -123,13 +131,27 @@ def reachable(module):
     return seen
 
 
+def direct_reads(source):
+    """The ways this file text reaches the environment for a value of its own."""
+    return [match.group(0).strip() for match in ENVIRONMENT.finditer(source)]
+
+
+def looked_up(source):
+    """The credentials this file text asks the credentials module for, each named in the code."""
+    return set(LOOKUP.findall(source))
+
+
 def read_names(modules):
-    """(read outright, read with a default) across these modules."""
+    """(read outright, read with a default) across these modules.
+
+    A lookup is a read with a default: it answers None rather than raising, so what a stage must
+    preflight is what it declares, and its own file is checked against that declaration.
+    """
     hard, soft = set(), set()
     for name in modules:
         source = text(name)
         hard |= set(HARD.findall(source))
-        soft |= set(SOFT.findall(source))
+        soft |= set(SOFT.findall(source)) | looked_up(source)
     return hard, soft
 
 
@@ -349,6 +371,43 @@ class NoStoreIsNamed(unittest.TestCase):
                     self.assertNotIn(store, printed.lower(), f"doxo {argv[0]} --help names {store}")
 
 
+class OneLookupReadsEveryCredential(unittest.TestCase):
+    """The credentials module holds the lookup, and is the only module that reaches the environment.
+
+    The gate is deliberately wider than credentials: a file that reads the environment at all can read a
+    key out of it, so any such line is refused, not only one naming a key. Being text, the scan still
+    misses a read that never spells the word, as `getattr(os, "en" + "viron")` would; it is written to
+    catch the ordinary spellings a refactor reaches for, not deliberate concealment.
+    """
+
+    def files(self):
+        """Every package file but the one that owns the lookup."""
+        return [path for path in sorted(PKG.glob("*.py")) if path.stem != "credentials"]
+
+    def test_no_module_reads_a_credential_from_the_environment_itself(self):
+        reach = {path.name: direct_reads(path.read_text()) for path in self.files()}
+        self.assertEqual({name: hits for name, hits in reach.items() if hits}, {},
+                         "these files reach the environment instead of asking doxo.credentials")
+
+    def test_every_lookup_names_the_credential_in_the_code(self):
+        """A name built at run time is invisible to the checks here, so asking with one is refused."""
+        loose = {}
+        for path in self.files():
+            source = path.read_text()
+            unnamed = len(CALLED.findall(source)) - len(LOOKUP.findall(source))
+            if unnamed:
+                loose[path.name] = unnamed
+        self.assertEqual(loose, {}, "these files ask for a credential by a name not written in the file")
+
+    def test_the_scan_sees_each_way_of_reaching_the_environment(self):
+        """The gate above reads text, so it is only as wide as the spellings it names."""
+        for spelling in ('os.environ["serpapi_key"]', "os.environ.get('crossref_mailto')",
+                         'os.getenv("altero_api_key")', 'environ["openalex_api_key"]',
+                         'from os import environ', 'list(os.environ.keys())'):
+            with self.subTest(spelling=spelling):
+                self.assertNotEqual(direct_reads(spelling), [], f"{spelling} slips past the scan")
+
+
 class DeclarationsMatchTheCode(unittest.TestCase):
     """What a stage declares is what its code can read, so its preflight can never be one name short."""
 
@@ -360,6 +419,15 @@ class DeclarationsMatchTheCode(unittest.TestCase):
                 self.assertTrue(hard <= declared, f"doxo {stage} reads {sorted(hard - declared)} with no preflight")
                 self.assertTrue(declared <= hard | optional,
                                 f"doxo {stage} declares {sorted(declared - hard - optional)} it never reads")
+
+    def test_a_credential_the_stage_itself_looks_up_is_one_it_declares(self):
+        """The stage's own lookups, apart from the shared source module's: a name asked here is preflighted."""
+        for stage, module in STAGES:
+            with self.subTest(stage=stage):
+                looked = looked_up(text(module))
+                declared = set(asks_with(module))
+                self.assertTrue(looked <= declared,
+                                f"doxo {stage} looks up {sorted(looked - declared)} with no preflight")
 
     def test_every_variable_is_one_of_todays_names(self):
         """Story 37: the names doxo uses are today's, and only those."""

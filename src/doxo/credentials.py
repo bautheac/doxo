@@ -14,12 +14,22 @@ import os
 import sys
 
 
+def credential(name):
+    """The value of the credential `name`, or None when nothing holds it.
+
+    The one place doxo looks a credential up, so a stage asks by name rather than reading the environment of
+    its own accord. Every caller names it in the code rather than building the name, which is what lets
+    tests/test_credentials.py read a stage's needs out of its file.
+    """
+    return os.environ.get(name)
+
+
 def stop_if_missing(*names):
     """Exit with one line naming every variable in `names` the environment does not hold.
 
     Returns nothing when all of them are set. The names go out, never the values.
     """
-    missing = [name for name in names if name not in os.environ]
+    missing = [name for name in names if credential(name) is None]
     if missing:
         listed = " and ".join(missing)
         one = "variable is" if len(missing) == 1 else "variables are"
