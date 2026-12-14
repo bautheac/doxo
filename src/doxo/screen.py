@@ -7,13 +7,13 @@ none of the screens `doxo add` reads, so nothing an agent judged reaches a **Sho
 ever writes to it: an agent that wrote into `screening_decisions.txt` itself would be replacing a person's
 judgment, which the command below exists to make unnecessary.
 
-`doxo screen --accept <search>` appends to `screening_decisions.txt` each agent line whose **Work** has no line
-there yet, and prints how many it added and how many it skipped. A **Work** the researcher has decided keeps
-their line and gains no other, so the human judgment is the one `doxo add` acts on: the comparison is by **Work**
-rather than by ID, because one **Work** may hold two IDs and be decided under either, and `doxo add` settles the
-IDs of one **Work** by rank rather than by which line was written last, so an agent's `inc` put beside a person's
-`exc` would beat it. As with every reader of a **Search**'s works, `doxo work_ids` says which IDs are one
-**Work**.
+`doxo screen --accept <search>` appends to `screening_decisions.txt` each agent line whose **Work** has no human
+line yet, and prints how many it added and how many it skipped. "No human line yet" is asked of every screen
+`doxo add` reads, not of that one file, and the **Work** rather than the ID settles it -- both because the spec
+says a person's decision on the **Work** wins, and because `doxo add` settles the IDs of one **Work** by rank
+rather than by which line was written last. So an agent `inc` appended beside a person's `exc` -- in
+`screening-rescreen.txt`, or under another of that **Work**'s two IDs -- would beat it, and is not appended
+anywhere. As with every reader of a **Search**'s works, `doxo work_ids` says which IDs are one **Work**.
 
 What the command changes is only what it adds. It reads the file, and writes back the bytes it found with the
 new lines after them, so a line a person typed stays word for word where it was and a file with no final
@@ -27,11 +27,11 @@ bautheac/doxo#180 counts the ones a **Search** has not accepted yet). Position i
 marker. The screening files are split on whitespace and read three tokens deep: token one is the **Work**, token
 two the decision, token three the inclusion code, and nothing reads past that. A token after the code is
 therefore invisible to `doxo add`, `doxo check` and `doxo agreement`, and each of them was checked parsing a
-marked line, not assumed to. The marker must never *become* token three, which is why a line of fewer than three
-words is refused: appending it to `W0042 inc` would write `agent` into the **Shortlist** as that **Work**'s
-inclusion code, and `doxo add` -- which stops on an `inc` line with no code -- would then run clean and export a
-code nobody chose. A line for an already decided **Work** is skipped before its shape is asked, since nothing is
-appended for it.
+marked line, not assumed to. The marker must never sit *in* token three's place, which is why a line is refused
+unless it has three words and none of them is the marker's own word before the last: appending to `W0042 inc`
+would make `agent` that **Work**'s inclusion code, and so would copying an agent's own `W0042 inc agent`, and
+`doxo add` -- which stops on an `inc` line with no code -- would then run clean and export a code nobody chose.
+A line for an already decided **Work** is skipped before its shape is asked, since nothing is appended for it.
 
 It asks no **Source** and needs no credential, and it writes the one file a person owns: run `doxo status`
 first to see what a **Search** still awaits, and `doxo check` after to see that the accepted decisions name
@@ -59,29 +59,30 @@ MARKER = "agent"
 def planned(search):
     """(the marked lines to append, how many were skipped) from the **Search**'s agent screen.
 
-    Skipped is one per agent line whose **Work** already has a line in the authoritative screen -- including the
-    lines an earlier run of this command appended, which is what makes a rerun add nothing. Blank and `#` lines
-    decide nothing and are in neither count, as they are in no screen `doxo add` reads.
+    Skipped is one per agent line whose **Work** already has a human line in any screen `doxo add` reads --
+    including the lines an earlier run of this command appended, which is what makes a rerun add nothing. Blank
+    and `#` lines decide nothing and are in neither count, as they are in no screen either.
 
-    The undecided **Works** come from `doxo status`, which already mirrors `doxo add`'s reading of that file, so
-    this command adds no third copy of it.
+    Both the file list and the reading of it come from `doxo status`, which already mirrors `doxo add`: which
+    screens it reads, in its order, and what a line says. This command adds no third copy of that.
     """
     path = search / AGENT
     with open(path, encoding="utf-8") as f:
         draft = f.readlines()
     work_ids = WorkIds.of(search)
-    decided = {work_ids.first(wid) for wid in status.read_screen(search, status.DECISIONS)}
+    decided = {work_ids.first(wid) for screen in status.screens(search)
+               for wid in status.read_screen(search, screen)}
     append, skipped = [], 0
     for number, line in enumerate(draft, start=1):
         words = line.split()
         if not words or words[0].startswith("#"):
             continue
         if work_ids.first(work_id(words[0])) in decided:
-            skipped += 1  # a person, or an earlier run of this command, settled this Work already
+            skipped += 1  # a person settled this Work somewhere the run reads, or an earlier run did
             continue
-        if len(words) < 3:
-            sys.exit(f"{path.name}:{number} is not a decision line: \"{line.strip()}\" names no code, and the "
-                     f"agent marker has to sit after one; {status.DECISIONS} not written")
+        if len(words) < 3 or words[2] == MARKER:
+            sys.exit(f"{path.name}:{number} is not a decision line: \"{line.strip()}\" has no inclusion code "
+                     f"for the agent marker to sit after; {status.DECISIONS} not written")
         if words[-1] != MARKER:  # an agent that marked its own draft is not marked twice
             words = [*words, MARKER]
         append.append(" ".join(words) + "\n")
@@ -104,11 +105,11 @@ def main(argv):
     parser = argparse.ArgumentParser(
         prog="doxo screen",
         description="Accept an agent Screener's decisions into a Search's own screening file. The agent writes "
-                    "screening-agent.txt in the Search folder; --accept appends every line of it whose Work has "
-                    "no line yet in screening_decisions.txt, each one marked as the agent's, and leaves every "
-                    "line already there untouched. A Work you have decided keeps your decision: it gains no "
-                    "agent line, and a rerun adds nothing. Prints how many lines it appended and how many it "
-                    "skipped. Asks no Source, needs no credential, and writes that one file.",
+                    "screening-agent.txt in the Search folder; --accept appends every line of it whose Work no "
+                    "screen of the Search has a decision for yet, each one marked as the agent's, and leaves "
+                    "every line already there untouched. A Work a person has decided keeps their decision: it "
+                    "gains no agent line, and a rerun adds nothing. Prints how many lines it appended and how "
+                    "many it skipped. Asks no Source, needs no credential, and writes that one file.",
     )
     parser.add_argument("--accept", action="store_true", required=True,
                         help="append the undecided agent lines to screening_decisions.txt, marked as agent-made")

@@ -224,15 +224,64 @@ class TheStagesStillReadTheFile(unittest.TestCase):
         self.assertIn("added 1", printed)
         self.assertIn('"id": "W0002", "status": "inc"', (self.folder / "included.jsonl").read_text())
 
-    def test_a_humans_later_screen_still_beats_an_accepted_agent_line(self):
-        """The authoritative file is the one `doxo add` reads first, so accepting cannot overrule anyone."""
-        self.accept()
-        (self.folder / "screening-rescreen.txt").write_text("0002 exc E7 changed my mind\n")
+    def test_a_line_whose_code_is_the_marker_is_refused_too(self):
+        """Copying `0002 inc agent` as it stands would put the marker in the code's place, not after it."""
+        (self.folder / DRAFT).write_text("0002 inc agent\n")
 
-        printed, code = run_doxo(["add", NAME], self.review.root, serve=offline)
+        printed, code = run_doxo(["screen", "--accept", NAME], self.review.root, serve=offline)
 
         self.assertEqual(code, 1, printed)
-        self.assertIn("nothing to add", printed)
+        self.assertIn(f"{DRAFT}:1", printed)
+        self.assertEqual((self.folder / DECISIONS).read_text(), "0001 exc E1\n")
+
+    def test_a_humans_later_screen_keeps_the_work_out_of_the_append(self):
+        """A line in a screen read after the first decides the Work, so nothing is appended for it."""
+        (self.folder / "screening-rescreen.txt").write_text("0002 exc E7 changed my mind\n")
+
+        printed, code = run_doxo(["screen", "--accept", NAME], self.review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual((self.folder / DECISIONS).read_text(), "0001 exc E1\n")
+        self.assertIn("skipped 1", printed)
+        self.assertIn("nothing to add", run_doxo(["add", NAME], self.review.root, serve=offline)[0])
+
+    def test_a_humans_line_on_another_of_the_works_ids_in_a_later_screen_keeps_it_out_too(self):
+        """The case file order does not cover: W0002 is merged into W0001, and the rescreen names W0002.
+
+        `doxo add` settles the IDs of one **Work** by rank, so an appended `W0001 inc` would beat the person's
+        `W0002 exc` written later, and put the **Work** on the **Shortlist** against their judgment.
+        """
+        write(self.folder / "works.jsonl", [{"id": "W0001", **PAPER},
+                                            {"id": "W0002", "merged_into": "W0001", **PAPER}])
+        (self.folder / DECISIONS).write_text("")
+        (self.folder / "screening-rescreen.txt").write_text("2 exc E1\n")
+        (self.folder / DRAFT).write_text("1 inc I9\n")
+
+        printed, code = run_doxo(["screen", "--accept", NAME], self.review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual((self.folder / DECISIONS).read_text(), "")
+        self.assertIn("skipped 1", printed)
+        self.assertIn("nothing to add", run_doxo(["add", NAME], self.review.root, serve=offline)[0])
+
+    def test_a_snowball_round_a_person_screened_counts_as_their_decision(self):
+        (self.folder / "screening-snowball-1.txt").write_text("0002 unres - held over\n")
+
+        printed, code = run_doxo(["screen", "--accept", NAME], self.review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual((self.folder / DECISIONS).read_text(), "0001 exc E1\n")
+        self.assertIn("skipped 1", printed)
+
+    def test_the_second_screeners_sample_is_not_a_human_screen(self):
+        """`screening-second.txt` is the agreement sample, which `doxo add` never reads, so it decides nothing."""
+        (self.folder / "screening-second.txt").write_text("0002 exc E1\n")
+
+        printed, code = run_doxo(["screen", "--accept", NAME], self.review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("0002 inc I2 agent", (self.folder / DECISIONS).read_text().splitlines())
+        self.assertIn("accepted 1", printed)
 
     def test_the_marker_never_becomes_the_works_inclusion_code(self):
         self.accept()
