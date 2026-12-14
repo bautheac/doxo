@@ -133,7 +133,7 @@ doxo check
 9. **`doxo bibliography`** writes one BibTeX file of every included paper. Needs `crossref_mailto`.
 10. **`doxo sync [--overwrite] [--dry-run]`** copies the shortlist into a Zotero-compatible library. Needs `altero_api_url`, `altero_api_key` and `altero_user_id`.
 11. **`doxo agreement <search>`** reports how far a second screener agrees with the first. Needs nothing.
-12. **`doxo check`** checks that your committed data and bibliography agree. It exits 1 on a problem, so CI can run it. Needs nothing.
+12. **`doxo check`** checks that your committed data and bibliography agree, and prints a coverage line for each source a search skipped for want of its key. It exits 1 on a problem, so CI can run it. Needs nothing.
 
 ## Keep your data safe
 

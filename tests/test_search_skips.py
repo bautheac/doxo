@@ -11,7 +11,7 @@ the bytes of `hits.tsv` and `records.jsonl`.
 import unittest
 
 import test_search
-from fake_network import ENV, run_doxo, throwaway_review, write
+from fake_network import ENV, offline, run_doxo, throwaway_review, work, write
 from test_credentials import refused, tree, unset
 from test_sources_off import empty_answers, sources_asked
 
@@ -97,7 +97,6 @@ class KeylessSourceIsSkipped(unittest.TestCase):
                           if "skipped" in row],
                          ["openalex\tQ1_alpha\tskipped:openalex_api_key\tNone\t0",
                           "openalex\tQ2_beta\tskipped:openalex_api_key\tNone\t0"])
-
 
     def test_a_key_set_later_appends_its_row_and_keeps_the_skipped_one(self):
         """The skip is not rewritten when the key arrives: the rerun adds its row beside it."""
@@ -209,6 +208,76 @@ class OtherStagesStillStop(unittest.TestCase):
         self.assertIn("environment", printed)
         self.assertEqual(asked, [], "doxo add asked a source with the key unset")
         self.assertEqual(tree(review.root), before, "doxo add wrote with the key unset")
+
+
+class CheckerReportsTheSkip(unittest.TestCase):
+    """`doxo check` reads the skip back out of `hits.tsv`, so the audit command sees the gap as well.
+
+    The line is a report of what the **Search** covered, not a problem: a **Review** whose only gap is a
+    **Source** the researcher never had a key for stays green, and a rerun that later got results settles it.
+    """
+
+    def test_check_names_the_skipped_source_the_query_and_the_variable_and_exits_zero(self):
+        review = review_with(self)
+        with unset("openalex_api_key"):
+            run_doxo(["search", NAME], review.root, empty_answers([]))
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(printed.splitlines(), [
+            f"coverage: {NAME} skipped openalex for Q1_alpha: no openalex_api_key environment variable is set",
+            "search data consistent: 0 included works"])
+
+    def test_a_source_skipped_under_every_family_is_named_with_all_of_them(self):
+        review = review_with(self, definition=TWO)
+        with unset("openalex_api_key", "core_api_key"):
+            run_doxo(["search", NAME], review.root, empty_answers([]))
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual([line for line in printed.splitlines() if line.startswith("coverage:")],
+                         [f"coverage: {NAME} skipped openalex for Q1_alpha, Q2_beta: "
+                          "no openalex_api_key environment variable is set",
+                          f"coverage: {NAME} skipped core for Q1_alpha, Q2_beta: "
+                          "no core_api_key environment variable is set"])
+
+    def test_a_rerun_that_answered_settles_the_coverage_line(self):
+        """The skip row stays in the file as history, but the pair's last row is what the Search covers."""
+        review = review_with(self)
+        with unset("openalex_api_key"):
+            run_doxo(["search", NAME], review.root, empty_answers([]))
+        run_doxo(["search", NAME, "openalex:Q1_alpha"], review.root, empty_answers([]))
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual((code, printed), (0, "search data consistent: 0 included works\n"))
+
+    def test_a_skip_does_not_hide_a_problem_or_turn_one_green(self):
+        """Coverage rides along with the verdict: a real problem still exits 1, and says both."""
+        review = review_with(self)
+        with unset("openalex_api_key"):
+            run_doxo(["search", NAME], review.root, empty_answers([]))
+        write(review.search(NAME) / "included.jsonl", [work("W0001"), work("W0001", title="Another")])
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn(f"coverage: {NAME} skipped openalex for Q1_alpha", printed)
+        self.assertIn("included.jsonl: ID W0001 appears 2 times", printed)
+
+
+class CheckerStaysSilentWithoutASkip(unittest.TestCase):
+    """A **Search** that asked everything it could prints no coverage line at all."""
+
+    def test_a_whole_run_with_every_key_says_nothing_about_coverage(self):
+        review = review_with(self)
+        run_doxo(["search", NAME], review.root, empty_answers([]))
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual((code, printed), (0, "search data consistent: 0 included works\n"))
 
 
 if __name__ == "__main__":
