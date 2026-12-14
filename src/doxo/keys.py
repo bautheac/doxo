@@ -20,11 +20,14 @@ where the file lives is the credentials module's to answer.
 
 What the command owns is the name, the words around it, and the voice. A name doxo never reads is refused in
 a line that lists the names it does, because a typo would otherwise store a key nobody asks for and report
-success. A word after the name -- the shape an older command suggests, or a line copied out of a log -- is
-refused in a line that quotes nothing of it: repeating what arrived is exactly how a command built to keep a
-key out of a transcript puts one in. The word that would be an action is turned away the same way and before
-the parser sees it, because that slot holds a key whenever someone runs `doxo keys <the key>` expecting the
-older single-argument shape, and argparse's complaint about an unknown action prints what it was given.
+success, except for one of the three names doxo retired -- a fixed pair, said from the list that holds it --
+where the line names the replacement instead. Nothing a researcher typed is repeated: a key reaches the name
+slot as easily as a typo does, and echoing it is exactly how a command built to keep a key out of a
+transcript puts one in (bautheac/doxo#222). A word after the name -- the shape an older command suggests, or
+a line copied out of a log -- is refused in a line that quotes nothing of it. The word that would be an
+action is turned away the same way and before the parser sees it, because that slot holds a key whenever
+someone runs `doxo keys <the key>` expecting the older single-argument shape, and argparse's complaint about
+an unknown action prints what it was given.
 Nothing is prompted for, ever. At a terminal the read has no echo, so the key does not stand on the screen
 while it is typed; from a pipe it takes the line the pipe holds; with standard input shut it gets no line, and
 every one of those three ends on the same one line the credentials module already says for a value that is not
@@ -136,14 +139,19 @@ def set_key(name):
 
     The name is checked against the list the credentials module keeps, rather than against a list of this
     command's own: a typo stopped here is a key that would otherwise sit unreadable in the file while its
-    researcher kept exporting a variable. An empty value, and every value whose shape doxo would not read
-    back as a credential, is the credentials module's to refuse; its line names the file it spared and
-    quotes nothing that came in on it.
+    researcher kept exporting a variable. The refusal repeats no word of what it was handed -- a key arrives
+    in this slot as easily as a typo does, and the line is read by a screen, a shell log and a transcript
+    (bautheac/doxo#222) -- apart from the three retired names, which are doxo's own and are said with the one
+    that replaces them. An empty value, and every value whose shape doxo would not read back as a credential,
+    is the credentials module's to refuse; its line names the file it spared and quotes nothing that came in
+    on it.
     """
     file = credentials.credentials_file()
     if name not in credentials.CREDENTIAL_NAMES:
-        sys.exit(f"doxo has no credential named {name}: the names doxo reads are "
-                 f"{', '.join(credentials.CREDENTIAL_NAMES)}, {credentials.write_tail(file)}")
+        said = dict(credentials.RENAMED).get(name)
+        names = (f"named {name}: doxo reads {said} now" if said else
+                 f"of that name: the names doxo reads are {', '.join(credentials.CREDENTIAL_NAMES)}")
+        sys.exit(f"doxo has no credential {names}, {credentials.write_tail(file)}")
     credentials.store(name, read_line())
     print(f"stored {name} in {file}")
 

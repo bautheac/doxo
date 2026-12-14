@@ -249,12 +249,36 @@ class RefusingAKey(unittest.TestCase):
         """A typo is refused with the list, rather than storing a line nothing will ever ask for.
 
         Every name in the line is one of the credentials the stages ask with, so the answer needs no document
-        open beside it. The key it was handed is an `ENV` value, which is what makes `assert_stopped` the
-        proof that a refusal says the name and quotes nothing: the file keeps its own line, and its value.
+        open beside it. The refused word is not in the line: a name doxo does not read is said to be one, and
+        nothing else, because whoever runs the command may have typed a key where the name goes, and the
+        refusal is read by a terminal, a shell log and an agent's transcript (bautheac/doxo#222).
         """
         with credentials_home(f'serpapi_key = "{ENV["serpapi_key"]}"') as file:
             assert_stopped(self, ["keys", "set", "openalex_key"], None, file, offline,
-                           "doxo has no credential named openalex_key", *ENV, stdin=ENV["core_api_key"])
+                           "doxo has no credential of that name", *ENV, stdin=ENV["core_api_key"])
+
+            printed, _ = run_doxo(["keys", "set", "openalex_key"], serve=offline, stdin=KEY)
+            assert_no_value(self, printed)
+
+    def test_a_key_given_in_the_name_position_is_not_printed_back(self):
+        """The natural mistake for the older one-argument shape, and the leak the refusal must not be.
+
+        A key passed where the name goes is still an unknown name, so it is still refused and still writes
+        nothing. What is asserted here is only that the transcript -- stdout and stderr together, as `run_doxo`
+        captures them, since `sys.exit` with a message prints at interpreter exit and a narrower capture sees
+        nothing -- carries neither the key nor any other credential.
+        """
+        for label, given in (("a live-looking key", "SK-LIVE-9988776655"),
+                             ("a credential value", ENV["core_api_key"]), ("the value this suite stores", KEY)):
+            with self.subTest(given=label):
+                with credentials_home(f'serpapi_key = "{KEPT}"') as file:
+                    printed, code = run_doxo(["keys", "set", given], serve=offline, stdin=f"{NEWER}\n")
+
+                    self.assertEqual(code, 1, printed)
+                    self.assertIn("doxo has no credential of that name", printed)
+                    assert_no_value(self, printed)
+                    self.assertNotIn(given, printed, "the refusal repeated what it was given")
+                    self.assertEqual(file.read_text(), f'serpapi_key = "{KEPT}"\n', "the refusal wrote")
 
     def test_an_empty_value_stops_and_writes_nothing(self):
         """A blank is a placeholder, not a key, since doxo would read the name as unset: nothing is written."""
