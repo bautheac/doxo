@@ -3,11 +3,13 @@
 A researcher installs doxo with `uv tool install doxo` and runs `doxo init` in the folder their research
 lives in. This writes `doxo.toml` with the defaults `doxo guide` shows and creates the searches folder, so
 the first **Search** needs no decision about where its files go and no field name looked up
-(bautheac/doxo#154). `doxo init` is a setup command, not a stage: it is listed under "setup commands" in
-`doxo --help` and dispatched by `doxo.cli` outside STAGES.
+(bautheac/doxo#154). `AGENTS.md` and `CLAUDE.md` each gain one line telling an agent to run `doxo guide`
+before it runs a stage, so the workflow is read rather than guessed. `doxo init` is a setup command, not a
+stage: it is listed under "setup commands" in `doxo --help` and dispatched by `doxo.cli` outside STAGES.
 
-It is safe to run twice, and safe for an agent to run. Where `doxo.toml` already exists it changes nothing
-and says so, because a mistyped `init` must never cost a configured **Review**. In a subfolder of a
+It is safe to run twice, and safe for an agent to run. Where `doxo.toml` already exists it leaves the file as
+it is and says so, because a mistyped `init` must never cost a configured **Review**; the agent pointer is
+still added, so an older **Review** gains it without its config moving. In a subfolder of a
 **Review** whose config sits above it stops, naming that file, because a second config below the first
 would make two Reviews of one research project and split its **Work** IDs. It asks for no typed input and
 sends no request, so a first run cannot hang and costs nothing.
@@ -20,6 +22,33 @@ from doxo import review
 # values `doxo guide` shows: one folder of Searches, with the bibliography inside it.
 SEARCHES = "research"
 BIBLIOGRAPHY = f"{SEARCHES}/references.bib"
+
+# The line that sends an agent to `doxo guide` before it runs a stage, and the two files an agent reads when it
+# starts work in a folder. A researcher names their own instructions, so the line is added to what is there.
+POINTER = "Before running doxo, run `doxo guide` and follow it."
+AGENT_FILES = ("AGENTS.md", "CLAUDE.md")
+
+
+def point_agents(here):
+    """Add the pointer line at the end of each agent instruction file, creating the ones that are missing.
+
+    Bytes, and the file is written back as it came: a researcher's own instructions are theirs, and a setup
+    command that re-encoded or tidied them would cost more than the pointer is worth. A file saved without a
+    final newline keeps that, with the line added on a new one after it. A file that already carries the line
+    is left alone, wherever it stands in it, so a second run and a folder copied from another **Review** both
+    add nothing. A folder where a file goes stops the run naming it, as `create` does.
+    """
+    line = POINTER.encode("utf-8")
+    for name in AGENT_FILES:
+        path = here / name
+        if path.exists() and not path.is_file():
+            sys.exit(f"{path} is a folder, not a file: doxo init cannot add the pointer line to it, "
+                     "move it aside and run it again")
+        held = path.read_bytes() if path.is_file() else b""
+        if any(row.rstrip(b"\r") == line for row in held.splitlines()):
+            continue
+        gap = b"" if not held or held.endswith(b"\n") else b"\n"
+        path.write_bytes(held + gap + line + b"\n")
 
 
 def fields(root):
@@ -72,9 +101,10 @@ def main(argv):
     parser = argparse.ArgumentParser(
         prog="doxo init",
         description="Create the Review of this folder: write doxo.toml with the defaults doxo guide shows, "
-                    "naming the library collection after the folder, and make the searches folder. A Review "
-                    "that already has a doxo.toml is left as it is, so running this twice changes nothing. It "
-                    "asks no key, sends no request, and waits for no input.")
+                    "naming the library collection after the folder, and make the searches folder. Add one "
+                    "line to AGENTS.md and CLAUDE.md sending an agent to doxo guide before it runs a stage. A "
+                    "Review that already has a doxo.toml is left as it is, so running this twice changes "
+                    "nothing. It asks no key, sends no request, and waits for no input.")
     parser.parse_args(argv)
     here = pathlib.Path(os.getcwd()).resolve()
     if (here / review.CONFIG).is_file():
@@ -92,4 +122,5 @@ def main(argv):
         print(f"created {create(here)}: the Review {quoted(here.name)} holds its Searches in {SEARCHES}/ "
               f"and writes its bibliography to {BIBLIOGRAPHY}")
         todo = f"then make your first Search in {SEARCHES}/"
+    point_agents(here)
     print(f"next: run doxo guide, {todo}")
