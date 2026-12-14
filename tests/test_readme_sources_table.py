@@ -56,7 +56,12 @@ def help_credentials(stage):
 
 def stops_without(module):
     """The variables a stage stops without: its `ASKS_WITH`, read out of the file so the stage is not
-    imported, which is what `tests/test_credentials.py` does for the same reason."""
+    imported, which is what `tests/test_credentials.py` does for the same reason.
+
+    A stage that gives up one Source over a missing key rather than stopping declares none, the way `doxo
+    dedupe` already declares none for the key it sends only where set: `doxo search` asks OpenAlex and CORE
+    with their keys, skips the Source whose key is absent, and stops for no key at all.
+    """
     for node in ast.parse((PACKAGE / f"{module}.py").read_text()).body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "ASKS_WITH" for t in node.targets):
             return set(ast.literal_eval(node.value))

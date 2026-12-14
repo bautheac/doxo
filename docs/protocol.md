@@ -105,9 +105,9 @@ A stage missing a variable it needs stops before it opens a data file or asks a 
 
 | Service | What is needed | Required? | Where to get it | Environment variable |
 | --- | --- | --- | --- | --- |
-| OpenAlex | API key | **Yes.** Required since 13 February 2026. Free key: $1/day of usage, 30 requests/s. Without a key: $0.10/day. | openalex.org/settings/api | `openalex_api_key` |
+| OpenAlex | API key | **Yes** for `snowball` and `versions`; `doxo search` skips OpenAlex without it. Required by the service since 13 February 2026. Free key: $1/day of usage, 30 requests/s. Without a key: $0.10/day. | openalex.org/settings/api | `openalex_api_key` |
 | Semantic Scholar | API key | Recommended. Anonymous calls share one rate-limited pool and often return HTTP 429. | Request form at semanticscholar.org/product/api. The key arrives by email after review. | `semantic_scholar_api_key` |
-| CORE | API key | **Yes.** Requests without a key return HTTP 401. | Register with an email at core.ac.uk/services/api | `core_api_key` |
+| CORE | API key | **Yes** for `add` and `access`; `doxo search` skips CORE without it. Requests without a key return HTTP 401. | Register with an email at core.ac.uk/services/api | `core_api_key` |
 | Unpaywall | Email address | **Yes.** Every request takes an `email=` parameter. | No signup | `unpaywall_email` |
 | Crossref | Email address | **Yes.** `doxo expand` and `doxo bibliography` stop without it. It goes on every request as the `mailto` parameter, which uses the "polite pool", with higher limits. The paid Plus tier is not needed. | No signup | `crossref_mailto` |
 | arXiv | Nothing | No | No signup | — |

@@ -19,17 +19,17 @@ You do the judging. doxo does the searching, matching, fetching and bookkeeping 
 
 - Python 3.11 or later. [uv](https://docs.astral.sh/uv/) is the easiest way to install and pin doxo.
 - A key or an email address for the **Sources** you use. [The Sources table](https://github.com/bautheac/doxo/blob/main/README.md#the-sources-table) below is the whole list: one row per service, with the variable doxo reads it under, whether a stage stops without it or only sends it when it is set, where to get it, and which stages ask it. Each line of [The stages](https://github.com/bautheac/doxo/blob/main/README.md#the-stages) names the variables for one stage alone, so a sign-up can wait for the stage that wants it.
-- Nothing else before the first run: `doxo search` stops without `openalex_api_key` and `core_api_key`, and sends `semantic_scholar_api_key` only where it is set. The seed search asks Semantic Scholar without it, too.
+- Nothing else before the first run: `doxo search` runs without `openalex_api_key` or `core_api_key` by skipping the **Source** whose key is missing and asking the rest, and sends `semantic_scholar_api_key` only where it is set. The seed search asks Semantic Scholar without it, too. A stage that cannot do its job without a variable stops and names it, as the table below says.
 
 ## The Sources table
 
-doxo contacts eight services. All but arXiv want a credential, listed below by the variable doxo reads it under, which it never prints. A stage that needs one stops before it reads a data file or asks anything, and names every variable it is missing. A stage that only uses one asks that service anyway and sends the key where it is set. [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) holds what each service asks for and its rate limits.
+doxo contacts eight services. All but arXiv want a credential, listed below by the variable doxo reads it under, which it never prints. A stage that needs one stops before it reads a data file or asks anything, and names every variable it is missing. A stage that only uses one asks that service anyway and sends the key where it is set. One stage gives up a single service rather than stopping: `doxo search` skips a **Source** whose key is missing, prints one line naming the variable, and records the skip in that **Search**'s `hits.tsv`, so the services that need no key still answer. [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) holds what each service asks for and its rate limits.
 
 | Source | Credential | Required? | Where to get it | Stages that use it |
 | --- | --- | --- | --- | --- |
-| OpenAlex | `openalex_api_key` | **Yes** | [openalex.org/settings/api](https://openalex.org/settings/api) | `search`, `snowball`, `versions` |
+| OpenAlex | `openalex_api_key` | **Yes** for `snowball` and `versions`; optional for `search` | [openalex.org/settings/api](https://openalex.org/settings/api) | `search`, `snowball`, `versions` |
 | Semantic Scholar | `semantic_scholar_api_key` | **Yes** for `expand` and `versions`; optional for `search`, `dedupe` and `snowball` | [semanticscholar.org/product/api](https://www.semanticscholar.org/product/api) | `search`, `dedupe`, `snowball`, `expand`, `versions` |
-| CORE | `core_api_key` | **Yes** | [core.ac.uk/services/api](https://core.ac.uk/services/api) | `search`, `add`, `access` |
+| CORE | `core_api_key` | **Yes** for `add` and `access`; optional for `search` | [core.ac.uk/services/api](https://core.ac.uk/services/api) | `search`, `add`, `access` |
 | arXiv | none | No | No signup | `search`, `dedupe` |
 | Crossref | `crossref_mailto` | **Yes** | No signup: any email you control, sent as the `mailto` parameter | `expand`, `bibliography` |
 | Unpaywall | `unpaywall_email` | **Yes** | No signup: [unpaywall.org/products/api](https://unpaywall.org/products/api) | `add`, `access` |
@@ -124,7 +124,7 @@ doxo check
 
 `doxo --help` lists the same stages, and `doxo <stage> --help` shows each stage's arguments and the files it writes. Each line ends with the environment variables that stage needs. Run `doxo guide` for the whole workflow in one read, from the config files you write by hand to the step where you do the screening.
 
-1. **`doxo search <search> [source:query]`** searches all four sources with your queries. Needs `openalex_api_key` and `core_api_key`, and uses `semantic_scholar_api_key` if it is set.
+1. **`doxo search <search> [source:query]`** searches all four sources with your queries, skipping OpenAlex when `openalex_api_key` is not set and CORE when `core_api_key` is not set, and uses `semantic_scholar_api_key` if it is set.
 2. **`doxo dedupe [--retry-not-held] <search>`** merges the results into one row per paper, each with a permanent ID. Uses `semantic_scholar_api_key` if it is set.
 3. **`doxo snowball [--retry-not-held] <search> <round> <seed file>`** follows the citations of your seed papers. Needs `openalex_api_key`, and uses `semantic_scholar_api_key` if it is set.
 4. **`doxo expand [--retry-not-held] <search>`** finds papers the earlier stages missed. Run `doxo add` once first, because this stage reads the shortlist. Needs `semantic_scholar_api_key` and `crossref_mailto`.
@@ -135,7 +135,7 @@ doxo check
 9. **`doxo bibliography`** writes one BibTeX file of every included paper. Needs `crossref_mailto`.
 10. **`doxo sync [--overwrite] [--dry-run]`** copies the shortlist into a Zotero-compatible library. Needs `altero_api_url`, `altero_api_key` and `altero_user_id`.
 11. **`doxo agreement <search>`** reports how far a second screener agrees with the first. Needs nothing.
-12. **`doxo check`** checks that your committed data and bibliography agree. It exits 1 on a problem, so CI can run it. Needs nothing.
+12. **`doxo check`** checks that your committed data and bibliography agree, and prints a coverage line for each source a search skipped for want of its key. It exits 1 on a problem, so CI can run it. Needs nothing.
 
 ## Keep your data safe
 
