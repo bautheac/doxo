@@ -18,8 +18,23 @@ You do the judging. doxo does the searching, matching, fetching and bookkeeping 
 ## What you need
 
 - Python 3.11 or later. [uv](https://docs.astral.sh/uv/) is the easiest way to install and pin doxo.
-- Free API keys for OpenAlex and CORE, and an email address for Unpaywall and Crossref. A Semantic Scholar key is optional for the first stages and needed for `doxo expand` and `doxo versions`. [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) says where to get each one.
-- For two optional stages: a paid SerpAPI key, which `doxo versions` needs to run at all (without one, skip it and download PDFs yourself), and an [Altero](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) server, the self-hosted Zotero API that `doxo sync` writes to.
+- A key or an email address for the **Sources** you use. [The Sources table](https://github.com/bautheac/doxo/blob/main/README.md#the-sources-table) below is the whole list: one row per service, with the variable doxo reads it under, whether a stage stops without it or only sends it when it is set, where to get it, and which stages ask it. Each line of [The stages](https://github.com/bautheac/doxo/blob/main/README.md#the-stages) names the variables for one stage alone, so a sign-up can wait for the stage that wants it.
+- Nothing else before the first run: `doxo search` stops without `openalex_api_key` and `core_api_key`, and sends `semantic_scholar_api_key` only where it is set. The seed search asks Semantic Scholar without it, too.
+
+## The Sources table
+
+doxo contacts eight services. All but arXiv want a credential, listed below by the variable doxo reads it under, which it never prints. A stage that needs one stops before it reads a data file or asks anything, and names every variable it is missing. A stage that only uses one asks that service anyway and sends the key where it is set. [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) holds what each service asks for and its rate limits.
+
+| Source | Credential | Required? | Where to get it | Stages that use it |
+| --- | --- | --- | --- | --- |
+| OpenAlex | `openalex_api_key` | **Yes** | [openalex.org/settings/api](https://openalex.org/settings/api) | `search`, `snowball`, `versions` |
+| Semantic Scholar | `semantic_scholar_api_key` | **Yes** for `expand` and `versions`; optional for `search`, `dedupe` and `snowball` | [semanticscholar.org/product/api](https://www.semanticscholar.org/product/api) | `search`, `dedupe`, `snowball`, `expand`, `versions` |
+| CORE | `core_api_key` | **Yes** | [core.ac.uk/services/api](https://core.ac.uk/services/api) | `search`, `add`, `access` |
+| arXiv | none | No | No signup | `search`, `dedupe` |
+| Crossref | `crossref_mailto` | **Yes** | No signup: any email you control, sent as the `mailto` parameter | `expand`, `bibliography` |
+| Unpaywall | `unpaywall_email` | **Yes** | No signup: [unpaywall.org/products/api](https://unpaywall.org/products/api) | `add`, `access` |
+| SerpAPI (Google Scholar) | `serpapi_key` | **Yes** | [serpapi.com](https://serpapi.com) — paid. Without it, skip `doxo versions` and download the PDFs yourself. | `versions` |
+| Reference library (Altero) | `altero_api_url`, `altero_api_key`, `altero_user_id` | **Yes** | Your own Altero, the self-hosted Zotero API: [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) | `sync` |
 
 ## Install
 
