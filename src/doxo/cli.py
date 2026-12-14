@@ -60,6 +60,8 @@ STAGES = (
 # ticket adds one row here and its module: see the docstring.
 SETUP = (
     ("guide", "guide", "print the workflow of the installed version, for the researcher and their agent"),
+    ("init", "init", "create the doxo.toml and the searches folder of a new Review in this folder"),
+    ("new-search", "new_search", "create a Search and its search.toml from the queries you give"),
     ("status", "status", "report where each Search of the Review stands: which stages wrote their output, what awaits screening, and the one step to run next"),
 )
 

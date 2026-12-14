@@ -30,8 +30,8 @@ from doxo.kept_rows import RANK, work_id
 from doxo.review import find
 from doxo.work_ids import WorkIds
 
-# What a **Review** with no **Search** in it is told to run. No stage writes a Search definition: `doxo
-# new-search` is the setup command that does, and it is the next ticket after this one (bautheac/doxo#160).
+# What a **Review** with no **Search** in it is told to run: the setup command that writes a Search definition
+# and its folder (bautheac/doxo#160). No stage does that, and no search-* folder of its own makes a Search.
 NEW_SEARCH = "doxo new-search <query>"
 
 # The screen the count of awaiting decisions is taken from, and the file the next step names: the authoritative

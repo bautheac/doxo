@@ -58,37 +58,6 @@ def subcommands():
             | {m.group(1) for m in re.finditer(r"^ {2}(\S+) {2,}", setup, re.M)})
 
 
-class ReviewWithNothingYet(unittest.TestCase):
-    """What `doxo status` says before any Search exists, and what its help promises."""
-
-    def test_a_review_with_no_search_points_at_new_search(self):
-        review = throwaway_review(self)
-
-        printed, code = run_doxo(["status"], review.root, offline)
-
-        self.assertEqual(code, 0, printed)
-        self.assertIn("no Search", printed)
-        self.assertIn("doxo new-search", printed, "a researcher with no Search is sent somewhere else")
-        self.assertNotIn("Traceback", printed)
-
-    def test_a_search_folder_that_holds_no_search_is_an_empty_review(self):
-        review = throwaway_review(self, "notes-on-the-topic")  # not a search-* folder, so not a Search
-
-        printed, code = run_doxo(["status"], review.root, offline)
-
-        self.assertEqual(code, 0, printed)
-        self.assertIn("doxo new-search", printed)
-
-    def test_help_says_the_command_asks_nothing_and_writes_nothing(self):
-        printed, code = run_doxo(["status", "--help"], serve=offline)
-
-        self.assertEqual(code, 0, printed)
-        self.assertIn("usage: doxo status [-h]", printed)
-        steps = " ".join(printed.split())
-        self.assertIn("asks no source and writes no file", steps)
-        self.assertIn("screening_decisions.txt", steps, "the help never says what the count is taken from")
-
-
 def status(case, review, cwd=None):
     """What `doxo status` prints for this Review, proved safe on the way: no request, no write, no key.
 
@@ -108,6 +77,47 @@ def status(case, review, cwd=None):
         case.assertNotIn(secret, printed, "doxo status printed the value of a key")
     case.assertNotIn("Traceback", printed)
     return printed
+
+
+class ReviewWithNothingYet(unittest.TestCase):
+    """What `doxo status` says before any Search exists, and what its help promises."""
+
+    def test_a_review_with_no_search_points_at_new_search(self):
+        review = throwaway_review(self)
+
+        printed = status(self, review)
+
+        self.assertIn("no Search", printed)
+        self.assertIn("doxo new-search", printed, "a researcher with no Search is sent somewhere else")
+
+    def test_the_new_search_it_asks_for_is_a_command_doxo_has(self):
+        """For an empty Review the suggestion is the whole report, so it has to be a command that runs."""
+        review = throwaway_review(self)
+
+        said = status(self, review)
+
+        printed, code = run_doxo(["new-search", "large language models as equity analysts"], review.root, offline)
+        self.assertEqual(code, 0, f"doxo status reported {said!r}, and the command it suggests failed: {printed}")
+        made = [p.name for p in review.searches.iterdir() if p.name.startswith("search-")]
+        self.assertEqual(len(made), 1, f"doxo new-search created {made}")
+        self.assertIn(NEXT + f"doxo search {made[0]}", status(self, review),
+                      "the report does not move on once the Search it asked for exists")
+
+    def test_a_search_folder_that_holds_no_search_is_an_empty_review(self):
+        review = throwaway_review(self, "notes-on-the-topic")  # not a search-* folder, so not a Search
+
+        printed = status(self, review)
+
+        self.assertIn("doxo new-search", printed)
+
+    def test_help_says_the_command_asks_nothing_and_writes_nothing(self):
+        printed, code = run_doxo(["status", "--help"], serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("usage: doxo status [-h]", printed)
+        steps = " ".join(printed.split())
+        self.assertIn("asks no source and writes no file", steps)
+        self.assertIn("screening_decisions.txt", steps, "the help never says what the count is taken from")
 
 
 class OneSearch(unittest.TestCase):
