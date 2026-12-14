@@ -9,9 +9,10 @@ are not reached.
 pypdf is stood in for too: a fake PDF is b"%PDF\n" followed by the text of its one page.
 Anything else is unreadable. Library is an in-memory Altero for `doxo sync`.
 
-run_doxo(argv, cwd, serve) runs the `doxo` command in this process, from a folder of the test's
+run_doxo(argv, cwd, serve, stdin) runs the `doxo` command in this process, from a folder of the test's
 choosing, and returns what it printed and its exit code. It installs the offline world with
-faked(serve). throwaway_review(case, ...) builds the throwaway Review those runs work on.
+faked(serve). `stdin` is the text the researcher types or pipes, for the one command that reads it.
+throwaway_review(case, ...) builds the throwaway Review those runs work on.
 assert_stopped(case, argv, cwd, path, serve, *named) is the assertion they share: a run that stopped
 left that file untouched, said why in one line, and printed no key. credentials_home(*lines) holds a
 folder for the one credentials file doxo reads, so a run never reads or writes this machine's own.
@@ -249,7 +250,7 @@ def chdir(path):
 HELP_SIZE = {"COLUMNS": "80", "LINES": "24"}
 
 
-def run_doxo(argv, cwd=None, serve=offline):
+def run_doxo(argv, cwd=None, serve=offline, stdin=None):
     """Run the `doxo` command in this process, and return what it printed and its exit code.
 
     argv is the words after the command name; cwd is the folder the researcher runs from, inside
@@ -257,8 +258,15 @@ def run_doxo(argv, cwd=None, serve=offline):
     transcript, as it does on a terminal; an exception still escapes, so a request `serve` has no
     answer for fails the test. The help comes back at HELP_SIZE, so it does not depend on the width
     of the shell that ran the suite; the variables go back as they were with the rest of the fake.
+
+    `stdin` is the text the researcher gives the command -- one line for the command that reads a
+    credential (bautheac/doxo#159). Whatever it is, the run gets its own input rather than this
+    machine's: a run with none sees an empty one, so a test can never wait on the terminal that
+    launched the suite, and a text that ends in a newline reaches the command as one line.
     """
-    with faked(serve, stderr=True) as printed, mock.patch.dict(os.environ, HELP_SIZE):
+    incoming = io.StringIO(stdin or "")
+    with faked(serve, stderr=True) as printed, mock.patch.dict(os.environ, HELP_SIZE), \
+            mock.patch.object(sys, "stdin", incoming):
         code = 0
         with chdir(cwd):
             try:
@@ -274,7 +282,7 @@ def run_doxo(argv, cwd=None, serve=offline):
     return Run(printed.getvalue(), code)
 
 
-def assert_stopped(case, argv, cwd, path, serve, *named):
+def assert_stopped(case, argv, cwd, path, serve, *named, stdin=None):
     """Prove that a run stopped: exit 1, that file as it was, one line saying why, and no key printed.
 
     The shape every stage's "a request that survives retries writes nothing" test needs. Six of them had
@@ -282,11 +290,12 @@ def assert_stopped(case, argv, cwd, path, serve, *named):
     the stage, so this is that shape once: `argv` the words after the command name, `cwd` the folder the
     researcher stands in, `path` the committed file the stage must leave alone, and `named` the words its
     line has to carry (the source, the status). The file's own name and "not written" are wanted always,
-    because that is how a stage says which file it spared.
+    because that is how a stage says which file it spared. `stdin` is the text the run reads, for a command
+    that takes its value that way rather than from the command line.
     """
     before = path.read_text() if path.exists() else None
 
-    printed, code = run_doxo(argv, cwd, serve)
+    printed, code = run_doxo(argv, cwd, serve, stdin)
 
     case.assertEqual(code, 1, printed)
     case.assertEqual(path.read_text() if path.exists() else None, before, f"{path.name} was written")

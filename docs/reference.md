@@ -56,7 +56,7 @@ The stages run in this order, and `doxo --help` lists them the same way. `doxo <
 
 ## Setup commands
 
-The commands `doxo --help` lists under `setup commands` set a **Review** up, report on one, or explain the workflow, so they hold no place in the stage order above and take no numbered row. `doxo <command> --help` gives each one its own arguments. None of them asks a **Source** anything, and none waits for typed input.
+The commands `doxo --help` lists under `setup commands` set a **Review** up, report on one, or explain the workflow, so they hold no place in the stage order above and take no numbered row. `doxo <command> --help` gives each one its own arguments. None of them asks a **Source** anything, and none of them asks you a question: only `doxo keys set` reads anything you type, and it reads it as the next line of standard input, with nothing printed first.
 
 **`doxo new-search <query> [<query> ...]`** creates a **Search** rather than running one: the `search-<date>` folder in the **Review**'s `searches` folder, and the `search.toml` inside it. One command, one **Search**, no hand-written file.
 
@@ -67,6 +67,8 @@ The commands `doxo --help` lists under `setup commands` set a **Review** up, rep
 - A folder the **Review** already has under that name stops the run with one line and nothing written, so the command cannot cost you a **Search**.
 
 Only the one file is written: the search log the `log` field names is yours to start, as [docs/protocol.md](protocol.md) says.
+
+**`doxo keys set <name>`** stores one credential in the credentials file (see [Credentials](#credentials)) without ever taking it off a command line, where it would land in your shell history and in whatever read that run. Give the command the name and pipe or type the value: doxo reads one line, drops its ending, and writes `name = "value"` into `credentials.toml`, making the file `0600` in a `0700` folder where there is none. An older value for that name is replaced, every other name the file holds stays as written, and a name doxo does not read is refused with the list of the names it does -- as is a blank. Neither refusal writes anything. Nothing is prompted for, and no value is printed: the run answers with one line naming the name and the file it went into, so the command is safe to run in front of an agent that never sees the key. It needs no **Review** and asks no **Source**, so it runs in any folder.
 
 ## Credentials
 

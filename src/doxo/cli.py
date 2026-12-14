@@ -62,6 +62,7 @@ SETUP = (
     ("guide", "guide", "print the workflow of the installed version, for the researcher and their agent"),
     ("init", "init", "create the doxo.toml and the searches folder of a new Review in this folder"),
     ("new-search", "new_search", "create a Search and its search.toml from the queries you give"),
+    ("keys", "keys", "keep a credential you give on standard input in your own credentials file"),
 )
 
 # The line under that heading. Its first word is followed by one space, which is how a reader of `doxo
