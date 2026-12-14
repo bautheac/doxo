@@ -8,6 +8,8 @@ import re
 import sys
 import tomllib
 
+from doxo import query_translation
+
 
 def read(search, *needed):
     """The definition. Exits, saying what is wrong, if there is none or it lacks a needed key."""
@@ -25,10 +27,40 @@ def read(search, *needed):
     return definition
 
 
+def queries(search, definition):
+    """Each query family's three strings, under `boolean`, `plain` and `arxiv`, from [queries].
+
+    A block holds either one `query` line, which doxo translates for every source, or the three
+    strings to send as written. Beside a `query` line, any of the three keys is sent as written in
+    place of the translation, to the sources of that form alone; the other sources keep theirs. A
+    block holding neither stops the run naming itself, and every block is settled before the caller
+    opens a file or asks a source anything.
+    """
+    path = os.path.join(search, "search.toml")
+    strings = {}
+    for qid, block in definition["queries"].items():
+        if "query" not in block:
+            missing = [form for form in query_translation.FORMS if form not in block]
+            if missing:
+                sys.exit(f"{path}: [queries.{qid}] has no query, and lacks {', '.join(missing)}")
+            strings[qid] = {form: block[form] for form in query_translation.FORMS}
+            continue
+        try:
+            translated = query_translation.forms(block["query"])
+        except query_translation.QueryError as e:
+            sys.exit(f"{path}: [queries.{qid}]: {e}")
+        strings[qid] = {form: block.get(form, translated[form]) for form in query_translation.FORMS}
+    return strings
+
+
 def topic_rule(search):
-    """The patterns of [topic_rule], compiled to ignore case: (topic, ai, role). Exits if one
-    is missing or is no regular expression."""
-    rule = read(search, "topic_rule")["topic_rule"]
+    """The patterns of [topic_rule], compiled to ignore case: (topic, ai, role). None when the
+    search has no [topic_rule] at all. Exits if the table is there but one is missing or is no
+    regular expression."""
+    definition = read(search)
+    if "topic_rule" not in definition:
+        return None
+    rule = definition["topic_rule"]
     path, names = os.path.join(search, "search.toml"), ("topic", "ai", "role")
     missing = [f"topic_rule.{k}" for k in names if k not in rule]
     if missing:

@@ -1,19 +1,20 @@
 """One function per source: its base URL and its key, on top of `source_fetch`.
 
-Each adds the base URL and the key, reads the key from the environment when the request is made, and
+Each adds the base URL and the key, asks the credentials module for the key when the request is made, and
 passes everything else through. The caller keeps its own path, parameters and escaping, and chooses
 `fetch` or `require` as `request`.
 """
-import os, re
+import re
 
+from doxo.credentials import credential
 from doxo.source_fetch import fetch
 from doxo.work_identity import norm_doi, unversioned
 
 
 def _required(name, value):
-    """`value`, which the caller read with a literal `os.environ.get(name)`, or a KeyError if it is None.
-    Not `os.environ[name]`: tests/test_credentials.py would count that as a hard need of every importer,
-    and it finds the names by that literal read."""
+    """`value`, which the caller looked up by the same literal `name`, or a KeyError if it is None.
+    The name is written twice on purpose: tests/test_credentials.py finds the variables a source needs by
+    the literal name in the lookup call, and a name built at run time would be invisible to it."""
     if value is None:
         raise KeyError(name)
     return value
@@ -22,39 +23,58 @@ def _required(name, value):
 def semantic_scholar(path, *, params=None, headers=None, body=None, request=fetch):
     """Ask Semantic Scholar for `path`, which starts after the host. The `x-api-key` header is sent only
     when semantic_scholar_api_key is set and not empty."""
-    key = os.environ.get("semantic_scholar_api_key")
+    key = credential("semantic_scholar_api_key")
     if key:
         headers = {**(headers or {}), "x-api-key": key}
     return request("https://api.semanticscholar.org/" + path, params=params, headers=headers, body=body)
+
+
+def semantic_scholar_has_key():
+    """Whether a Semantic Scholar request will carry a key. A stage asks so it can say it had none: the
+    anonymous pool answers without one, so the lookups go out either way."""
+    return bool(credential("semantic_scholar_api_key"))
 
 
 def crossref(path, *, params=None, request=fetch):
     """Ask Crossref for `path`, which starts after the host. The `mailto` parameter is the
     crossref_mailto variable, added beside the caller's params; unset, it is a KeyError, as every caller
     has the variable checked before it asks."""
-    params = {**(params or {}), "mailto": _required("crossref_mailto", os.environ.get("crossref_mailto"))}
+    params = {**(params or {}), "mailto": _required("crossref_mailto", credential("crossref_mailto"))}
     return request("https://api.crossref.org/" + path, params=params)
 
 
 def core(path, *, params=None, request=fetch):
     """Ask CORE for `path`, which starts after the host. The core_api_key variable is sent as a bearer
     token; unset, it is a KeyError, as every caller has the key checked before it asks."""
-    key = _required("core_api_key", os.environ.get("core_api_key"))
+    key = _required("core_api_key", credential("core_api_key"))
     return request("https://api.core.ac.uk/" + path, params=params, headers={"Authorization": f"Bearer {key}"})
+
+
+def core_has_key():
+    """Whether a CORE request will carry a key. `doxo search` asks so it can skip CORE rather than stop the
+    whole Search for a key the researcher never set."""
+    return credential("core_api_key") is not None
 
 
 def unpaywall(path, *, request=fetch):
     """Ask Unpaywall for `path`, which starts after the host. The unpaywall_email variable is sent as the
     `email` parameter; unset, it is a KeyError, as every caller has the key checked before it asks."""
-    email = _required("unpaywall_email", os.environ.get("unpaywall_email"))
+    email = _required("unpaywall_email", credential("unpaywall_email"))
     return request("https://api.unpaywall.org/" + path, params={"email": email})
 
 
 def openalex(path, *, params=None, request=fetch):
     """Ask OpenAlex for `path`, which starts after the host. The openalex_api_key variable is sent as the
     `api_key` parameter; unset, it is a KeyError, as every caller has the key checked before it asks."""
-    key = _required("openalex_api_key", os.environ.get("openalex_api_key"))
+    key = _required("openalex_api_key", credential("openalex_api_key"))
     return request("https://api.openalex.org/" + path, params={**(params or {}), "api_key": key})
+
+
+def openalex_has_key():
+    """Whether an OpenAlex request will carry a key. `doxo search` asks so it can skip OpenAlex rather than
+    stop the whole Search for a key the researcher never set. A variable set to nothing is a key, the way
+    `_required` and every preflight have always read it."""
+    return credential("openalex_api_key") is not None
 
 
 def arxiv(params, *, request=fetch):

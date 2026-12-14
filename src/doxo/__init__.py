@@ -1,4 +1,4 @@
-"""doxo: the literature search pipeline, one subcommand per stage.
+"""doxo: the literature search pipeline, its stages in stage order, and its setup commands.
 
 The stage modules and the modules they share live flat in this package: `doxo.shortlist`, not
 `doxo.shared.shortlist`. A stage takes a helper as `from doxo.source_fetch import fetch`.

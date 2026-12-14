@@ -1,0 +1,359 @@
+================================================================================
+doxo guide -- the workflow, as the installed version runs it
+================================================================================
+
+doxo runs one literature Review: a research question, the Searches that
+answer it, and the record of what was found, what was judged, and what ended
+up in the set. Every stage writes plain files that you commit with the
+project, so a reviewer can audit the search long afterwards, and you can run
+it again.
+
+You do the judging. doxo does the searching, matching, fetching and
+bookkeeping around your decisions. HUMAN marks the steps below that no stage
+and no agent can take for you: setting your keys, reading papers to decide
+which are in, and taking up an agent's draft into your own screening file.
+Everything else an agent may run, and an agent should read this guide before
+it runs any of it.
+
+Read the guide of the doxo you have rather than the one you remember:
+`doxo --version` says which that is, and every version is a git tag of
+https://github.com/bautheac/doxo. `doxo --help` lists the stages and the
+setup commands; `doxo <stage> --help` gives one stage's arguments, the files
+it writes, and the keys it asks with. This guide names no arguments on
+purpose: a guide that repeats them goes stale the day one changes.
+
+One doxo command reads a line you type, `doxo keys set`: it never asks for
+it, and it fails the same way whether input exists or not. Every other
+command takes its words on the command line, prints, and ends, so an agent
+never hangs and a run repeats in CI.
+
+
+The short path
+--------------
+
+Four commands stand between an empty folder and a Search under way:
+
+    doxo init
+    doxo keys set openalex_api_key
+    doxo new-search 'large language model "analyst report" AND moon'
+    doxo status
+
+`doxo init` writes the Review's doxo.toml and makes the folder its Searches
+live in, and points AGENTS.md and CLAUDE.md at this guide. Of the four,
+`doxo keys set` is the person's: it is where a key enters the machine.
+`doxo new-search` makes a Search and writes its search.toml from the queries
+you give, so starting one costs no hand-written file. `doxo status` is the
+one to come back to: it says what has run, what is owed, and what to run
+next, so nobody has to remember the order below.
+
+`doxo guide` -- the text you are reading -- is one of them too: it prints this
+walkthrough, asks nothing and writes nothing. The commands under "setup
+commands" in `doxo --help` are not stages. They set a Review up, report on one,
+or explain it, and they hold no place in the stage order; that list is the one
+your version really has.
+
+
+The Review that doxo init writes
+--------------------------------
+
+A Review is your research project. doxo finds it by walking up from the
+folder you run in to the filesystem root, the way git finds .git, and every
+path in its config is relative to that file, so the project works wherever it
+is cloned. `doxo init` writes doxo.toml at the root of it, and leaves one
+that is already there untouched. This is a whole config, with the four fields
+doxo requires: the first three are what `doxo init` writes, in its order, and
+`collection` is the folder's own name.
+
+```
+format = 1                                # this data format only
+searches = "research"                     # the folder of Searches
+bibliography = "research/references.bib"  # the bibliography doxo writes
+collection = "My review"                  # the library collection
+```
+
+`sources` is the one optional field: a list of the Sources `doxo search`
+asks, out of openalex, semanticscholar, core and arxiv. Without it doxo asks
+all four. A Source the Review leaves out is never contacted by `doxo search`,
+key set or not. The other services a run asks (Crossref, Unpaywall, SerpAPI
+and the library) are not Searches' to pick, so they cannot be listed there.
+
+Writing the file by hand is still allowed, and doxo reads whatever is there.
+Every field, in full:
+https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-review-config
+
+
+Keys: an environment variable first, then your own file  (HUMAN)
+----------------------------------------------------------------
+
+doxo reads each credential from an environment variable first. For a name the
+environment does not hold, it reads your own credentials file:
+credentials.toml in a doxo folder under $XDG_CONFIG_HOME, or under ~/.config
+when that is unset. One name per line, written name = "value", and doxo makes
+the file readable by you alone. It sits outside every project on purpose: no
+git add of a research project can reach it, and a Review you share carries no
+key in it. Never a field of doxo.toml, and never a word on a stage's command
+line, where a key would land in a shell history and in a log.
+
+Only a person runs `doxo keys set`. It takes nothing but the name of the
+credential it is about to store:
+
+    doxo keys set openalex_api_key
+
+The value arrives as the next line of standard input, not on the command
+line, so it never reaches a shell history or an agent's transcript. At a
+terminal doxo reads the keyboard with the echo off and prints no prompt; from
+a pipe it takes the line the pipe holds. Ask for a key rather than supply one
+in place of the researcher, then run `doxo keys` to see which names are still
+unset. Adding the line to that file by hand -- `openalex_api_key = "your-key"`
+-- is the same thing seen from the other side, and doxo writes the file the
+same way.
+
+Keep the file readable by you alone (0600), and its folder too (0700): it holds
+keys. An environment variable still wins, empty or not, so a launcher or a CI
+job that exports a name keeps the run reproducible whatever the file holds. A
+blank value in the file means the opposite: a line left empty is a placeholder
+rather than a key, so the name counts as unset and a stage stops for it. And a
+file that is not valid TOML stops a run with one line naming it, because doxo
+will not guess at a key file it cannot read.
+
+doxo prints a name and never a value, and writes no value into a data file, so
+its output is safe to paste into a log or a review. `doxo keys` says which
+names are set and where each is read from, and `doxo keys --check` is that
+answer for a setup script: the names nothing sets, and exit 1.
+
+The names, and the stages that ask each one:
+
+    openalex_api_key            search, snowball, versions
+    core_api_key                search, add, access
+    unpaywall_email             add, access
+    semantic_scholar_api_key    expand, versions; optional for search, dedupe, snowball
+    crossref_mailto             expand, bibliography
+    serpapi_key                 versions
+    zotero_api_url              sync
+    zotero_api_key              sync
+    zotero_user_id              sync
+
+A stage missing a credential it needs stops before it opens a data file or asks
+a Source anything, with one line naming every one it lacks and saying how to
+set it, so a single run tells you all there is to set. `doxo search` is the
+one stage that does not stop for a missing key: it gives up the Source whose
+key is absent and asks the rest. A credentials file that is not valid TOML
+stops a run the same way, naming the file and no value. What each key is for,
+and where to get one:
+https://github.com/bautheac/doxo/blob/main/docs/reference.md#credentials
+
+
+The Search that doxo new-search writes
+--------------------------------------
+
+A Search is one dated run of your protocol: a folder in the searches folder
+whose name starts with search-, holding a search.toml of what is particular to
+it. `doxo new-search` makes both in one step, and writes only that file. One
+argument is one query family, and the folder takes today's date, which is
+where the tag and the search log get their names. What the Search asks for
+besides its queries is copied from the Review's latest Search, so a second one
+keeps your years, your seeds, your `[topic_rule]` and your `[agreement]`; a
+first one has nothing to copy and gets no `[topic_rule]` until you write one.
+A first Search's file is this, with a topic rule added by hand:
+
+```
+tag = "lit-search-2026-12-14"  # the tag on this Search's library items
+log = "research/search-log-2026-12-14.md"  # named at the head of the bibliography
+from_year = 2016               # the seed search asks for nothing published earlier
+semantic_scholar_seeds = []    # IDs of seed Works that OpenAlex lacks
+
+[topic_rule]                   # expressions a candidate's title and abstract match
+topic = 'equity research|analyst report'
+ai = 'language model|llm|machine learning'
+role = 'information discovery|interpretation'
+
+[queries.Q1_large_language_model]  # one block per family, its own name
+query = 'large language model "analyst report" AND moon'
+```
+
+One `query` line per family is written the way you would type it into a search
+box: words, "quoted phrases", AND, OR and NOT in upper case only, brackets,
+and two words with nothing between them meaning AND. doxo reads that line and
+rewrites it for each Source: OpenAlex and CORE are asked it as you wrote it,
+its runs of spaces closed up; Semantic Scholar and Crossref are given its
+words and its phrases, with a NOT's exclusions left out; arXiv is asked each
+term as `all:<term>`, with AND for a join and ANDNOT for a NOT. A NOT needs
+the words to keep in front of it, so `a NOT b` works and `NOT a` does not, and
+a line doxo cannot read stops the run before any request, naming the query,
+what is wrong with it, and the file it came from. Where you want the words
+sent as written, give the family a `boolean`, `plain` or `arxiv` string
+beside the `query` line: it overrides the translation for the Sources of that
+form alone, and the others keep theirs. `[topic_rule]` is what a snowball
+candidate's title and abstract must match; a Search without one keeps every
+candidate it finds.
+
+The queries are yours, and so are your reason codes: doxo never invents a
+decision. Each key, and what happens to a block with neither form of query:
+https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-search-definition
+
+
+What comes next: doxo status
+----------------------------
+
+`doxo status` reads the Review's files and prints, for each Search, which
+stages have written their output, how many Works still await a decision, the
+one step to run next, and the credentials that step still waits on. It asks no
+Source, writes no file and costs nothing, so run it as often as you like, and
+run it before you run anything else: it is how you find the next step without
+remembering the list below. A step that waits on a key is a command step, and
+an agent may run it as soon as that key is set; the line names the command
+that sets it, and running that one is the researcher's, because a key enters
+the machine through a person. The steps that are the researcher's own are the
+ones the report gives as a sentence and never as words to run: the screening,
+the seed list, and taking up an agent's draft.
+
+An agent reads `doxo status --json` instead of the lines: one JSON document,
+a format version first so a reader knows the shape before it reads anything,
+one entry per Search, and every next step given as the list of words to run it
+with, so nothing has to be quoted, split or re-parsed.
+
+`doxo status` says what the files are, not whether they agree with each
+other. `doxo check` is that, and it is the last step of a run.
+
+
+The stages, in order
+--------------------
+
+Run them in this order. Between the stages that find papers and the stages
+that use your decisions, screen by hand: one line per paper in
+<search>/screening_decisions.txt, with the Work ID, then inc, exc or unres,
+then one of your reason codes, as in "W0042 inc I1" (doxo add stops on an inc
+line with no code). The IDs you included go in <search>/seeds-1.txt, one per
+line, for the snowball round after them. A command takes a Search's name,
+never a path, and stops with the Search's names if it has no folder for it.
+
+1. doxo search
+    Ask OpenAlex, Semantic Scholar, CORE and arXiv with the queries of one
+    Search, writing its records.jsonl and hits.tsv. A Source whose key is not
+    set is skipped rather than fatal: the run names the variable, sends that
+    Source nothing, and records the skip in hits.tsv, so the Sources that need
+    no key still answer. This stage truncates records.jsonl, so read the data
+    traps before rerunning it, and give the third argument to ask one Source
+    one query again -- which is how a skipped Source is settled once its key
+    arrives.
+
+2. doxo dedupe
+    Merge the Records into one row per Work, each with a permanent ID such as
+    W0042. A rerun keeps every earlier row, its ID and its values.
+
+    HUMAN: screen the titles, then the abstracts, into that screening file.
+
+3. doxo snowball
+    Follow the citations of the Works you included, both directions, one
+    round at a time from a seeds file, writing snowball-<round>.jsonl.
+
+    HUMAN: screen what the round found, the same way.
+
+4. doxo expand
+    Look up the sources the earlier stages left out, through Crossref and
+    Semantic Scholar, writing expand.jsonl. Run doxo add once first: expand
+    reads included.jsonl, which only add creates.
+
+5. doxo add
+    Append the Works your screens mark inc or unres to the Search's
+    Shortlist, included.jsonl, creating that file for a new Search.
+
+6. doxo access
+    Look up an open-access route for each Included work that lacks one,
+    leaving every route already settled -- including one you set by hand --
+    as it is.
+
+7. doxo versions
+    Hunt a free copy of each work that still lacks full text, filing each PDF
+    that identifies the work under its ID in fulltext/, and recording every
+    hunt in versions.tsv.
+
+8. doxo inbox
+    File the PDFs you downloaded yourself under their work IDs, only where a
+    PDF's first pages identify the work. A paper behind a paywall comes from
+    your own library login, downloaded by hand: doxo never uses a shadow
+    library.
+
+9. doxo bibliography
+    Write the Review's one bibliography, of the included Works of every
+    Search, to the file doxo.toml names. It works on the whole Review, so it
+    takes no Search name.
+
+10. doxo sync
+    Sync the Zotero collection named in doxo.toml with the Shortlists of
+    every Search; Altero or any other server that speaks the Zotero API is
+    reached with zotero_api_url. Run it with --dry-run first and read what it
+    lists: it shows every change and writes nothing.
+
+11. doxo agreement
+    Report how far a second Screener's sample agrees with the first screen.
+    Add [agreement] to search.toml once there is a second sample to draw.
+
+12. doxo check
+    Check that the committed data of the Review agrees with itself and with
+    its bibliography. It prints a coverage line for each Source a Search
+    skipped for want of its key, and it exits 1 on a problem, so CI can run
+    it as a gate.
+
+
+An agent screens into a file of its own
+---------------------------------------
+
+An agent Screener writes its decisions into <search>/screening-agent.txt, never
+into screening_decisions.txt. That one is the person's own: `doxo add` builds
+the Shortlist from it and from the other screens a person wrote, never from an
+agent's draft, so nothing an agent judged reaches a Shortlist until a person
+takes it. Nothing but the agent writes the draft, so a first pass never touches
+a line a person has written.
+
+Its lines are what screening_decisions.txt holds, one per Work: the Work's ID,
+the decision -- inc, exc or unres -- then one of the person's reason codes, and
+a note after the code where a code alone says too little:
+
+```
+W0042 inc I1
+W0055 exc E2 wrong decade
+```
+
+The codes are the Review's own, and `doxo screen --accept` refuses a line it
+cannot mark: one with no code after the decision, or one whose third word is
+`agent`. That word is the mark doxo puts on an accepted line, never a code an
+agent writes into a draft.
+
+An agent's part ends with the draft: it writes that file, tells the researcher
+how many Works it screened and which it left unresolved, and stops. The agent
+that wrote a draft must not run `doxo screen --accept` on it -- accepting a
+judgment is the researcher's own act. `doxo status` holds the line the same
+way: for a Search waiting on acceptance it names the step as a person's, and
+its JSON report gives a reader no words to run for it.
+
+    HUMAN: read the draft, then run `doxo screen --accept <search>` to take it
+    up. This is the third step the marker stands on, beside setting your keys
+    and the screening itself: a judgment an agent made is accepted by a person
+    or it decides nothing.
+
+The researcher reads the draft and runs `doxo screen --accept <search>`, which
+appends to screening_decisions.txt every agent line whose Work no screen of the
+Search has a decision for yet, and ends each line it adds with that mark. The
+file keeps saying who judged what. A Work the person has already decided keeps
+their decision and gains no line, and a rerun adds nothing. Afterwards `doxo
+agreement --agent <search>` reports how far the agent's screen agrees with the
+person's own lines, on the Works both decided. An unaccepted draft decides
+nothing: until it is accepted, deleting it costs a Review nothing.
+
+
+After the stages, and before a rerun
+------------------------------------
+
+The screening files, the seeds files, search.toml and the search log are
+yours: doxo reads them and writes no line into them, except the agent's lines
+that `doxo screen --accept` appends and marks, leaving every line already there
+exactly as it was. Before a stage that rewrites committed data, run it on a
+scratch copy of the whole Review and read the diff. Keep that copy out of the
+searches folder, because any search- folder there is taken for a Search of the
+Review. Every rule of this kind, with the files each one protects:
+https://github.com/bautheac/doxo/blob/main/docs/reference.md#data-traps
+
+Commit a Search's folder with its stage output, its log and the doxo version
+that ran, so the next person reruns the same search and gets the same
+numbers.

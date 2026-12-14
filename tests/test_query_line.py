@@ -1,0 +1,213 @@
+"""A `[queries.<name>]` block written as one `query` line, run through the `doxo` command.
+
+Each test is a whole stage on a throwaway **Review** with the network faked, asserting the exact
+string every **Source** is asked. One line is doxo's to translate: OpenAlex and CORE are asked the
+Boolean form, Semantic Scholar and Crossref the keywords, arXiv the field syntax. The old
+three-string block is the other half of the contract, and stays working in the same file.
+"""
+import unittest
+
+from fake_network import Response, offline, run_doxo, throwaway_review, work, write
+
+NAME = "search-under-test"
+EMPTY_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+HOSTS = {"api.openalex.org": "openalex", "api.semanticscholar.org": "semanticscholar",
+         "api.core.ac.uk": "core", "export.arxiv.org": "arxiv"}
+
+HEAD = '''tag = "lit-search-2030-01-02"
+log = "docs/research/search-log-2030-01-02.md"
+from_year = 2030
+semantic_scholar_seeds = []
+'''
+
+WORDS = HEAD + '''
+[queries.Q1_analyst_report]
+query = "large language model analyst report"
+'''
+
+
+def empty_answers(asked):
+    """A `serve` that records each source's request parameters and answers it with no hits."""
+
+    def serve(request):
+        asked[request.url.split("/")[2]] = request.params
+        if "arxiv" in request.url:
+            return Response(EMPTY_FEED)
+        return Response({"results": [], "meta": {"count": 0}, "total": 0})
+
+    return serve
+
+
+class PlainKeywords(unittest.TestCase):
+    """A `query` line of plain words, and what each Source is actually asked for it."""
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        (self.dir / "search.toml").write_text(WORDS)
+
+    def test_the_words_go_to_every_source_in_that_source_s_own_form(self):
+        asked = {}
+
+        printed, code = run_doxo(["search", NAME], self.review.root, empty_answers(asked))
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(asked["api.openalex.org"]["search"], "large language model analyst report")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "large language model analyst report")
+        self.assertEqual(asked["api.core.ac.uk"]["q"],
+                         "(large language model analyst report) AND yearPublished>=2030")
+        self.assertEqual(asked["export.arxiv.org"]["search_query"],
+                         "all:large AND all:language AND all:model AND all:analyst AND all:report")
+
+    def test_the_year_the_definition_gives_still_filters_every_source(self):
+        asked = {}
+
+        run_doxo(["search", NAME], self.review.root, empty_answers(asked))
+
+        self.assertEqual(asked["api.openalex.org"]["filter"], "from_publication_date:2030-01-01")
+        self.assertEqual(asked["api.semanticscholar.org"]["year"], "2030-")
+
+    def test_one_word_needs_no_join_for_arxiv(self):
+        (self.dir / "search.toml").write_text(WORDS.replace('"large language model analyst report"', '"ethics"'))
+        asked = {}
+
+        run_doxo(["search", NAME], self.review.root, empty_answers(asked))
+
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "all:ethics")
+        self.assertEqual(asked["api.openalex.org"]["search"], "ethics")
+
+    def test_a_source_query_rerun_sends_the_translation_and_appends(self):
+        (self.dir / "hits.tsv").write_text("an earlier run's line\n")
+        asked = {}
+
+        printed, code = run_doxo(["search", NAME, "arxiv:Q1_analyst_report"], self.review.root,
+                                 empty_answers(asked))
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(list(asked), ["export.arxiv.org"], "the rerun asks one source alone")
+        self.assertEqual(asked["export.arxiv.org"]["search_query"],
+                         "all:large AND all:language AND all:model AND all:analyst AND all:report")
+        self.assertEqual((self.dir / "hits.tsv").read_text().splitlines(),
+                         ["an earlier run's line", "arxiv\tQ1_analyst_report\t200\tNone\t0"])
+
+
+class MixedFamilies(unittest.TestCase):
+    """A `query` family and an old three-string family in one Search: each is asked in its own form."""
+
+    OLD = '''
+[queries.Q2_tides]
+boolean = '("tide" OR "tidal") AND moon'
+plain = "tides and the moon"
+arxiv = 'abs:tide AND abs:moon'
+'''
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        (self.dir / "search.toml").write_text(WORDS + self.OLD)
+
+    def test_every_source_gets_the_new_form_for_one_family_and_the_written_form_for_the_other(self):
+        asked = {}
+
+        def serve(request):
+            asked.setdefault(HOSTS[request.url.split("/")[2]], []).append(request.params)
+            if "arxiv" in request.url:
+                return Response(EMPTY_FEED)
+            return Response({"results": [], "meta": {"count": 0}, "total": 0})
+
+        printed, code = run_doxo(["search", NAME], self.review.root, serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual([p["search"] for p in asked["openalex"]],
+                         ["large language model analyst report", '("tide" OR "tidal") AND moon'])
+        self.assertEqual([p["query"] for p in asked["semanticscholar"]],
+                         ["large language model analyst report", "tides and the moon"])
+        self.assertEqual([p["q"] for p in asked["core"]],
+                         ["(large language model analyst report) AND yearPublished>=2030",
+                          '(("tide" OR "tidal") AND moon) AND yearPublished>=2030'])
+        self.assertEqual([p["search_query"] for p in asked["arxiv"]],
+                         ["all:large AND all:language AND all:model AND all:analyst AND all:report",
+                          "abs:tide AND abs:moon"])
+
+
+class ExpandAsksTheTranslation(unittest.TestCase):
+    """`doxo expand` asks Crossref the same family: its `plain` string is the translated one."""
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+        (self.dir / "search.toml").write_text(WORDS)
+        write(self.dir / "works.jsonl", [{"id": "W0001", "title": "Analyst reports", "doi": "10.1/a",
+                                          "arxiv": None}])
+        write(self.dir / "included.jsonl", [work("W0001")])
+
+    def test_the_words_reach_crossref_whole(self):
+        asked = []
+
+        def serve(request):
+            asked.append(request)
+            if "crossref" in request.url:
+                return Response({"message": {"items": [{"title": ["An analyst report"], "DOI": "10.2139/a1"}]}})
+            if request.url.endswith("/paper/batch"):
+                return Response([None])
+            if request.url.endswith("/papers/"):
+                return Response({"recommendedPapers": []})
+            raise AssertionError(f"unexpected request to {request.url}")
+
+        printed, code = run_doxo(["expand", NAME], self.review.root, serve)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual([r.params["query.bibliographic"] for r in asked if "crossref" in r.url],
+                         ["large language model analyst report"] * 2)  # SSRN, then NBER
+
+
+class NoQueryAtAll(unittest.TestCase):
+    """A block that leaves doxo nothing to ask: no `query` line, and not the three old strings either."""
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+
+    def check(self, definition, qid="Q2_typo"):
+        """Run the stage on that definition, and return what it printed, having asked nothing and
+        truncated nothing. `qid` is the block the one line has to name."""
+        (self.dir / "search.toml").write_text(definition)
+        for name in ("records.jsonl", "hits.tsv"):
+            (self.dir / name).write_text("an earlier run's line\n")
+        asked = []
+
+        def serve(request):
+            asked.append(request.url)
+            return offline(request)
+
+        printed, code = run_doxo(["search", NAME], self.review.root, serve)
+
+        self.assertEqual(code, 1, printed)
+        self.assertEqual(printed.count("\n"), 1, "one line, not a traceback")
+        self.assertIn(f"[queries.{qid}]", printed, "the stop line names the block")
+        self.assertIn("search.toml", printed)
+        self.assertEqual(asked, [], "doxo asked a source about a definition it refused")
+        for name in ("records.jsonl", "hits.tsv"):
+            self.assertEqual((self.dir / name).read_text(), "an earlier run's line\n", f"{name} was written")
+        return printed
+
+    def test_a_block_with_no_keys_at_all_is_refused(self):
+        printed = self.check(WORDS + "\n[queries.Q2_typo]")
+
+        self.assertIn("has no query, and lacks boolean, plain, arxiv", printed)
+
+    def test_a_block_with_only_one_of_the_old_three_strings_is_refused(self):
+        printed = self.check(WORDS + '\n[queries.Q2_typo]\nplain = "only a plain string"\n')
+
+        self.assertIn("has no query, and lacks boolean, arxiv", printed,
+                      "the line names the strings still wanted, and no other")
+
+    def test_a_query_line_with_no_words_is_refused(self):
+        """Without the check the empty line would go out as a search of nothing, on four sources."""
+        printed = self.check(HEAD + '\n[queries.Q1_analyst_report]\nquery = ""\n', qid="Q1_analyst_report")
+
+        self.assertIn("the query is empty", printed)
+
+
+if __name__ == "__main__":
+    unittest.main()

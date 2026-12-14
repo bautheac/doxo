@@ -15,7 +15,7 @@ It gives those values and never the rows, whose `id` a stage would take for the 
 import argparse, glob, json, re
 from typing import NamedTuple
 
-from doxo import other_key, search_name, sources
+from doxo import credentials, other_key, search_name, sources
 from doxo.kept_rows import Kept, doi_keys, sure_keys, title_keys
 from doxo.review import find
 from doxo.source_fetch import require, stop_unwritten
@@ -138,7 +138,9 @@ def main(argv):
     search_name.add_argument(parser)
     other_key.add_argument(parser)
     args = parser.parse_args(argv)
-    D = find().search(args.search)
+    review = find()
+    credentials.preflight()  # the key file, before this stage reads or writes any of the Search's files
+    D = review.search(args.search)
     recs = _records(D)
 
     for i, r in enumerate(recs):
@@ -147,7 +149,7 @@ def main(argv):
     groups = grouped(recs, lambda r: r["_k"])
 
     # Every earlier work stays, under its ID: screening decisions, seed lists, PDF names
-    # and Altero items all refer to it.
+    # and Zotero items all refer to it.
     works = Kept(f"{D}/works.jsonl", "W{:04d}", lambda w: sure_keys(w) + title_keys(w) + short_title_key(w), "found_by")
     found = {}  # ID of an earlier work -> its records in this run
 
@@ -228,5 +230,7 @@ def main(argv):
     works.link_to_other_files(other_key.Lookups(D, f"{D}/works.jsonl", args.retry_not_held))
     works.write()
     held = works.works()
+    if not sources.semantic_scholar_has_key():
+        print("no semantic_scholar_api_key environment variable is set: no key was sent to Semantic Scholar")
     print(f"records {len(recs)} -> works {len(held)}, new {sum(w in held for w in new)}; "
           f"flagged retracted/withdrawn {sum(1 for w in held if w.get('retracted'))}")

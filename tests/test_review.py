@@ -116,21 +116,21 @@ class ConfigErrors(unittest.TestCase):
         unreadable_data(review)
 
         self.assert_stops(review, f"{review.config} holds collection_name: a Review config holds "
-                                  "format, searches, bibliography and collection")
+                                  "format, searches, bibliography and collection, and optionally sources")
 
     def test_a_missing_field_is_named(self):
         review = throwaway_review(self, "search-a", collection=None)
         unreadable_data(review)
 
         self.assert_stops(review, f"{review.config} lacks collection: a Review config holds format, "
-                                  "searches, bibliography and collection")
+                                  "searches, bibliography and collection, and optionally sources")
 
     def test_every_missing_field_is_named_in_one_line(self):
         review = throwaway_review(self, "search-a", searches=None, collection="")
         unreadable_data(review)
 
         self.assert_stops(review, f"{review.config} lacks searches, collection: a Review config holds "
-                                  "format, searches, bibliography and collection")
+                                  "format, searches, bibliography and collection, and optionally sources")
 
     def test_a_missing_format_says_what_this_doxo_reads_and_what_to_do(self):
         review = throwaway_review(self, "search-a", format=None)

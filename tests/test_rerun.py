@@ -1,4 +1,4 @@
-"""Rerunning a stage keeps the IDs that screening files, PDF names and Altero items refer to.
+"""Rerunning a stage keeps the IDs that screening files, PDF names and Zotero items refer to.
 
 Each test runs the `doxo` command on a throwaway Review, with the network faked.
 """

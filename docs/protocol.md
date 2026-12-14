@@ -99,23 +99,21 @@ Keep one log per **Search** in the research project that holds the **Review**, b
 
 ## Credentials
 
-doxo reads every credential from an environment variable, under the name the last column below gives, and from nowhere else: not a field of `doxo.toml`, not a key file, not a word on the command line. Set the variables in whatever way your machine uses, and a run inherits them. Never copy a key into a repository, and never paste one into a chat with an AI assistant.
+doxo reads each credential first from an environment variable, under the name the last column below gives, and then -- for a name the environment does not hold -- from `credentials.toml` in a `doxo` folder under `$XDG_CONFIG_HOME`, or `~/.config` when that is unset ([ADR 0007](adr/0007-credentials-can-come-from-a-per-user-file.md)). Never a field of `doxo.toml`, which is committed with the search, and never a word on a stage's command line. Set the variables in whatever way your machine uses, and a run inherits them. Never copy a key into a repository, and never paste one into a chat with an AI assistant.
 
-A stage missing a variable it needs stops before it opens a data file or asks a source anything, and its one line names every variable that is missing, without a value. doxo never prints a key, so its output is safe to keep in a search log. The [README](../README.md) lists the variables each subcommand asks with.
+A stage missing a variable it needs stops before it opens a data file or asks a source anything, and its one line names every variable that is missing, without a value. doxo never prints a key, so its output is safe to keep in a search log. The [README](../README.md) keeps the same list as one table of every **Source**, with the stages that use each one.
 
 | Service | What is needed | Required? | Where to get it | Environment variable |
 | --- | --- | --- | --- | --- |
-| OpenAlex | API key | **Yes.** Required since 13 February 2026. Free key: $1/day of usage, 30 requests/s. Without a key: $0.10/day. | openalex.org/settings/api | `openalex_api_key` |
+| OpenAlex | API key | **Yes** for `snowball` and `versions`; `doxo search` skips OpenAlex without it. Required by the service since 13 February 2026. Free key: $1/day of usage, 30 requests/s. Without a key: $0.10/day. | openalex.org/settings/api | `openalex_api_key` |
 | Semantic Scholar | API key | Recommended. Anonymous calls share one rate-limited pool and often return HTTP 429. | Request form at semanticscholar.org/product/api. The key arrives by email after review. | `semantic_scholar_api_key` |
-| CORE | API key | **Yes.** Requests without a key return HTTP 401. | Register with an email at core.ac.uk/services/api | `core_api_key` |
+| CORE | API key | **Yes** for `add` and `access`; `doxo search` skips CORE without it. Requests without a key return HTTP 401. | Register with an email at core.ac.uk/services/api | `core_api_key` |
 | Unpaywall | Email address | **Yes.** Every request takes an `email=` parameter. | No signup | `unpaywall_email` |
-| Crossref | Email address | Optional. Adding `mailto=` uses the "polite pool", with higher limits. The paid Plus tier is not needed. | No signup | `crossref_mailto` |
-| OpenCitations | Access token | Optional. It raises rate limits. | opencitations.net/accesstoken | `opencitations_token` |
+| Crossref | Email address | **Yes.** `doxo expand` and `doxo bibliography` stop without it. It goes on every request as the `mailto` parameter, which uses the "polite pool", with higher limits. The paid Plus tier is not needed. | No signup | `crossref_mailto` |
 | arXiv | Nothing | No | No signup | — |
 | alphaXiv, Lacuna, Ragademic | Account | Already connected as MCPs | — | — |
-| SSRN | Free account | Only to download some PDFs | ssrn.com | `ssrn_email` |
 | Institutional library | University or library login | For paywalled full text | Your institution | — (browser session) |
-| Altero (Zotero API, self-hosted) | API key and user ID | To read and write the reference library | Your own Altero instance, which `altero_api_url` points at | `altero_api_url`, `altero_api_key`, `altero_user_id` |
+| Zotero (or Altero, self-hosted) | API key and user ID | **Yes** for `doxo sync`. The address is optional: unset, doxo asks Zotero's own server, `https://api.zotero.org`. | [zotero.org/settings/keys](https://www.zotero.org/settings/keys) for a zotero.org library; your own Altero instance, or any other server that speaks the Zotero Web API, by setting `zotero_api_url` | `zotero_api_url`, `zotero_api_key`, `zotero_user_id` |
 | SerpAPI (optional) | Paid API key | Only for Google Scholar coverage | serpapi.com | `serpapi_key` |
 
 Use one dedicated email address for Unpaywall, Crossref, and CORE. Services log it with each request.

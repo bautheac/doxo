@@ -31,7 +31,7 @@ def look_up(w):
         if hits and hits[0].get("downloadUrl") and norm(w["title"]) and norm(hits[0].get("title")) == norm(w["title"]):
             route, url = "CORE", hits[0]["downloadUrl"]
     # An SSRN page is only a place to try by hand, not a copy in hand: the route
-    # stays "none found" so the versions search, inbox and Altero still pick it up.
+    # stays "none found" so the versions search, inbox and Zotero still pick it up.
     doi = norm_doi(w.get("doi")) or ""
     if route == "none found" and doi.startswith("10.2139/ssrn"):
         w["try_first"] = f"SSRN (free account): https://doi.org/{doi}"

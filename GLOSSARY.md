@@ -12,8 +12,12 @@ _Avoid_: project
 One dated run of the search protocol. All **Searches** in a **Review** share one set of **Work** IDs.
 _Avoid_: run, round (a round is one snowball pass inside a **Search**)
 
+**Source**:
+An outside service doxo searches or asks about papers, such as OpenAlex or arXiv. A **Review** can turn sources off.
+_Avoid_: database, provider, API
+
 **Record**:
-One source's description of a paper. Several records can describe the same **Work**.
+One **Source**'s description of a paper. Several records can describe the same **Work**.
 _Avoid_: hit, result
 
 **Work**:
@@ -23,6 +27,10 @@ _Avoid_: paper entry, item
 **First ID**:
 The ID the other IDs of one **Work** are marked `merged_into`, through any chain, or that **Work**'s only ID when nothing marks it: in practice the lowest-numbered, but the mark decides. Bibliography keys, PDF names and library items use it.
 _Avoid_: canonical ID, main ID
+
+**Screener**:
+A person or an AI agent who judges whether a **Work** is eligible. A person's judgment overrides an agent's.
+_Avoid_: reviewer, rater
 
 **Shortlist**:
 The **Works** with a recorded eligibility result: included, excluded or unresolved.

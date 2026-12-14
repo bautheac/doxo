@@ -32,6 +32,7 @@ an item is left untouched has to name the exclusion that makes it true: see Sync
 import ast
 import os, pathlib, re, tempfile, unittest
 
+from doxo.cli import STAGES, SETUP
 from fake_network import ENV, offline, run_doxo
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -148,15 +149,18 @@ def help_text(argv):
 
 
 def help_stages():
-    """The subcommands `doxo --help` lists, in the order it prints them.
+    """The subcommands `doxo --help` lists as stages, in the order it prints them.
 
     A stage line starts at a four-space indent; its wrapped help continues deeper in, so the indent
-    picks out one line per subcommand however narrow the terminal is.
+    picks out one line per subcommand however narrow the terminal is. The stages end where the next
+    heading begins: the setup commands are listed after them and are not stages, so the numbered lists of
+    the README and the reference are checked against the section above and nothing in the one below.
     """
     printed, code = run_doxo(["--help"], serve=offline)
     assert code == 0, printed
+    section = printed.split("stages:\n", 1)[1].split("\n\n", 1)[0]
     entries = re.compile(r"^ {4}(\S+)(?:\s|$)", re.M)
-    return [m.group(1) for m in entries.finditer(printed.split("stages:\n", 1)[1])]
+    return [m.group(1) for m in entries.finditer(section)]
 
 
 def help_usage(stage):
@@ -256,7 +260,12 @@ class InstallIsFromPyPIAtAVersion(unittest.TestCase):
         version = re.search(r'^version = "(.+)"$', (ROOT / "pyproject.toml").read_text(), re.M).group(1)
         self.assertIn("uv tool install doxo\n", text, "the README shows no way to install doxo from PyPI")
         self.assertIn(f'"doxo=={version}"', text, f"the README does not pin doxo=={version}, the declared version")
-        for pinned in re.findall(r"doxo\.git@(\S+?)[`\"\s]", text):
+        git = re.findall(r"doxo\.git@(\S+?)[`\"\s]", text)
+        # The loop below checks every pin it finds and nothing at all when it finds none, so deleting the sentence
+        # that carries it would leave half of this test quietly green. There is one git route in the install
+        # section, and a second would be a second line to keep at the tag, so the count is part of the check.
+        self.assertEqual(len(git), 1, f"the README shows {len(git)} git pins of doxo, expected exactly one")
+        for pinned in git:
             self.assertEqual(pinned, f"v{version}", "the README's git pin is not the tag of the declared version")
 
     def test_no_doc_pins_doxo_loosely(self):
@@ -516,6 +525,64 @@ class TheTreeWalkSkipsNestedCheckouts(unittest.TestCase):
                 (root / planted).write_text("")
             self.assertEqual([p.relative_to(root).as_posix() for p in repository_text(root)],
                              ["tests/test_kept.py"])
+
+
+class SetupCommandsAreListedApartFromStages(unittest.TestCase):
+    """`doxo --help` keeps two lists, and only the stage one is what the numbered docs rows come from.
+
+    A stage writes the file the next stage reads, so it has a row in the numbered lists of README.md and
+    docs/reference.md, which the classes above compare with `doxo --help` one for one. A setup command
+    (`doxo guide`, and the `init`, `keys`, `new-search`, `status` and `screen` built on the same seam) has no
+    such row: it sets a Review up or says what it still needs (bautheac/doxo#154). So it prints under a
+    heading of its own, and these guards are what stop a setup ticket from reaching for a stage row to make
+    it appear, which would tell the README that a stage now waits on `doxo guide`.
+    """
+
+    def setup_heading(self):
+        """The command names `doxo --help` prints under the setup heading."""
+        printed, code = run_doxo(["--help"], serve=offline)
+        self.assertEqual(code, 0, printed)
+        section = printed.split("setup commands:\n", 1)[1]
+        # A listed command sits at a two-space indent with its one line after a gap. The heading's own
+        # description runs on after one space, and a wrapped line starts deeper in than two spaces.
+        return re.findall(r"^ {2}(\S+) {2,}", section, re.M)
+
+    def test_the_setup_commands_are_listed_under_a_heading_of_their_own(self):
+        self.assertEqual(self.setup_heading(), [name for name, _, _ in SETUP],
+                         "doxo --help does not list the setup commands the command has")
+
+    def test_the_stage_heading_holds_the_stages_and_only_the_stages(self):
+        self.assertEqual(help_stages(), [stage for stage, _, _ in STAGES],
+                         "doxo --help's stage list is not the stages the command has")
+
+    def test_no_setup_command_is_listed_as_a_stage(self):
+        setup = {name for name, _, _ in SETUP}
+        self.assertEqual([stage for stage in help_stages() if stage in setup], [],
+                         "a setup command is listed among the stages, so the README owes it a stage row")
+
+    def test_the_readme_stage_section_sends_the_reader_to_the_guide(self):
+        section = README.read_text().split("## The stages\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("doxo guide", section, "the README's stage list never names doxo guide")
+
+
+class GuideWalksTheStagesInTheHelpOrder(unittest.TestCase):
+    """`doxo guide` numbers the same stages `doxo --help` lists, in the same order.
+
+    The walkthrough is a text file, so unlike the help it is never generated from the stages: a stage that
+    landed without a line in it would send a researcher past the step that produces their next file
+    (bautheac/doxo#154). The guide opens each stage step with its number and its command, which is the shape
+    read here. A stage ticket adds the row to the text as well as to STAGES.
+    """
+
+    def test_the_guide_numbers_every_stage_in_the_order_the_help_lists_them(self):
+        printed, code = run_doxo(["guide"], serve=offline)
+        self.assertEqual(code, 0, printed)
+        numbered = re.findall(r"^(\d+)\. doxo (\S+)$", printed, re.M)
+
+        self.assertEqual([name for _, name in numbered], help_stages(),
+                         "the guide's numbered stages are not the stages doxo has")
+        self.assertEqual([int(number) for number, _ in numbered], list(range(1, len(numbered) + 1)),
+                         "the guide numbers its stage steps out of sequence")
 
 
 if __name__ == "__main__":
