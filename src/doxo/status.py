@@ -236,6 +236,13 @@ def standing(search, review):
     # one, so one **Search** with rows is enough for them to run; a Review none has screened into stops on the
     # file that was never written. `doxo check` reads either state, so it is the step left when they are not.
     shortlists = any(shortlisted(s) for s in review.all_searches())
+    # `doxo versions` writes versions.tsv only for the works it hunts, and `shortlist.needing_copy` is that list:
+    # a Work of the Shortlist with no open copy known anywhere in the Review and no PDF held for it. Asked with an
+    # empty list the stage prints `found 0 of 0` and leaves no file at all, so the step is not owed -- the same
+    # no-op loop as a Work a later screen takes back out, and the reason the question is asked of the stage's own
+    # selector rather than of the file. It reads the Review only, and stops on the one clash the stages that take
+    # the whole Shortlist stop on.
+    to_hunt = bool(shortlist.needing_copy(search)) if short else False
     seed_file, screen_file = os.path.join(search, SEEDS), os.path.join(search, DECISIONS)
     steps = (
         Step("search", not ran("search", search, review), ("doxo", "search", name)),
@@ -251,8 +258,10 @@ def standing(search, review):
         # expand` reaches a researcher (docs/reference.md, "Starting a new Search", step 5).
         Step("add", not owed <= have, ("doxo", "add", name)),
         Step("expand", not ran("expand", search, review), ("doxo", "expand", name), runs=short),
+        # A row answered "none found" hands the work to `doxo versions` rather than back to `doxo access`: asking
+        # the same question again settles no more than the answer on the row already did.
         Step("access", any(not row.get("access_route") for row in unlooked), ("doxo", "access", name), runs=short),
-        Step("versions", not ran("versions", search, review), ("doxo", "versions", name), runs=short),
+        Step("versions", to_hunt and not ran("versions", search, review), ("doxo", "versions", name), runs=short),
         Step("inbox", bool(waiting), ("doxo", "inbox", name), runs=short),
         Step("bibliography", not ran("bibliography", search, review), ("doxo", "bibliography"), runs=shortlists),
         Step("sync", True, ("doxo", "sync", "--dry-run"), runs=shortlists),

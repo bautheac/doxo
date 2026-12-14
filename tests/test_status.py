@@ -257,7 +257,7 @@ class OneSearch(unittest.TestCase):
         write(self.search / "snowball-1.jsonl", [])
         write(self.search / "expand.jsonl", [])
         write(self.search / "included.jsonl", [
-            {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "publisher"},
+            {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "none found"},
             {"id": "W0002", "status": "exc", "code": "E2", "title": "Two"},  # excluded: never looked up
             {"id": "W0003", "status": "inc", "code": "I1", "title": "One again", "merged_into": "W0001"}])
 
@@ -386,6 +386,46 @@ class RecommendationsThatCanRun(unittest.TestCase):
         self.assertIn("are one work, screened exc and inc: taken as inc", " ".join(said.split()))
         self.assertNotIn(NEXT + f"doxo add {NAME}", status(self, self.review),
                          "the report names doxo add after the run took the Work in")
+
+    def test_a_work_with_no_open_copy_is_still_sent_to_versions(self):
+        """The gate is the stage's own list, not a blanket refusal: `none found` is a copy still to hunt."""
+        self.screen("W0001 inc I1\nW0002 inc I1\n")
+        self.snowball_round()
+        write(self.search / "included.jsonl", [
+            {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "none found"},
+            {"id": "W0002", "status": "inc", "code": "I1", "title": "Two", "access_route": "none found"}])
+        write(self.search / "expand.jsonl", [])
+
+        printed = status(self, self.review)
+
+        self.assertIn(NEXT + f"doxo versions {NAME}", printed)
+
+    def test_a_shortlist_with_copies_known_is_not_sent_to_hunt_versions(self):
+        """`doxo versions` writes versions.tsv only for the works it hunts, and here it hunts none.
+
+        With every included Work already on an open route, `hunt()` has nothing to select, prints
+        `found 0 of 0` and never reaches the one call that writes the file. A report that keyed the step on the
+        missing file alone would name the same no-op for the rest of the **Search**'s life, which is what an agent
+        following it would do (docs/reference.md, "Starting a new Search", step 6).
+        """
+        self.screen("W0001 inc I1\nW0002 inc I1\n")
+        self.snowball_round()
+        write(self.search / "expand.jsonl", [])
+        write(self.search / "included.jsonl", [
+            {"id": wid, "status": "inc", "code": "I1", "title": f"Title of {wid}", "arxiv": f"2401.0000{n}",
+             "access_route": "arXiv", "doi": f"10.1/{wid.lower()}"}
+            for n, wid in enumerate(("W0001", "W0002"), start=1)])
+
+        printed = status(self, self.review)
+
+        self.assertIn(NEXT + "doxo bibliography", printed)
+        self.assertNotIn("doxo versions", printed, "every copy is known, so there is nothing left to hunt")
+        said, code = run_doxo(["versions", NAME], self.review.root, offline)
+        self.assertEqual(code, 0, said)
+        self.assertIn("found 0 of 0", said)
+        self.assertFalse((self.search / "versions.tsv").exists(), "the no-op run wrote versions.tsv after all")
+        self.assertIn(NEXT + "doxo bibliography", status(self, self.review),
+                      "the report went back to doxo versions after running it changed nothing")
 
     def test_a_round_screen_alone_is_counted_as_unscreened_but_decides_the_next_step(self):
         """The count is the authoritative file alone; the step is what a run acts on. Two facts, two readings."""
