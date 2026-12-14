@@ -17,9 +17,10 @@ README = ROOT / "README.md"
 PROTOCOL = ROOT / "docs" / "protocol.md"
 PACKAGE = ROOT / "src" / "doxo"
 
-# Every service the table owes a row to, by the name a researcher signs up under. The library is Altero,
-# the self-hosted Zotero API, which is what the code points at today.
-SOURCES = ("OpenAlex", "Semantic Scholar", "CORE", "arXiv", "Crossref", "Unpaywall", "SerpAPI", "Altero")
+# Every service the table owes a row to, by the name a researcher signs up under. The library is Zotero, whose
+# own server is what `doxo sync` asks by default; Altero is the same API self-hosted, reached by setting
+# `zotero_api_url`, so it is a value in that row rather than a ninth row.
+SOURCES = ("OpenAlex", "Semantic Scholar", "CORE", "arXiv", "Crossref", "Unpaywall", "SerpAPI", "Zotero")
 STAGE_NAMES = tuple(stage for stage, _, _ in STAGES)
 ARXIV_FEED = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
 
@@ -131,6 +132,22 @@ class SourcesTable(unittest.TestCase):
                                  f"the {row[0]} row calls {sorted(optional & set(quoted(named.group(1))))} "
                                  "more demanding than it is")
 
+    def test_the_library_row_says_which_variable_is_the_way_off_the_default(self):
+        """`zotero_api_url` is the one credential doxo reads with a default, and the row has to say so.
+
+        The Required? column is a verdict about the row, and `doxo sync` stops for two of these three, so the
+        row reads as though the address were needed too unless it is marked where it stands and the server it
+        stands for is named (bautheac/doxo#164).
+        """
+        row = self.row("Zotero")
+        credentials, where = row[1], row[3]
+        self.assertIn("`zotero_api_url` (optional)", credentials,
+                      f"the row does not mark the address optional: {credentials}")
+        for other in ("zotero_api_key", "zotero_user_id"):
+            self.assertNotIn(f"{other}` (optional)", credentials, f"the row calls {other} optional, which it is not")
+        self.assertIn("Altero", where, "the row never says how a server of the researcher's own is reached")
+        self.assertIn("`zotero_api_url`", where, "the row does not name the variable that reaches it")
+
     def test_every_row_says_where_to_get_the_credential(self):
         for row in cells():
             with self.subTest(source=row[0]):
@@ -193,6 +210,13 @@ class ProtocolListsOnlyCredentialsTheCodeReads(unittest.TestCase):
         text = PROTOCOL.read_text()
         for gone in ("opencitations_token", "ssrn_email"):
             self.assertNotIn(gone, text, f"docs/protocol.md still lists {gone}, which no code ever read")
+
+    def test_the_library_row_says_what_doxo_asks_when_no_address_is_set(self):
+        """The protocol is the long form of the same fact: with no `zotero_api_url`, the default is Zotero's own
+        server, and a self-hosted one is the reason the variable exists at all (bautheac/doxo#164)."""
+        row = next(row for row in self.rows() if "zotero_api_url" in quoted(row[-1]))
+        self.assertIn("https://api.zotero.org", " ".join(row), "the row never names the server doxo asks by default")
+        self.assertIn("Altero", row[3], "the row does not say what the address is for")
 
     def test_crossref_is_listed_as_required(self):
         """The protocol called it optional while `doxo.sources.crossref` raises without it."""

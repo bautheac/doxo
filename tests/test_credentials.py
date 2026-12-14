@@ -308,9 +308,10 @@ class MissingVariableStops(unittest.TestCase):
         self.shortlist("W0001")
         self.stops(["bibliography"], "crossref_mailto")
 
-    def test_sync_stops_for_the_three_library_variables(self):
+    def test_sync_stops_for_the_two_library_credentials_it_needs(self):
+        """Not the address: `zotero_api_url` has a default, which tests/test_library_sync.py pins."""
         self.shortlist("W0001", status="unres")
-        self.stops(["sync", "--dry-run"], "altero_api_url", "altero_api_key", "altero_user_id")
+        self.stops(["sync", "--dry-run"], "zotero_api_key", "zotero_user_id")
 
 
 class NoValueIsPrinted(unittest.TestCase):
@@ -426,7 +427,7 @@ class OneLookupReadsEveryCredential(unittest.TestCase):
     def test_the_scan_sees_each_way_of_reaching_the_environment(self):
         """The gate above reads text, so it is only as wide as the spellings it names."""
         for spelling in ('os.environ["serpapi_key"]', "os.environ.get('crossref_mailto')",
-                         'os.getenv("altero_api_key")', 'environ["openalex_api_key"]',
+                         'os.getenv("zotero_api_key")', 'environ["openalex_api_key"]',
                          'from os import environ', 'list(os.environ.keys())'):
             with self.subTest(spelling=spelling):
                 self.assertNotEqual(direct_reads(spelling), [], f"{spelling} slips past the scan")
@@ -829,7 +830,7 @@ class StoringAndReportingACredential(unittest.TestCase):
         self.assertEqual(rows["openalex_api_key"], "not set")
         self.assertEqual(rows["core_api_key"], "the credentials file")
         self.assertEqual(rows["serpapi_key"], "not set, blank in the credentials file")
-        self.assertEqual(self.reported(holds={"altero_api_key": ""})["altero_api_key"],
+        self.assertEqual(self.reported(holds={"zotero_api_key": ""})["zotero_api_key"],
                          "the environment, set empty")
         self.assertEqual(self.reported()["unpaywall_email"], "the environment")
 
@@ -977,7 +978,7 @@ class StoringAndReportingACredential(unittest.TestCase):
             return real_fdopen(handle, mode, *args, **kw)
 
         with mock.patch.object(pathlib.Path, "read_text", strict_read), mock.patch("os.fdopen", strict_fdopen):
-            held, _, _, stopped = self.stored("altero_api_key", "Kk-98765432", held.rstrip("\n"))
+            held, _, _, stopped = self.stored("zotero_api_key", "Kk-98765432", held.rstrip("\n"))
         self.assertIsNone(stopped, held)
         self.assertIn(comment, held, "the second store dropped the comment")
         with credentials_home(held.rstrip("\n")):
@@ -1010,7 +1011,7 @@ class StoringAndReportingACredential(unittest.TestCase):
                 fcntl.flock(held, fcntl.LOCK_EX)
                 started, finished = [], []
                 thread = threading.Thread(
-                    target=lambda: finished.append(credentials.store("altero_api_key", "Kk-22222222")))
+                    target=lambda: finished.append(credentials.store("zotero_api_key", "Kk-22222222")))
                 started.append(thread)
                 thread.start()
                 time.sleep(0.3)
@@ -1021,7 +1022,7 @@ class StoringAndReportingACredential(unittest.TestCase):
 
             self.assertEqual(finished and "written" or "", "written", "the second store never finished")
             self.assertEqual(tomllib.loads(file.read_text()), {"core_api_key": "Kk-11111111",
-                                                              "altero_api_key": "Kk-22222222"},
+                                                              "zotero_api_key": "Kk-22222222"},
                              "the second store dropped a name the first one kept")
 
     def test_store_refuses_a_file_it_cannot_read_and_leaves_the_bytes(self):
@@ -1095,7 +1096,7 @@ class StoringAndReportingACredential(unittest.TestCase):
             with faked(offline):
                 with mock.patch("fcntl.flock", side_effect=OSError(37, "No locks available")):
                     with self.assertRaises(SystemExit) as refused:
-                        self.module().store("altero_api_key", "Kk-22222222")
+                        self.module().store("zotero_api_key", "Kk-22222222")
 
             stopped = str(refused.exception.code)
             self.assertIn("credentials.toml", stopped, stopped)
@@ -1115,7 +1116,7 @@ class StoringAndReportingACredential(unittest.TestCase):
             with faked(offline):
                 with mock.patch.object(self.module(), "LOCK", None):  # neither flock nor a byte-range lock
                     with self.assertRaises(SystemExit) as refused:
-                        self.module().store("altero_api_key", "Kk-22222222")
+                        self.module().store("zotero_api_key", "Kk-22222222")
 
             stopped = str(refused.exception.code)
             self.assertIn("cannot lock", stopped, stopped)
@@ -1150,16 +1151,16 @@ class StoringAndReportingACredential(unittest.TestCase):
                 ("blank", "crossref_mailto", "   ", "placeholder"),
                 ("a space in it", "core_api_key", f"sk-A1b2C3 {SECRET}", "one word"),
                 ("no address", "crossref_mailto", "nobody-at-all", "address"),
-                ("no link", "altero_api_url", "library.example", "link"),
+                ("no link", "zotero_api_url", "library.example", "link"),
                 ("too short", "openalex_api_key", "sk9", "short"),
                 ("the trial key", "serpapi_key", "demo", "watermark"),
                 ("a control character", "openalex_api_key", f"sk-A1b2C3\x1b{SECRET}", "control character"),
                 ("a link for a key", "openalex_api_key", "https://example.org/k", "colon"),
                 ("an address for a key", "core_api_key", "me@example.org", "at-sign"),
-                ("a path for a key", "altero_api_key", f"/home/me/{SECRET}", "slash"),
-                ("a name doxo does not read", "zotero_api_key", "Kk-12345678", "no credential")):
+                ("a path for a key", "zotero_api_key", f"/home/me/{SECRET}", "slash"),
+                ("a name doxo does not read", "openalex_api_token", "Kk-12345678", "no credential")):
             with self.subTest(value=label):
-                stopped, held, names = self.refused(name, value, f'altero_user_id = "{DIGITS}"')
+                stopped, held, names = self.refused(name, value, f'zotero_user_id = "{DIGITS}"')
 
                 self.assertIsNotNone(stopped, f"{label}: the write went through")
                 self.assertNotIn("\n\n", stopped, f"one line, not a traceback: {stopped!r}")
@@ -1167,7 +1168,7 @@ class StoringAndReportingACredential(unittest.TestCase):
                 self.assertIn("credentials.toml", stopped, f"{label}: the line did not name the file")
                 self.assertNotIn(value, stopped, f"{label}: the refusal echoed the value back")
                 self.assertNotIn(SECRET, stopped, f"{label}: the refusal quoted a key from the file")
-                self.assertEqual(held, f'altero_user_id = "{DIGITS}"\n', f"{label}: the file was written")
+                self.assertEqual(held, f'zotero_user_id = "{DIGITS}"\n', f"{label}: the file was written")
                 self.assertEqual(names, ["credentials.toml"], f"{label}: a part file was left behind")
 
     def test_an_empty_value_is_refused_because_the_lookup_would_ignore_it(self):

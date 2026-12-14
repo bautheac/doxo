@@ -48,7 +48,7 @@ The stages run in this order, and `doxo --help` lists them the same way. `doxo <
 7. **`doxo versions <search>`** hunts a free copy of each work that still lacks full text, filing each PDF that identifies the work at `<search>/fulltext/<work id>.pdf` and writing `<search>/versions.tsv`. Asks with `openalex_api_key`, `semantic_scholar_api_key` and `serpapi_key`.
 8. **`doxo inbox <search>`** files the hand-downloaded PDFs in `<search>/fulltext/inbox/` under their work IDs, only where a PDF's first pages identify the work. It asks nothing.
 9. **`doxo bibliography`** writes the **Review**'s one bibliography, of every **Work** any **Search** includes, to the file `doxo.toml` names. Asks with `crossref_mailto`.
-10. **`doxo sync [--overwrite] [--dry-run]`** syncs the collection named in `doxo.toml` with the **Shortlist**s of every **Search**. Asks the library with `altero_api_url`, `altero_api_key` and `altero_user_id`.
+10. **`doxo sync [--overwrite] [--dry-run]`** syncs the collection named in `doxo.toml` with the **Shortlist**s of every **Search**. Asks the library with `zotero_api_key` and `zotero_user_id`, and with `zotero_api_url` only to reach Altero or another server that speaks the Zotero Web API: unset, doxo asks Zotero's own server.
 11. **`doxo agreement <search>`** reports how far a **Search**'s second screener agrees with the first screen. It writes nothing and asks nothing.
 12. **`doxo check`** checks that the **Review**'s committed data agrees with itself, and its bibliography with that data. It prints one `coverage:` line for each **Source** a **Search** skipped for want of a key, which reports the search rather than faulting it. It exits 1 on a problem and 0 otherwise, so CI can run it. It writes nothing and asks nothing.
 
@@ -101,7 +101,7 @@ Write the file yourself, one line per name: `openalex_api_key = "…"`. Keep it 
 
 An environment variable wins over the file even when it is empty, because an empty variable is what your shell said, and a launcher must not be overridden by a file it never set. A blank value *in the file* means the opposite: a hand-edited line left empty is a placeholder, so the name counts as unset and a stage stops for it. doxo tells them apart rather than leaving you to guess: a stage that stops names the variable it could not read.
 
-The names are lower-case, one per service, and [docs/protocol.md](protocol.md) says what each service needs and where to get a key: `openalex_api_key`, `semantic_scholar_api_key`, `core_api_key`, `unpaywall_email`, `crossref_mailto`, `serpapi_key`, `altero_api_url`, `altero_api_key`, `altero_user_id`.
+The names are lower-case, one per service, and [docs/protocol.md](protocol.md) says what each service needs and where to get a key: `openalex_api_key`, `semantic_scholar_api_key`, `core_api_key`, `unpaywall_email`, `crossref_mailto`, `serpapi_key`, `zotero_api_url`, `zotero_api_key`, `zotero_user_id`.
 
 A stage missing a credential it needs stops before it opens a data file or asks a source anything. Its one line names every one it lacks and says where to set it -- the file, or the environment variable -- so a single run tells you everything to set. A credentials file that is not valid TOML, or that holds one of these names as something other than text, stops the run with one line naming the file; no key is taken from it, and your files are not written. doxo never prints a key value, and writes none into a data file, so its output is safe to paste into a log or a review.
 
