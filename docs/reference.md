@@ -91,7 +91,7 @@ A PDF fetched from a source you did not choose is untrusted input. Read it with 
 
 | Key | What it is | Read by |
 | --- | --- | --- |
-| `[queries.<name>]` | One query family: `boolean`, `plain` and `arxiv` strings. `doxo expand` records the part of `<name>` before the first `_`, so give each family its own | `doxo search`, `doxo expand` (`plain`) |
+| `[queries.<name>]` | One query family: either one `query` line of words, which doxo translates for each **Source** -- the words as written for OpenAlex, CORE and Semantic Scholar, each word as `all:<word>` joined by `AND` for arXiv -- or the `boolean`, `plain` and `arxiv` strings to send as written. A block with neither stops the run, naming itself. `doxo expand` records the part of `<name>` before the first `_`, so give each family its own | `doxo search`, `doxo expand` (`plain`) |
 | `from_year` | The seed search asks for nothing published earlier | `doxo search` |
 | `[topic_rule]` | `topic`, `ai` and `role`: regular expressions, case ignored. A snowball candidate passes if its title and abstract match `topic`, and `ai` or `role` | `doxo snowball` |
 | `semantic_scholar_seeds` | IDs of seed **Works** that OpenAlex lacks, or `[]` | `doxo expand` |

@@ -117,7 +117,8 @@ def arxiv(q, from_year):
     return 200, sources.arxiv_total(feed), recs
 
 
-SOURCES = {"openalex": (openalex, 0), "semanticscholar": (s2, 1), "core": (core, 0), "arxiv": (arxiv, 2)}
+SOURCES = {"openalex": (openalex, "boolean"), "semanticscholar": (s2, "plain"), "core": (core, "boolean"),
+           "arxiv": (arxiv, "arxiv")}
 
 
 def ask(search, only, definition):
@@ -129,9 +130,9 @@ def ask(search, only, definition):
     `failed:` and the run goes on, leaving partial records.
     """
     from_year = definition["from_year"]
-    # Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar),
-    # arXiv search_query.
-    queries = {qid: (q["boolean"], q["plain"], q["arxiv"]) for qid, q in definition["queries"].items()}
+    # Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar), arXiv
+    # search_query. An old block writes them out; a block of one `query` line has them translated.
+    queries = search_definition.queries(search, definition)
     mode = "a" if only else "w"
     with open(search / "records.jsonl", mode) as rec_f, open(search / "hits.tsv", mode) as hit_f:
         if not only:
