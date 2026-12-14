@@ -13,7 +13,7 @@ row cannot hold every identifier of the records folded into it.
 
 The query strings and those seeds come from the Search's own search.toml. The included works come
 from its included.jsonl, the **Shortlist**, which only `doxo add` creates: run that stage once
-before this one, as README.md says.
+before this one, as docs/reference.md says.
 
 Asks with the semantic_scholar_api_key and crossref_mailto variables, never prints a key, and stops
 before any request when one of them is missing.

@@ -16,8 +16,8 @@ PDFs stay in the inbox, as does a file that cannot be read, which is reported.
 A chapter inside a book, or a paper with no author
 name or DOI on its first pages, is filed by hand as fulltext/<id>.pdf.
 
-The stage asks no source: it reads no key and makes no request, so the retry failures the scripts
-README counts for the other stages cannot happen here. What stops it is one ID naming two works,
+The stage asks no source: it reads no key and makes no request, so the retry failures docs/reference.md
+counts for the other stages cannot happen here. What stops it is one ID naming two works,
 which stops it before anything is filed or removed, and a Search with no fulltext/inbox/ to read,
 which is the crash the script always had.
 """

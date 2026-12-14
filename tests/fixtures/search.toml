@@ -1,4 +1,4 @@
-# What is particular to this search. The stages read it: see https://github.com/bautheac/doxo/blob/main/README.md#starting-a-new-search
+# What is particular to this search. The stages read it: see https://github.com/bautheac/doxo/blob/main/docs/reference.md#starting-a-new-search
 
 tag = "lit-search-2026-12-10"  # put on each library item the sync creates
 log = "docs/research/search-log-2026-12-10.md"  # named at the head of the bibliography

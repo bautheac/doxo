@@ -269,7 +269,7 @@ def work(wid, **extra):
             "authors": ["Ada Lovelace"], "doi": f"10.1/{wid.lower()}", "arxiv": None, **extra}
 
 
-# The fields of a Review config, as the README's example Review has them.
+# The fields of a Review config, as the reference's example Review has them.
 # Paths are relative to doxo.toml, so the Review works wherever it is cloned.
 REVIEW_CONFIG = {"format": 1, "searches": "docs/research",
                  "bibliography": "docs/research/references.bib", "collection": "Digital Financial Analyst"}
