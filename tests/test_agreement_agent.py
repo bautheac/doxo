@@ -6,11 +6,15 @@ the lines of `screening_decisions.txt` that are the researcher's own. Every test
 researcher does and asserts what they see -- the printed counts, the figures, the disagreements, the exit code --
 and never a function of the stage.
 
-Three rules decide what the numbers mean, so each is proved rather than assumed. An accepted agent line carries
-`screen.MARKER` and must not count as the researcher's, or the agent is scored against its own copy. Two IDs of one
-**Work** are one **Work**, as `doxo work_ids` says, so an agent that screened the alias is still comparable. And
-Cohen's kappa has no value for a comparison with nothing in it, or with one decision on both sides of everything,
-which an agent screen that barely overlaps a person's hits constantly: both states print a figure, not a traceback.
+Four rules decide what the numbers mean, so each is proved rather than assumed. An accepted agent line carries
+`screen.MARKER` and must not count as the researcher's, or the agent is scored against its own copy. Each side is
+settled the way `doxo add` settles it -- the last line for an ID, then the strongest of `inc`, `unres` and `exc`
+among the IDs of one **Work**, with `unc` and `unres` one judgment -- because a report that re-decided that for
+itself would disagree with the shortlist the same files produce, and one test runs `doxo add` beside this command
+to show they do not. Cohen's kappa has no value for a comparison with nothing in it, or with one decision on both
+sides of everything, which an agent screen that barely overlaps a person's hits constantly: both states print a
+figure, not a traceback. And "both decided" means what it says, so a **Work** one screen left unresolved is counted
+in the wide figures and kept out of the decided ones.
 
 The report without `--agent` is a different question, and the existing second-screener report must not move because
 the draft file exists. `tests/test_agreement.py` pins that report line for line; the last class here pins it
@@ -213,6 +217,84 @@ class OneWorkHoweverItIsNamed(unittest.TestCase):
 
         self.assertEqual(code, 0, printed)
         self.assertIn("works: agent=1 human=1 both=1", printed)
+
+    def test_a_second_id_only_disagreeing_does_not_lose_the_works_own_decision(self):
+        """`1 inc I1` beside `2 exc E1 duplicate` is one **Work** the person passed, in either file order.
+
+        The alias line says which ID is the duplicate; `doxo add` and `doxo status` settle competing IDs of one
+        **Work** by `inc` over `unres` over `exc`, and last-line-wins only within an ID. Taking the later line
+        across IDs would report this as a person who excluded the work, and the figures would move when someone
+        reordered two lines without changing either judgment.
+        """
+        for human in ("1 inc I1\n2 exc E1 duplicate\n", "2 exc E1 duplicate\n1 inc I1\n"):
+            with self.subTest(heads=human.splitlines()[0]):
+                review, folder = self.aliased()
+                (folder / DECISIONS).write_text(human)
+                (folder / DRAFT).write_text("1 inc I1\n")
+
+                printed, code = run_doxo(["agreement", "--agent", NAME], review.root, serve=offline)
+
+                self.assertEqual(code, 0, printed)
+                self.assertEqual(printed, "works: agent=1 human=1 both=1\n"
+                                          "agent vs human: n=1 agreement=100.0% kappa=undefined\n"
+                                          "agent vs human, both decided: n=1 agreement=100.0% kappa=undefined\n")
+
+    def test_the_two_commands_settle_a_conflicting_alias_the_same_way(self):
+        """The cross-check C43 asks for: the decision this report counts is the one `doxo add` puts on the list.
+
+        Not equal decisions on the two sides this time -- `exc` written last on the duplicate ID -- so the report
+        is only right if it ranked rather than took the last line, and `doxo add` says which of the two it took.
+        """
+        review, folder = self.aliased()
+        (folder / DECISIONS).write_text("1 inc I1\n2 exc E1 duplicate\n")
+        (folder / DRAFT).write_text("1 exc E9\n")
+
+        printed, code = run_doxo(["agreement", "--agent", NAME], review.root, serve=offline)
+        added, added_code = run_doxo(["add", NAME], review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("  W0001 agent=exc E9 human=inc I1", printed)  # the person's inc is what speaks
+        self.assertEqual(added_code, 0, added)
+        self.assertIn("are one work, screened inc and exc: taken as inc", added)
+        self.assertIn('"id": "W0001", "status": "inc"', (folder / "included.jsonl").read_text())
+
+
+class UnresolvedIsNotADecision(unittest.TestCase):
+    """`unc` and `unres` are one judgment, and neither of them is a decision the two screens can agree on."""
+
+    def agree(self, human, agent):
+        review, folder = six_works(self)
+        (folder / DECISIONS).write_text(human)
+        (folder / DRAFT).write_text(agent)
+        return run_doxo(["agreement", "--agent", NAME], review.root, serve=offline)
+
+    def test_the_two_spellings_of_unresolved_are_one_judgment_not_a_disagreement(self):
+        """`add` and `doxo status` read `unc` as `unres`, so scoring them apart invents a disagreement."""
+        printed, code = self.agree("1 unc\n", "1 unres - same judgment\n")
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(printed, "works: agent=1 human=1 both=1\n"
+                                  "agent vs human: n=1 agreement=100.0% kappa=undefined\n"
+                                  "agent vs human, both decided: n=0 agreement=undefined kappa=undefined\n")
+        self.assertNotIn("W0001 agent=", printed)
+
+    def test_a_work_one_side_left_out_is_counted_but_not_as_both_decided(self):
+        """The wide line still shows the pair -- and the disagreement it is -- while the decided line has n=0."""
+        printed, code = self.agree("1 unres - held over\n", "1 inc I1\n")
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(printed, "works: agent=1 human=1 both=1\n"
+                                  "agent vs human: n=1 agreement=0.0% kappa=0.00\n"
+                                  "agent vs human, both decided: n=0 agreement=undefined kappa=undefined\n"
+                                  "  W0001 agent=inc I1 human=unres - held over\n")
+
+    def test_both_sides_leaving_it_out_is_agreement_and_still_not_a_decision(self):
+        """Two screens that both say "cannot tell" agree, and neither of them has decided the work."""
+        printed, code = self.agree("1 unc\n", "1 unc\n")
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn("agent vs human: n=1 agreement=100.0% kappa=undefined", printed)
+        self.assertIn("agent vs human, both decided: n=0 agreement=undefined kappa=undefined", printed)
 
 
 class MeasuresWhatItCan(unittest.TestCase):

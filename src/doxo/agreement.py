@@ -12,13 +12,14 @@ sample is every sampled title: some drawn from the first screen's exclusions and
 `--agent` compares a different pair, and needs no second screener and no `[agreement]` table: the agent
 **Screener**'s own screen against the researcher's. The agent screen is one decision per **Work** with no
 title/abstract split, so the comparison it allows is of the **Works** both screens name; the figures are the
-ones above prints, and `screen.MARKER` is what tells the researcher's lines from the accepted agent ones they
-sit beside in `screening_decisions.txt`.
+ones above prints, `screen.MARKER` is what tells the researcher's lines from the accepted agent ones they sit
+beside in `screening_decisions.txt`, and each side is settled by `doxo add`'s own rules (`decided`), so this
+report counts the decision the run acts on.
 """
 import argparse, json, random, sys
 
 from doxo import screen, search_name
-from doxo.kept_rows import work_id
+from doxo.kept_rows import RANK, work_id
 from doxo.review import find
 from doxo.search_definition import read
 from doxo.work_ids import WorkIds
@@ -85,15 +86,34 @@ def screen_rows(search, name):
     return lines(search / name) if (search / name).is_file() else []
 
 
-def screened(rows, ids):
-    """{Work: the words after its ID} for the last line of each **Work** among `rows`.
+def claimed(words):
+    """What a screen line's second word decides, spelled the way `doxo add` and `doxo status` spell it.
 
-    The reading `doxo status` makes of the same files for `doxo add`: a line needs two words to decide anything,
-    and a later line for the same ID replaces the earlier one. The **Work** is the key rather than the ID because
-    `doxo work_ids` says two IDs can be one **Work**; the marker token stays in the words, so a caller that wants
-    to know whose line it was can still ask.
+    The one alias those two resolve: "unc" and "unres" are the same judgment, an unresolved **Work**, and
+    `read_screen` folds them together before ranking. Nothing else is renamed -- an inclusion code, a note, or a
+    decision word doxo does not know stays what the file calls it, as it stays that for `doxo add`.
     """
-    return {ids.first(work_id(row[0])): row[1:] for row in rows if len(row) > 1}
+    return "unres" if words[0] in ("unc", "unres") else words[0]
+
+
+def decided(rows, ids):
+    """{Work: the words after its ID} of the line that speaks for each **Work** among `rows`.
+
+    Both of `doxo add`'s resolution rules, so that this report counts the decision the run itself acts on rather
+    than a third reading of the same file: within one ID the last line wins and an unresolved **Work** may be
+    spelled "unc" (what `doxo status`'s `read_screen` does for `add`), and between the IDs of one **Work** the
+    strongest of `inc`, `unres` and `exc` speaks (`kept_rows.RANK`, as `add.py` and `status.judged` both settle
+    it, a tie going to the later line). So a second ID marked "duplicate" cannot overwrite the judgment written
+    on the first, and reordering two lines that do not disagree does not move the figures. A line with one word
+    decides nothing and is not a **Work**.
+    """
+    per_id = {work_id(row[0]): row[1:] for row in rows if len(row) > 1}
+    spoke = {}
+    for wid, words in per_id.items():
+        first = ids.first(wid)
+        if first not in spoke or RANK.get(claimed(words), 0) >= RANK.get(claimed(spoke[first]), 0):
+            spoke[first] = words
+    return spoke
 
 
 def figures(label, pairs):
@@ -119,26 +139,27 @@ def agent_report(search):
     The agent's file is a proposal, so the comparison is of the two screens, not of the file the proposal may
     later be copied into: `screening-agent.txt` against the lines of `screening_decisions.txt` that do not carry
     `screen.MARKER`. An accepted line is the agent's, not the researcher's, and counting it as theirs would score
-    the agent against itself; a **Work** with both is still the researcher's, so the marker is asked of each line
-    before the last one for a **Work** is chosen. The pair set is the **Works** both screens name, and the second
-    figure those of them neither left unresolved, which is the pair the report above prints for a sample.
+    the agent against itself, so the marker is asked of each line before `decided` settles which one speaks for a
+    **Work**. The pair set is the **Works** both screens name, and the second figure those of them neither left
+    unresolved; both are counted on `claimed`'s spelling, so a judgment written `unc` on one screen and `unres` on
+    the other is one judgment rather than a disagreement.
     """
     if not (search / screen.AGENT).is_file():
         sys.exit(f"nothing to compare: {search / screen.AGENT} is not there, so this Search has no agent screen "
                  "to set beside yours. An agent Screener writes its decisions into that file before "
                  "doxo agreement --agent can read it")
     ids = WorkIds.of(search)
-    agent = screened(screen_rows(search, screen.AGENT), ids)
-    human = screened([row for row in screen_rows(search, "screening_decisions.txt")
-                      if row[-1] != screen.MARKER], ids)
+    agent = decided(screen_rows(search, screen.AGENT), ids)
+    human = decided([row for row in screen_rows(search, "screening_decisions.txt")
+                     if row[-1] != screen.MARKER], ids)
     shared = [work for work in agent if work in human]
     print(f"works: agent={len(agent)} human={len(human)} both={len(shared)}")
 
-    pairs = [(agent[work][0], human[work][0]) for work in shared]
+    pairs = [(claimed(agent[work]), claimed(human[work])) for work in shared]
     figures("agent vs human", pairs)
-    figures("agent vs human, both decided", [(a, b) for a, b in pairs if "unc" not in (a, b)])
-    for work in shared:
-        if agent[work][0] != human[work][0]:
+    figures("agent vs human, both decided", [(a, b) for a, b in pairs if "unres" not in (a, b)])
+    for work, (said, settled) in zip(shared, pairs):
+        if said != settled:  # the words as the files spell them, the comparison as `add` settles them
             print(f"  {work} agent={' '.join(agent[work])} human={' '.join(human[work])}")
 
 
