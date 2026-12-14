@@ -472,8 +472,9 @@ def main(argv):
         sys.exit(f"no Search in {review.searches}: nothing to sync, so {review.collection} was left untouched")
     # Named in the guard above, so a Review doxo cannot read stops on its config and a missing key is
     # said before any folder is listed or any request sent.
-    library = Library(Altero(os.environ["altero_api_url"].rstrip("/"), os.environ["altero_api_key"],
-                             os.environ["altero_user_id"]))
+    library = Library(Altero(credentials.credential("altero_api_url").rstrip("/"),
+                             credentials.credential("altero_api_key"),
+                             credentials.credential("altero_user_id")))
     # Any Search of the Review reads the same Review: the Searches are the config's, and so is the collection.
     # The one thing the anchor still decides is which file goes up when two Searches hold a different PDF of
     # one work under the same ID. The earliest holds it, as the earliest speaks for every shared row does.

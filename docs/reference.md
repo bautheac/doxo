@@ -6,13 +6,14 @@ The full detail behind the [README](../README.md): what each file holds, what ea
 
 A **Review** config is `doxo.toml`, at the root of a research project. Every subcommand finds it by walking up from the current folder to the filesystem root, the way git finds `.git`, so doxo runs from any subfolder. Paths in the file are relative to the file, so the project works wherever it is cloned.
 
-All four fields are required. This is one project's file, as an example:
+Four fields are required, and `sources` is optional. This is one project's file, as an example:
 
 ```
 format = 1
 searches = "docs/research"                      # holds the search-* folders
 bibliography = "docs/research/references.bib"
 collection = "Digital Financial Analyst"        # the collection doxo sync writes to
+sources = ["openalex", "arxiv"]                 # optional: the Sources doxo search asks
 ```
 
 | Field | What doxo reads it as |
@@ -21,6 +22,7 @@ collection = "Digital Financial Analyst"        # the collection doxo sync write
 | `searches` | A folder: the one that holds the **Search** folders. |
 | `bibliography` | A file: the BibTeX `doxo bibliography` writes and `doxo check` reads. |
 | `collection` | A name: the library collection `doxo sync` writes to. It comes from the config alone, so a mistyped name cannot create a second collection. |
+| `sources` | Optional. A list of **Source** names out of `openalex`, `semanticscholar`, `core` and `arxiv`: the ones `doxo search` asks, in that order. Without the field it asks all four. The services other stages ask for something else (Crossref, Unpaywall, SerpAPI and the library) are not **Sources** a **Search** picks, so they cannot be listed here. |
 
 Use your own folders and your own collection. Those values are an example, not a default.
 
@@ -29,6 +31,7 @@ doxo reads the config and checks `format` before any stage opens a data file or 
 - No `doxo.toml` in this folder or any folder above it: the line names the file and where to write it.
 - A field missing, empty, or not the kind above: the line names the field.
 - A field doxo does not know: the line names it, so a misspelt field is never ignored.
+- `sources` empty, or naming something doxo does not search: the line quotes the field and lists the four. A **Source** a **Review** leaves out is never contacted by `doxo search`, key set or not, and naming it as `doxo search <search> source:query` stops with one line rather than doing nothing.
 - `format` missing, or a value this doxo does not read: the line states the format found and the formats doxo reads. Pin a doxo that reads the stated format. There is no upgrade command, because there is no second format yet.
 - A path pointing at a place doxo cannot use: the line names the field and the place. The **Review**'s `searches` folder has to exist for anything to be read from it; the bibliography only has to sit somewhere doxo can write, because a **Review** that has not exported yet has no bibliography file, and `doxo check` says to run `doxo bibliography` when one is owed and missing.
 
@@ -91,9 +94,9 @@ A PDF fetched from a source you did not choose is untrusted input. Read it with 
 
 | Key | What it is | Read by |
 | --- | --- | --- |
-| `[queries.<name>]` | One query family: `boolean`, `plain` and `arxiv` strings. `doxo expand` records the part of `<name>` before the first `_`, so give each family its own | `doxo search`, `doxo expand` (`plain`) |
+| `[queries.<name>]` | One query family: either one `query` line of words, which doxo translates for each **Source** -- the words as written for OpenAlex, CORE and Semantic Scholar, each word as `all:<word>` joined by `AND` for arXiv -- or the `boolean`, `plain` and `arxiv` strings to send as written. A block with neither stops the run, naming itself. `doxo expand` records the part of `<name>` before the first `_`, so give each family its own | `doxo search`, `doxo expand` (`plain`) |
 | `from_year` | The seed search asks for nothing published earlier | `doxo search` |
-| `[topic_rule]` | `topic`, `ai` and `role`: regular expressions, case ignored. A snowball candidate passes if its title and abstract match `topic`, and `ai` or `role` | `doxo snowball` |
+| `[topic_rule]` | Optional. With it, `topic`, `ai` and `role`: regular expressions, case ignored, and a snowball candidate passes if its title and abstract match `topic`, and `ai` or `role`. Without it every candidate is kept, and `snowball-<round>.jsonl` records `none` where a verdict would go | `doxo snowball` |
 | `semantic_scholar_seeds` | IDs of seed **Works** that OpenAlex lacks, or `[]` | `doxo expand` |
 | `tag` | Tag on each library item of a **Work** this **Search** has and does not exclude. Items of a **Work** no other **Search** has are tagged only when created, so a later change does not retag them | `doxo sync` |
 | `log` | Path of the search log, named at the head of the bibliography with those of the other **Searches**. Keep it beside the **Search** folders: the head's paths to each `included.jsonl` are built from the log's folder | `doxo bibliography` |
@@ -103,7 +106,7 @@ A **Search** is any folder in the `searches` folder whose name starts with `sear
 
 ## Starting a new Search
 
-1. Make a `search-<date>` folder in the `searches` folder and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year`, the queries and `[topic_rule]`, set `semantic_scholar_seeds = []`, and delete `[agreement]`.
+1. Make a `search-<date>` folder in the `searches` folder and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year` and the queries, set `semantic_scholar_seeds = []`, delete `[agreement]`, and add a `[topic_rule]` only if you want one.
 2. Run `doxo search` and `doxo dedupe`, then screen by hand into `screening_decisions.txt`.
 3. Write the included IDs to `seeds-1.txt` and run `doxo snowball`. Put any seed it prints as unresolved in OpenAlex into `semantic_scholar_seeds`.
 4. Run `doxo add` **before** `doxo expand`: `doxo expand` reads `included.jsonl`, which only `doxo add` creates.

@@ -117,7 +117,7 @@ def s2_urls(w):
 
 
 def serp(params):
-    params = {**params, "engine": "google_scholar", "api_key": os.environ["serpapi_key"]}
+    params = {**params, "engine": "google_scholar", "api_key": credentials.credential("serpapi_key")}
     r = require("https://serpapi.com/search.json", params=params).json()
     # SerpAPI can report a failure inside a 200 answer; "no results" arrives the same way.
     if r.get("error") and "returned any results" not in r["error"]:
