@@ -4,7 +4,28 @@ version = "0.2.3"
 description = "A repeatable, auditable literature search for one research question: one command, one subcommand per stage."
 requires-python = ">=3.11"
 license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+authors = [{ name = "Olivier Bautheac" }]
+keywords = ["literature search", "systematic review", "bibliography", "openalex", "semantic scholar", "arxiv", "snowballing"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
 dependencies = ["pypdf"]
+
+[project.urls]
+Homepage = "https://github.com/bautheac/doxo"
+Documentation = "https://github.com/bautheac/doxo/blob/main/docs/reference.md"
+Issues = "https://github.com/bautheac/doxo/issues"
+Changelog = "https://github.com/bautheac/doxo/releases"
 
 [project.scripts]
 doxo = "doxo.cli:main"

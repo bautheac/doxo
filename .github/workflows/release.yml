@@ -17,3 +17,21 @@ jobs:
           persist-credentials: false
       # The tag to check is GITHUB_REF_NAME, which GitHub sets to the tag this push carried.
       - run: bash scripts/release-check.sh
+  # Publishes the tagged commit to PyPI once the release check passed. No token is stored anywhere: PyPI
+  # trusts this workflow, in the `pypi` environment, through OpenID Connect (trusted publishing), which is
+  # what the id-token permission is for. The project's PyPI settings name this repository, this file and
+  # that environment.
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build
+      - run: uv publish --trusted-publishing always
