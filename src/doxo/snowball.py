@@ -128,7 +128,7 @@ def main(argv):
             cursor = j.get("meta", {}).get("next_cursor") if j["results"] else None
 
     # Every earlier candidate of this round stays, under its ID: screening files, seed lists,
-    # PDFs and Altero items refer to it.
+    # PDFs and Zotero items refer to it.
     round_rows = Kept(f"{D}/snowball-{ROUND}.jsonl", f"S{ROUND}-{{:04d}}", lambda w: sure_keys(w) + title_keys(w), "via",
                       held_here=known.values())
     held_oa = {w.get("openalex") for w in round_rows.rows}

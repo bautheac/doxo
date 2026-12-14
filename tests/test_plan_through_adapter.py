@@ -134,6 +134,27 @@ class Planned(unittest.TestCase):
         self.assertEqual([n.lid for n in todo.new], ["W0001"])
         self.assertEqual(todo.changes, [])
 
+    def test_an_attachment_the_earlier_marker_names_is_still_our_own_upload(self):
+        """A library that predates the marker rename: its unfinished PDF is resumed, not left alone.
+
+        The attachment carries the note the stage wrote under the old script name, and no `md5`, so its upload
+        stopped between the item and the bytes. Matching only the note the stage writes now would make this one
+        somebody else's: the run would say so and never send the PDF (bautheac/doxo#165).
+        """
+        row = work("W0001", access_route="none found")
+        self.shortlist(row)
+        held = self.pdf("W0001")
+        parent = self.synced_item(row)
+        half = self.library._add_item({"itemType": "attachment", "parentItem": parent, "linkMode": "imported_file",
+                                       "title": "Full Text PDF", "contentType": "application/pdf",
+                                       "filename": "W0001.pdf", "note": "Uploaded by lit_altero.py", "tags": [],
+                                       "relations": {}})
+
+        todo, printed = self.planned()
+
+        self.assertEqual(todo.uploads, [Upload("W0001", parent, held, half)])
+        self.assertNotIn("no PDF added", printed)
+
     def test_two_collections_of_the_configured_name_stop_the_run_before_anything_is_written(self):
         """The name the **Review** config gives is on two collections: the run stops, and the library is as it was.
 
