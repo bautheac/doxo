@@ -5,15 +5,19 @@ file, not a word on the command line. Three rules follow, and all three are prov
 with the network faked, on a throwaway **Review**.
 
 A stage missing a variable it needs stops before it opens or asks anything, and names it: so a key
-never set costs one line rather than half a run and a traceback. No run ever prints or writes a value:
-the fake values are distinct strings, and none of them may appear anywhere a researcher would paste a
-log. And every subcommand's --help says which variables that stage asks with, and nothing about where
-they came from: no store, no path, no tool.
+never set costs one line rather than half a run and a traceback. `doxo search` asks for none up front, and is
+the exception: a key never set costs it that Source alone, which tests/test_search_skips.py proves. No run
+ever prints or writes a value: the fake values are distinct strings, and none of them may appear anywhere a
+researcher would paste a log. And every subcommand's --help says which variables that stage asks with, and
+nothing about where they came from: no store, no path, no tool.
 
-The stages that ask with a key are the eight that reach a source. dedupe asks arXiv, and Semantic Scholar with a key only where set, and inbox,
-agreement and check ask nothing, so they declare none and their help must name none. Each stage names
-its variables in ASKS_WITH, read here out of the file rather than by importing it, and what it declares
-is checked against what its code actually reads: a preflight cannot quietly fall behind a new lookup.
+The stages that ask with a key are the eight that reach a source. dedupe asks arXiv, and Semantic Scholar with
+a key only where set, and inbox, agreement and check ask nothing, so they declare none and their help must
+name none. `doxo search` declares none too: it asks OpenAlex and CORE with their keys, and skips the Source
+whose key is missing rather than stopping the Search, so it stops for no key while its help still names the
+two it sends. Each stage names its variables in ASKS_WITH, read here out of the file rather than by importing
+it, and what it declares is checked against what its code actually reads: a preflight cannot quietly fall
+behind a new lookup.
 """
 import ast, contextlib, os, pathlib, re, unittest
 

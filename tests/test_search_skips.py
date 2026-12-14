@@ -99,6 +99,20 @@ class KeylessSourceIsSkipped(unittest.TestCase):
                           "openalex\tQ2_beta\tskipped:openalex_api_key\tNone\t0"])
 
 
+    def test_a_key_set_later_appends_its_row_and_keeps_the_skipped_one(self):
+        """The skip is not rewritten when the key arrives: the rerun adds its row beside it."""
+        review = review_with(self)
+        with unset("openalex_api_key"):
+            run_doxo(["search", NAME], review.root, empty_answers([]))
+        run_doxo(["search", NAME, "openalex:Q1_alpha"], review.root, empty_answers([]))
+
+        self.assertEqual((review.search(NAME) / "hits.tsv").read_text().splitlines(), [
+            "source\tquery\thttp\thits_reported\trecords_kept",
+            "openalex\tQ1_alpha\tskipped:openalex_api_key\tNone\t0",
+            "semanticscholar\tQ1_alpha\t200\t0\t0", "core\tQ1_alpha\t200\t0\t0",
+            "arxiv\tQ1_alpha\t200\tNone\t0", "openalex\tQ1_alpha\t200\t0\t0"])
+
+
 class NothingLeftToAsk(unittest.TestCase):
     """A run whose every Source is keyless stops with one line, rather than writing an empty Search."""
 

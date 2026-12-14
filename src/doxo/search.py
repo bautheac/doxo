@@ -30,27 +30,24 @@ from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
 
 PER_QUERY = 50
-ASKS_WITH = ("openalex_api_key", "core_api_key")  # semantic_scholar_api_key is welcome, not needed
-# The Sources a run skips when their key is missing, each with the variable that would hold it, rather than
-# stopping the whole Search for it. Semantic Scholar is asked with its key only where set and arXiv needs
-# none, so neither is here: a run stops only when every Source it was asked for is one of these and has no
-# key. A source:query rerun asks one Source, so its own key is the only one it needs.
-# tests/test_readme_sources_table.py reads this against ASKS_WITH for the README's Required? column.
-SKIPS_WITHOUT = {"openalex": "openalex_api_key", "core": "core_api_key"}
+ASKS_WITH = ()  # it stops for no key: it gives up the one Source whose key is missing, and asks the rest
+# The Sources doxo search skips when their key is not set, each with the variable that would hold it and the
+# lookup that says whether it does. Semantic Scholar is asked with its key only where it is set and arXiv
+# needs none, so neither is here: the run stops, and writes nothing, only when every Source it was asked for
+# is one of these and has no key. A source:query rerun asks one Source, so its own key is the only one it
+# needs.
+SKIPS_WITHOUT = {"openalex": ("openalex_api_key", sources.openalex_has_key),
+                 "core": ("core_api_key", sources.core_has_key)}
 
 
 def keyless_sources(wanted):
     """The Sources out of `wanted` that have no key set, each with the variable that would hold it.
 
-    Each lookup names its variable in the code rather than building the name, which is what lets
-    tests/test_credentials.py read this stage's needs out of its file text. Both entries of
-    `SKIPS_WITHOUT` are asked for here, so a third Source has to say how its key is read.
+    A Source doxo asks for free is absent from `SKIPS_WITHOUT`, so it is never missing one, and a Source
+    added to it has to say where its key is read: `doxo.sources` is where a Source's key lives.
     """
-    values = {"openalex": credentials.credential("openalex_api_key"),
-              "core": credentials.credential("core_api_key")}
-    return [(name, var) for name, var in SKIPS_WITHOUT.items() if name in wanted and values[name] is None]
-
-
+    return [(name, var) for name, (var, has_key) in SKIPS_WITHOUT.items()
+            if name in wanted and not has_key()]
 
 
 def inv_abstract(inv):
