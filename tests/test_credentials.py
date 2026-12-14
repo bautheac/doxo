@@ -6,23 +6,28 @@ committed with the search, and not a word on the command line. Four rules, each 
 with the network faked, on a throwaway **Review**.
 
 A stage missing a credential it needs stops before it opens or asks anything, and names it and says where to
-set it: so a key never set costs one line rather than half a run and a traceback. No run ever prints or
+set it: so a key never set costs one line rather than half a run and a traceback. `doxo search` asks for none
+up front, and is the exception: a key never set costs it that Source alone, which tests/test_search_skips.py
+proves. No run ever prints or
 writes a value: the fake values are distinct strings, and none of them may appear anywhere a researcher would
 paste a log. Every subcommand's --help says which credentials that stage asks with, and nothing about where
-they came from: no store, no tool. The file is read only for a name the environment does not hold, and an
+they came from: no store, no path, no tool. The file is read only for a name the environment does not hold, and an
 empty value written in the file is a placeholder rather than a credential while an empty one in the
 environment is a value -- said apart, so neither is silently ignored. And nothing a test runs reaches the
 config folder this machine really uses: `faked` points XDG_CONFIG_HOME at a throwaway one.
 
-The stages that ask with a key are the eight that reach a source. dedupe asks arXiv, and Semantic Scholar with a key only where set, and inbox,
-agreement and check ask nothing, so they declare none and their help must name none. Each stage names
-its variables in ASKS_WITH, read here out of the file rather than by importing it, and what it declares
-is checked against what its code actually reads: a preflight cannot quietly fall behind a new lookup.
+The stages that ask with a key are the eight that reach a source. dedupe asks arXiv, and Semantic Scholar with
+a key only where set, and inbox, agreement and check ask nothing, so they declare none and their help must
+name none. `doxo search` declares none too: it asks OpenAlex and CORE with their keys, and skips the Source
+whose key is missing rather than stopping the Search, so it stops for no key while its help still names the
+two it sends. Each stage names its variables in ASKS_WITH, read here out of the file rather than by importing
+it, and what it declares is checked against what its code actually reads: a preflight cannot quietly fall
+behind a new lookup.
 """
-import ast, contextlib, os, pathlib, re, tempfile, tomllib, unittest
+import ast, contextlib, importlib, io, os, pathlib, re, tempfile, tomllib, unittest
 from unittest import mock
 
-from fake_network import (ENV, Response, assert_stopped, credentials_home, offline, run_doxo,
+from fake_network import (ENV, Response, assert_stopped, credentials_home, faked, offline, run_doxo,
                           throwaway_review, work, write)
 
 SEARCH = "search-2026-12-10"
@@ -193,7 +198,12 @@ def nothing_found(asked):
 
 
 class MissingVariableStops(unittest.TestCase):
-    """With one required variable unset, the stage stops before any ask, names it, writes nothing."""
+    """With one required variable unset, the stage stops before any ask, names it, writes nothing.
+
+    `doxo search` no longer stops for a key it asks only one Source with: it skips that Source and runs the
+    rest, which is what tests/test_search_skips.py proves. Its rerun of a single Source still stops here,
+    because a keyless Source is all that run had to ask.
+    """
 
     def setUp(self):
         """The stage takes a Search name, so it needs a Review to name a Search in."""
@@ -235,11 +245,6 @@ class MissingVariableStops(unittest.TestCase):
                     self.assertNotIn(value, run.printed, f"a value reached the output of doxo {argv[0]}")
                 for store in STORES:
                     self.assertNotIn(store, run.printed.lower(), f"doxo {argv[0]} named where keys live")
-
-    def test_search_stops_for_the_openalex_and_core_keys(self):
-        # search asks OpenAlex and CORE with these. Semantic Scholar is asked with its key only when
-        # one is set, so a run goes on without it: see test_it_goes_on_without_a_semantic_scholar_key.
-        self.stops(["search", SEARCH], "openalex_api_key", "core_api_key")
 
     def test_it_goes_on_without_a_semantic_scholar_key(self):
         """The one optional key of the seed search stays optional: no stop, and no key header sent."""
@@ -569,6 +574,24 @@ class ACredentialFileIsTheSecondPlace(unittest.TestCase):
         self.assertIn("openalex_api_key", run.printed)
         self.assertNotIn("TOML", run.printed, "a file that is simply not there is not an unreadable file")
 
+    def test_an_unreadable_file_stops_a_run_whose_keys_are_all_in_the_environment(self):
+        """The file is read at the preflight, not at the first lookup that happens to need it.
+
+        Every name this stage declares is set in the environment, so a naive reading would open the file only
+        when an *optional* key comes up -- Semantic Scholar's, which `sources.py` asks for mid-run, after
+        `doxo search` has already truncated its own files. Stopping there would print "your files are not
+        written" over a run that had written them (found by the reviewer bot on the PR for this ticket).
+        """
+        with mock.patch.dict(ENV, {"planted-in-the-file": SECRET}):
+            with credentials_home(f"openalex_api_key = {SECRET}") as file:
+                asked, before = [], tree(self.review.root)
+
+                assert_stopped(self, ["snowball", SEARCH, "1", "seeds.txt"], self.review.root, file,
+                               refused(asked), "not TOML")
+
+                self.assertEqual(tree(self.review.root), before, "the unreadable file was found too late")
+                self.assertEqual(asked, [], "a source was asked with a file doxo cannot read")
+
     def test_a_file_that_is_not_toml_stops_the_run_and_keeps_its_values(self):
         self.unreadable_file(f"openalex_api_key = {SECRET}", SECRET, "not TOML")
 
@@ -628,217 +651,194 @@ class ACredentialFileIsTheSecondPlace(unittest.TestCase):
             self.assertEqual(self.sent(asked), "key-from-the-home-folder")
 
 
+class StoringAndReportingACredential(unittest.TestCase):
+    """The file's write side and its report, asked of the module that owns them.
 
-
-class Left:
-    """What one `doxo keys` run left on disk, read while its throwaway folder is still there.
-
-    The file's text, the names in its folder, and the two modes -- taken inside the folder's own block,
-    because a test that looked afterwards would be looking at a deleted path and calling that a result.
+    No `doxo` command reaches either yet: the command surface is bautheac/doxo#159 and #160's, so these ask of
+    `doxo.credentials` what a stage asks of it -- inside the faked world, with XDG_CONFIG_HOME pointed at a
+    throwaway folder (credentials_home in tests/fake_network.py), and with HOME stood in for where the home
+    folder itself is the question. What is checked is the bytes on disk, the names in the folder, the modes,
+    and the line a refusal stopped on. Never a value: every planted value is a distinct string, and the
+    assertion is that it is nowhere in what came back.
     """
 
-    def __init__(self, path):
-        self.made = path.exists()
-        self.text = path.read_text() if self.made else None
-        self.names = sorted(other.name for other in path.parent.iterdir())
-        self.mode = oct(os.stat(path).st_mode & 0o777) if self.made else None
-        self.folder_mode = oct(os.stat(path.parent).st_mode & 0o777)
+    def module(self):
+        """`doxo.credentials`, taken inside the faked world rather than at the top of this file.
 
-
-class TheKeysCommand(unittest.TestCase):
-    """`doxo keys`: the report of what is set, the one name asked about, and the write.
-
-    `keys` is a setup command, listed by `doxo --help` beside `doxo guide` and dispatched like one, so every
-    run here is the command a researcher types -- `run_doxo(["keys", ...])` from the folder of the file, with
-    the network faked and no **Review** involved: the command reads no `doxo.toml`, which is what lets it run
-    before a project exists. XDG_CONFIG_HOME points at a throwaway folder throughout (credentials_home in
-    tests/fake_network.py), so the config this machine really uses is read by nothing and written by nothing;
-    where the home folder matters it is stood in for as well, and checked afterwards.
-
-    No test prints a value into the transcript in order to prove it was not printed: every planted value is a
-    distinct string, and the assertion is that the string is nowhere in what the command said.
-    """
-
-    def keys(self, *argv, lines=(), holds=None, home=None, xdg=True):
-        """`doxo keys` with these words, on a credentials file of `lines`: (what it said, its code, its bytes).
-
-        `holds` goes into the overlay rather than the shell, because the faked world is what a run reads, and a
-        name given as None is set nowhere at all. `xdg=False` leaves the config variable empty, which is the
-        unset case, and `home` is the folder `~/.config/doxo` is then found under.
+        A doxo module imported before the first block is shared by every later one and mixes their copies of
+        the modules beside it up -- which is why every other test here runs the `doxo` command instead.
         """
-        clearing = [name for name, value in (holds or {}).items() if value is None]
-        setting = {name: value for name, value in (holds or {}).items() if value is not None}
+        return importlib.import_module("doxo.credentials")
 
-        with credentials_home(*lines, xdg=xdg) as file:
-            with unset(*clearing):
-                with mock.patch.dict(ENV, setting):
-                    with mock.patch.dict(os.environ, {"HOME": home} if home else {}):
-                        run = run_doxo(["keys", *argv], file.parent, offline)
-                        left = Left(file)
-        return run.printed, run.code, left
+    def stored(self, name, value, *lines, broke=None, home=None):
+        """Store `name` as `value` in a file already holding `lines`.
 
-    def answers(self, asked):
-        """A serve that records each request and answers it with nothing, so a run goes on to the end."""
-        def serve(request):
-            asked.append(request)
-            if "arxiv" in request.url:
-                return Response(EMPTY_FEED)
-            return Response({"results": [], "meta": {"count": 0}, "total": 0, "data": [], "totalHits": 0})
-        return serve
+        Returns the file's text (None where there is none), the names in its folder, its mode and the
+        folder's, and the line the write stopped on (None where it went through).
+        """
+        said = io.StringIO()
+        with credentials_home(*lines) as file:
+            with mock.patch.dict(os.environ, {"HOME": home} if home else {}):
+                with faked(offline):
+                    with mock.patch("os.replace", side_effect=broke) if broke else contextlib.nullcontext():
+                        with contextlib.redirect_stderr(said):
+                            stopped = None
+                            try:
+                                self.module().store(name, value)
+                            except SystemExit as refused:
+                                stopped = str(refused.code) or said.getvalue()
+            held = file.read_text() if file.exists() else None
+            names = sorted(other.name for other in file.parent.iterdir())
+            modes = ((oct(os.stat(file).st_mode & 0o777), oct(os.stat(file.parent).st_mode & 0o777))
+                     if file.exists() else (None, None))
+        return held, names, modes, stopped
 
-    def test_the_report_lists_every_credential_doxo_reads(self):
-        """The names are doxo's own list, in its own order, and a name nothing sets is still on it."""
-        listed, code, _ = self.keys("list", holds={"openalex_api_key": None})
+    def reported(self, *lines, holds=None, without=()):
+        """The report the module gives for a file of `lines`, as name to place. No value is in it."""
+        with credentials_home(*lines):
+            with unset(*without):
+                with mock.patch.dict(ENV, holds or {}):
+                    with faked(offline):
+                        return dict(self.module().states())
 
-        self.assertEqual(code, 0, listed)
-        self.assertEqual([line.split()[0] for line in listed.splitlines()],
-                         list(assigned("CREDENTIAL_NAMES", text("credentials"))))
+    def test_the_report_covers_every_name_doxo_reads(self):
+        """The names of the report are the names of the code, and the order the report prints them in."""
+        rows = self.reported()
 
-    def test_the_report_says_where_each_credential_comes_from(self):
-        """One name from each place, one from nowhere, one written blank: all four are told apart."""
-        listed, _, _ = self.keys("list", lines=['core_api_key = "key-from-the-file"', 'serpapi_key = ""'],
-                                 holds={"openalex_api_key": None, "serpapi_key": None, "core_api_key": None})
+        self.assertEqual(list(rows), list(assigned("CREDENTIAL_NAMES", text("credentials"))))
+        self.assertEqual(set(rows), set(ENV), "the report is not today's credential names")
 
-        rows = {line.split(maxsplit=1)[0]: line for line in listed.splitlines()}
-        self.assertIn("not set", rows["openalex_api_key"], listed)
-        self.assertIn("credentials file", rows["core_api_key"], listed)
-        self.assertIn("blank", rows["serpapi_key"], listed)  # written, but no credential: ADR 0007
-        self.assertIn("environment", rows["altero_api_key"], listed)
+    def test_the_report_says_which_place_answers_for_a_name(self):
+        """Environment, file, neither, and a line written blank: four answers, told apart."""
+        rows = self.reported('core_api_key = "key-from-the-file"', 'serpapi_key = ""',
+                             without=("openalex_api_key", "serpapi_key", "core_api_key"))
 
-    def test_the_report_prints_no_value_and_names_no_place_keys_are_kept(self):
-        listed, _, _ = self.keys("list", lines=[f"openalex_api_key = {SECRET}",
-                                                f'crossref_mailto = "{DIGITS}"'])
+        self.assertEqual(rows["openalex_api_key"], "not set")
+        self.assertEqual(rows["core_api_key"], "the credentials file")
+        self.assertEqual(rows["serpapi_key"], "not set, blank in the credentials file")
+        self.assertEqual(self.reported(holds={"altero_api_key": ""})["altero_api_key"],
+                         "the environment, set empty")
+        self.assertEqual(self.reported()["unpaywall_email"], "the environment")
 
-        for value in (SECRET, DIGITS, *ENV.values()):
-            self.assertNotIn(value, listed, "the report printed what a name holds")
-        for store in STORES:
-            self.assertNotIn(store, listed.lower(), "the report named where keys live")
+    def test_the_report_never_prints_a_value(self):
+        rows = self.reported(f"openalex_api_key = {SECRET}", 'crossref_mailto = ""')
 
-    def test_check_lists_the_credentials_still_unset(self):
-        """After a stage stopped for keys it lacked, this is the list of what is left to set, and a code."""
-        unset_names = {"openalex_api_key", "serpapi_key", "crossref_mailto", "unpaywall_email",
-                       "altero_api_url", "altero_api_key", "altero_user_id", "semantic_scholar_api_key"}
+        said = " ".join(f"{name} {where}" for name, where in rows.items())
+        for value in (SECRET, *ENV.values()):
+            self.assertNotIn(value, said, "the report printed what a name holds")
 
-        listed, code, _ = self.keys("--check", lines=['core_api_key = "key-from-the-file"'],
-                                    holds={name: None for name in unset_names})
+    def test_the_stored_value_is_the_one_a_run_then_asks_with(self):
+        """The write and the lookup are the same file: a key stored once is the key the next run sends.
 
-        self.assertEqual(code, 1)
-        self.assertEqual(listed.split(), [name for name in assigned("CREDENTIAL_NAMES", text("credentials"))
-                                         if name in unset_names])
-
-    def test_check_says_nothing_when_every_credential_is_set(self):
-        lines = [f'{name} = "value-of-{name}"' for name in assigned("CREDENTIAL_NAMES", text("credentials"))]
-
-        listed, code, _ = self.keys("--check", lines=lines)
-
-        self.assertEqual((listed, code), ("", 0), listed)
-
-    def test_where_says_which_source_answers_for_one_name(self):
-        """One name, one line, the words the report uses: environment, file, or neither. Never a value."""
-        for name, expected, holds in (("core_api_key", "credentials file", {"core_api_key": None}),
-                                      ("openalex_api_key", "environment", None),
-                                      ("serpapi_key", "not set", {"serpapi_key": None})):
-            with self.subTest(name=name):
-                printed, code, _ = self.keys("where", name, lines=['core_api_key = "key-from-the-file"'],
-                                             holds=holds)
-
-                self.assertEqual(code, 0, printed)
-                self.assertEqual(printed.count("\n"), 1, printed)
-                self.assertIn(f"{name} comes from", printed)
-                self.assertIn(expected, printed)
-                for value in (ENV["openalex_api_key"], "key-from-the-file"):
-                    self.assertNotIn(value, printed, "the line printed what the name holds")
-
-    def test_where_refuses_a_name_doxo_does_not_read(self):
-        printed, code, left = self.keys("where", "zotero_api_key")
-
-        self.assertEqual(code, 1, printed)
-        self.assertIn("zotero_api_key", printed)
-        self.assertIn("doxo keys list", printed, "the line does not say where to look instead")
-        self.assertFalse(left.made, "asking where a name comes from made a file")
-        self.assertEqual(left.names, [])
-
-    def test_setting_a_name_writes_the_file_for_the_researcher_only(self):
-        said, code, left = self.keys("set", "openalex_api_key", "sk-A1b2C3d4E5")
-
-        self.assertEqual(code, 0, said)
-        self.assertIn("openalex_api_key", said)
-        self.assertNotIn("sk-A1b2C3d4E5", said, "the line echoed the value back")
-        self.assertEqual(tomllib.loads(left.text), {"openalex_api_key": "sk-A1b2C3d4E5"})
-        self.assertEqual(left.names, ["credentials.toml"], "a part file was left behind")
-        self.assertEqual(left.mode, "0o600", "another user can read the key file")
-        self.assertEqual(left.folder_mode, "0o700", "another user can enter the folder")
-
-    def test_setting_a_name_keeps_the_other_lines_of_the_file(self):
-        """The one line asked about is replaced; a name and a comment beside it stay where they were."""
-        said, code, left = self.keys("set", "openalex_api_key", "sk-A1b2C3d4E5",
-                                     lines=("# the key of the work machine",
-                                            "",
-                                            'crossref_mailto = "me@example.org"',
-                                            'openalex_api_key = "sk-OLD-old-old"'))
-
-        self.assertEqual(code, 0, said)
-        self.assertEqual(tomllib.loads(left.text), {"openalex_api_key": "sk-A1b2C3d4E5",
-                                                   "crossref_mailto": "me@example.org"})
-        self.assertIn("# the key of the work machine", left.text, "a comment was dropped")
-        self.assertEqual(left.text.count("openalex_api_key ="), 1, "the old line was left beside the new one")
-
-    def test_setting_a_name_twice_leaves_one_line_and_the_last_value(self):
-        _, _, first = self.keys("set", "core_api_key", "Kk-11111111", lines=['core_api_key = "Kk-22222222"'])
-        self.assertEqual(tomllib.loads(first.text), {"core_api_key": "Kk-11111111"}, "the old line survived")
-
-        _, code, left = self.keys("set", "altero_user_id", "4711", lines=['core_api_key = "Kk-11111111"'])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(tomllib.loads(left.text), {"core_api_key": "Kk-11111111", "altero_user_id": "4711"})
-        self.assertEqual(left.names, ["credentials.toml"])
-
-    def test_a_written_value_is_the_one_a_stage_then_asks_with(self):
-        """The write and the lookup are the same file: a key set once is the key the next run asks with.
-
-        Both runs are in one throwaway config folder, with the two names unset in the environment, so what
-        the stage sends can only have come from the line `doxo keys set` wrote.
+        Both run inside one throwaway config folder with the two names unset in the environment, so what the
+        stage sent can only have come off the line the write left.
         """
         asked = []
         review = throwaway_review(self, SEARCH)
+        write(review.search(SEARCH) / "works.jsonl", [{"id": "W0001", "title": "Title of W0001",
+                                                       "openalex": "W42"}])
+        (review.root / "seeds.txt").write_text("W0001\n")
 
-        with credentials_home('core_api_key = "Kk-12345678"') as file:
+        with credentials_home():
             with unset("openalex_api_key", "core_api_key"):
-                said = run_doxo(["keys", "set", "openalex_api_key", "sk-A1b2C3d4E5"], file.parent, offline)
-                self.assertEqual(said.code, 0, said.printed)
-                self.assertIn("openalex_api_key", said.printed)
-                run = run_doxo(["search", SEARCH], review.root, self.answers(asked))
+                with faked(offline):
+                    self.module().store("openalex_api_key", "sk-A1b2C3d4E5")
+                    self.assertEqual(self.module().credential("openalex_api_key"), "sk-A1b2C3d4E5")
+                run = run_doxo(["snowball", SEARCH, "1", "seeds.txt"], review.root, self.empty(asked))
 
         self.assertEqual(run.code, 0, run.printed)
         self.assertEqual(next(r.params.get("api_key") for r in asked if "openalex" in r.url),
-                         "sk-A1b2C3d4E5", "the run did not read the key the command wrote")
+                         "sk-A1b2C3d4E5", "the run did not read the key the write left")
+
+    def empty(self, asked):
+        """A serve that records each request and answers OpenAlex with no citations, so a run finishes."""
+        def serve(request):
+            asked.append(request)
+            return Response({"results": [], "meta": {"count": 0}})
+        return serve
+
+    def test_the_file_and_folder_belong_to_the_researcher_only(self):
+        held, names, modes, stopped = self.stored("openalex_api_key", "sk-A1b2C3d4E5")
+
+        self.assertIsNone(stopped, held)
+        self.assertEqual(tomllib.loads(held), {"openalex_api_key": "sk-A1b2C3d4E5"})
+        self.assertEqual(names, ["credentials.toml"], "a part file was left behind")
+        self.assertEqual(modes[0], "0o600", "another user can read the key file")
+        self.assertEqual(modes[1], "0o700", "another user can enter the folder")
+
+    def test_a_write_keeps_every_other_line_of_the_file(self):
+        """The one line asked about is replaced; a name and a comment beside it stay where they were."""
+        held, _, _, stopped = self.stored("openalex_api_key", "sk-A1b2C3d4E5",
+                                          "# the key of the work machine",
+                                          "",
+                                          'crossref_mailto = "me@example.org"',
+                                          'openalex_api_key = "sk-OLD-old-old"')
+
+        self.assertIsNone(stopped, held)
+        self.assertEqual(tomllib.loads(held), {"openalex_api_key": "sk-A1b2C3d4E5",
+                                              "crossref_mailto": "me@example.org"})
+        self.assertIn("# the key of the work machine", held, "a comment was dropped")
+        self.assertEqual(held.count("openalex_api_key ="), 1, "the old line was left beside the new one")
+
+    def test_writing_the_same_name_twice_leaves_one_line_and_the_last_value(self):
+        held, _, _, _ = self.stored("core_api_key", "Kk-11111111", 'core_api_key = "Kk-22222222"')
+
+        self.assertEqual(tomllib.loads(held), {"core_api_key": "Kk-11111111"})
+        self.assertEqual(held.count("core_api_key ="), 1, held)
+
+    def test_a_write_never_touches_the_home_folder(self):
+        """The file written is the one XDG_CONFIG_HOME points at; the home folder keeps its bytes and its files.
+
+        Nothing else in this suite isolates HOME, so it is stood in for here as well, with a file of its own
+        under `.config/doxo`: neither that file nor the folder holding it is written by the store.
+        """
+        line = f'openalex_api_key = "{SECRET}"'
+
+        with tempfile.TemporaryDirectory() as home:
+            kept = home_config(home, line)
+            held, _, _, stopped = self.stored("core_api_key", "Kk-12345678", home=home)
+
+            self.assertIsNone(stopped, held)
+            self.assertEqual(kept.read_text(), line + "\n", "doxo rewrote the home folder's file")
+            self.assertEqual(sorted(p.name for p in kept.parent.iterdir()), ["credentials.toml"],
+                             "doxo wrote a file beside the one it reads")
 
     def test_a_write_that_cannot_finish_keeps_the_file_that_was_there(self):
         """The new file is moved over the old one in one step, so a write that dies leaves the old bytes."""
         line = 'openalex_api_key = "sk-OLD-old-old"'
+        broken = OSError(28, "No space left on device")
 
-        with mock.patch("os.replace", side_effect=OSError(28, "No space left on device")):
-            printed, code, left = self.keys("set", "core_api_key", "Kk-12345678", lines=[line])
+        held, names, _, stopped = self.stored("core_api_key", "Kk-12345678", line, broke=broken)
 
-        self.assertEqual(code, 1, printed)
-        self.assertEqual(left.text, line + "\n", "a half write reached the key file")
-        self.assertEqual(left.names, ["credentials.toml"], "a part file was left behind")
-        self.assertNotIn("sk-OLD-old-old", printed, "the line about the failure printed a key")
+        self.assertEqual(held, line + "\n", "a half write reached the key file")
+        self.assertEqual(names, ["credentials.toml"], "a part file was left behind")
+        self.assertIn("credentials.toml", stopped)
+        self.assertNotIn("sk-OLD-old-old", stopped, "the line about the failure printed a key")
 
-    def test_an_empty_value_is_refused_because_doxo_would_read_it_as_unset(self):
-        """C17 at the door: a blank value is never written, so it can never be silently ignored later."""
-        printed, code, left = self.keys("set", "crossref_mailto", "   ")
+    def test_another_run_part_file_is_left_where_it_is(self):
+        """A part file this run did not open is not this run's to delete.
 
-        self.assertEqual(code, 1, printed)
-        self.assertEqual(printed.count("\n"), 1, printed)
-        self.assertIn("placeholder", printed)
-        self.assertIn("credentials.toml", printed)
-        self.assertFalse(left.made, "a refused write made the file appear")
-        self.assertEqual(left.names, [])
+        Two `keys set` runs share one folder. With a name both would claim, the loser of the exclusive create
+        would unlink the winner's work in progress and turn a valid write into a failure, so the part carries
+        the process that made it and only that process removes it.
+        """
+        with credentials_home() as file:
+            with faked(offline):
+                other = file.with_name(f"{file.name}.tmp.{os.getpid() + 1}")
+                other.write_text("another run's work in progress")
+                self.module().store("core_api_key", "Kk-12345678")
 
-    def test_a_refused_value_is_named_by_shape_and_never_echoed(self):
-        """Each refusal says what shape it expected, in one line naming the file, with no value in it."""
+                self.assertTrue(other.exists(), "doxo deleted a part file it never made")
+
+    def refused(self, name, value, *lines):
+        """Ask for a write doxo refuses: the file's text after it, the names in its folder, and the line."""
+        held, names, _, stopped = self.stored(name, value, *lines)
+        return stopped, held, names
+
+    def test_a_refusal_names_the_file_and_echoes_no_value(self):
+        """Every refusal is one line that names the file it spared and says what shape it expected."""
         for label, name, value, expected in (
+                ("blank", "crossref_mailto", "   ", "placeholder"),
                 ("a space in it", "core_api_key", f"sk-A1b2C3 {SECRET}", "one word"),
                 ("no address", "crossref_mailto", "nobody-at-all", "address"),
                 ("no link", "altero_api_url", "library.example", "link"),
@@ -847,97 +847,26 @@ class TheKeysCommand(unittest.TestCase):
                 ("a link for a key", "openalex_api_key", "https://example.org/k", "colon"),
                 ("an address for a key", "core_api_key", "me@example.org", "at-sign"),
                 ("a path for a key", "altero_api_key", f"/home/me/{SECRET}", "slash"),
-                ("not a name doxo reads", "zotero_api_key", "Kk-12345678", "no credential")):
+                ("a name doxo does not read", "zotero_api_key", "Kk-12345678", "no credential")):
             with self.subTest(value=label):
-                printed, code, left = self.keys("set", name, value,
-                                                lines=[f'altero_user_id = "{DIGITS}"'])
+                stopped, held, names = self.refused(name, value, f'altero_user_id = "{DIGITS}"')
 
-                self.assertEqual(code, 1, printed)
-                self.assertEqual(printed.count("\n"), 1, f"one line, not a traceback: {printed!r}")
-                self.assertIn(expected, printed.lower(), printed)
-                self.assertIn("credentials.toml", printed, "the line did not name the file it spared")
-                self.assertNotIn(value, printed, f"{label}: the refusal echoed the value back")
-                self.assertNotIn(SECRET, printed, f"{label}: the refusal echoed a key")
-                self.assertEqual(left.text, f'altero_user_id = "{DIGITS}"\n', f"{label}: the file was written")
-                self.assertEqual(left.names, ["credentials.toml"], f"{label}: a part file was left behind")
+                self.assertIsNotNone(stopped, f"{label}: the write went through")
+                self.assertNotIn("\n\n", stopped, f"one line, not a traceback: {stopped!r}")
+                self.assertIn(expected, stopped.lower(), stopped)
+                self.assertIn("credentials.toml", stopped, f"{label}: the line did not name the file")
+                self.assertNotIn(value, stopped, f"{label}: the refusal echoed the value back")
+                self.assertNotIn(SECRET, stopped, f"{label}: the refusal quoted a key from the file")
+                self.assertEqual(held, f'altero_user_id = "{DIGITS}"\n', f"{label}: the file was written")
+                self.assertEqual(names, ["credentials.toml"], f"{label}: a part file was left behind")
 
-    def test_set_without_a_value_stops_and_asks_for_none_on_stdin(self):
-        """The value is an argument, never a prompt: with none the run stops, writes nothing, says the form."""
-        printed, code, left = self.keys("set", "openalex_api_key")
+    def test_an_empty_value_is_refused_because_the_lookup_would_ignore_it(self):
+        """C17 at the door: a blank is never written, so it can never be silently ignored later."""
+        stopped, held, names = self.refused("core_api_key", "  ")
 
-        self.assertEqual(code, 1, printed)
-        self.assertIn("doxo keys set openalex_api_key <value>", printed)
-        self.assertIn("stdin", printed, "the line does not say that no value is ever asked for")
-        self.assertFalse(left.made, "a run with no value made the file appear")
-        self.assertEqual(left.names, [])
-
-    def test_the_researchers_own_home_folder_is_never_written(self):
-        """Setting a key lands where XDG_CONFIG_HOME points, and the home folder keeps its bytes and its files.
-
-        Nothing else in this suite isolates HOME, so it is stood in for here as well, with a file of its own
-        under `.config/doxo`: neither that file nor the folder holding it is touched by the run.
-        """
-        line = f'openalex_api_key = "{SECRET}"'
-
-        with tempfile.TemporaryDirectory() as home:
-            kept = home_config(home, line)
-            printed, code, left = self.keys("set", "core_api_key", "Kk-12345678", home=home,
-                                            lines=['altero_user_id = "4711"'])
-
-            self.assertEqual(code, 0, printed)
-            self.assertEqual(kept.read_text(), line + "\n", "doxo rewrote the home folder's file")
-            self.assertEqual(sorted(p.name for p in kept.parent.iterdir()), ["credentials.toml"],
-                             "doxo wrote a file beside the one it reads")
-            self.assertEqual(tomllib.loads(left.text), {"altero_user_id": "4711", "core_api_key": "Kk-12345678"})
-
-
-    def test_the_credentials_doxo_reports_are_the_ones_its_code_reads(self):
-        """The list a report prints and a `keys set` takes is exactly the set of names doxo reads.
-
-        A name a stage starts reading without adding it here would be unsettable and unreportable; a name
-        here that nothing reads would be offered to a researcher for nothing. Both are refused, and the names
-        are the ones `tests/fake_network.py` holds values for, which is what the doc guards compare against.
-        """
-        read = set()
-        for stage, module in STAGES:
-            read |= set(asks_with(module))
-        for path in sorted(PKG.glob("*.py")):
-            read |= looked_up(path.read_text())
-
-        listed = set(assigned("CREDENTIAL_NAMES", text("credentials")))
-        self.assertEqual(read, listed, f"the stages read {sorted(read)}, the command offers {sorted(listed)}")
-        self.assertEqual(listed, set(ENV), "the credentials doxo reads are not today's names")
-
-
-class TheCommandIsASetupCommand(unittest.TestCase):
-    """`doxo keys` is listed beside `doxo guide`, not among the stages.
-
-    The numbered stage lists of `README.md` and `docs/reference.md` are checked against `doxo --help`'s
-    stages, so a command that is not a stage must not appear there (bautheac/doxo#157's rule, inherited by
-    #158): it is dispatched from SETUP, and `setup_help` prints it under its own heading.
-    """
-
-    def setup_rows(self):
-        return [command for command, _, _ in assigned("SETUP", text("cli"))]
-
-    def test_keys_is_a_setup_row_and_never_a_stage_row(self):
-        self.assertIn("keys", self.setup_rows())
-        self.assertNotIn("keys", [stage for stage, _ in STAGES])
-
-    def test_the_help_lists_keys_under_setup_commands_and_not_under_stages(self):
-        printed, code = run_doxo(["--help"], serve=offline)
-
-        self.assertEqual(code, 0, printed)
-        listed, _, setup = printed.partition("setup commands:")
-        self.assertNotIn("keys", listed.split("stages:", 1)[1], "doxo --help lists keys among the stages")
-        self.assertIn("keys", setup, "doxo --help does not say the command exists")
-
-    def test_keys_help_names_no_secret_store(self):
-        printed, code = run_doxo(["keys", "--help"], serve=offline)
-
-        self.assertEqual(code, 0, printed)
-        for store in STORES:
-            self.assertNotIn(store, printed.lower(), f"`doxo keys --help` names {store}")
+        self.assertIn("placeholder", stopped)
+        self.assertIsNone(held, "a refused write made the file appear")
+        self.assertEqual(names, [])
 
 
 if __name__ == "__main__":

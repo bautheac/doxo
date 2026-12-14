@@ -89,16 +89,20 @@ git add of a research project can reach it, and a Review you share carries no
 key in it. Never a field of doxo.toml, and never a word on a stage's command
 line, where a key would land in a shell history and in a log.
 
-Set a key once with `doxo keys set <name> <value>`: the value is an argument,
-because doxo never asks for one on stdin. `doxo keys list` reports each
-credential and where it comes from, `doxo keys where <name>` answers for one,
-and `doxo keys --check` prints the names nothing sets and exits 1 if there are
-any. An environment variable still wins, empty or not, so a launcher or a CI
+To store a key, add one line to that file:
+
+    openalex_api_key = "your-key"
+
+Keep the file readable by you alone (0600), and its folder too (0700): it holds
+keys. An environment variable still wins, empty or not, so a launcher or a CI
 job that exports a name keeps the run reproducible whatever the file holds. A
-blank value in the file means the opposite: a line left empty is a placeholder,
-so the name counts as unset and a stage stops for it. doxo prints a name and
-never a value, and writes no value into a data file, so its output is safe to
-paste into a log or a review.
+blank value in the file means the opposite: a line left empty is a placeholder
+rather than a key, so the name counts as unset and a stage stops for it. And a
+file that is not valid TOML stops a run with one line naming it, because doxo
+will not guess at a key file it cannot read.
+
+doxo prints a name and never a value, and writes no value into a data file, so
+its output is safe to paste into a log or a review.
 
 The names, and the stages that ask each one:
 

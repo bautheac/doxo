@@ -15,7 +15,7 @@ Three rules settle what one name is set to:
    this, and a second source must not quietly take any of them away.
 2. An empty value *in the file* is a placeholder, not a credential, so the name stays unset and a stage stops
    for it. A file is edited by hand, and a line left blank means "to fill in", which is exactly what a
-   preflight is for. `store` refuses to write one, so the blank is caught on the way in as well.
+   preflight is for. `store` refuses to write one, so the blank is caught going in as well as coming out.
 3. No file means nothing is set in it, and that is not an error. A file that is not TOML doxo can read, or
    that holds one of these names as something other than text, stops the run with one line naming the file,
    and that line never holds a value.
@@ -26,7 +26,9 @@ a long run, or between the runs of a test. The cost is one small file beside a r
 A stage declares what it asks with in `ASKS_WITH` and calls `stop_if_missing` once, right after it has chosen
 its Review: before it opens a data file, before it asks a source anything. A credential it needs that nothing
 sets is a mistake worth stopping for, so the run ends with one line naming it and saying where to set it,
-rather than half an answer, a traceback, or a request sent with no key in it.
+rather than half an answer, a traceback, or a request sent with no key in it. `doxo search` is the stage that
+does not: it asks for none up front, and a key nothing sets costs it that one **Source**, which is a different
+trade -- a seed search has four places to look and one missing key should not lose the other three.
 """
 import os
 import pathlib
@@ -163,7 +165,7 @@ def state(name):
     The two places are not the same thing, and a report that only said "set" would hide it: a name the
     environment holds empty is set to nothing and goes out that way, while a name the file holds empty is not
     set at all and stops a stage (ADR 0007). `credential` is what a stage reads; this is the same rule seen
-    from the outside, which is what `doxo keys list` prints.
+    from the outside, which is what a credential report prints.
     """
     held = os.environ.get(name)
     if held is not None:
@@ -175,7 +177,7 @@ def state(name):
 
 
 def states():
-    """Every credential doxo reads, each with where it comes from: the report `doxo keys list` prints."""
+    """Every credential doxo reads, each with where it comes from: the report a `keys` command prints."""
     return [(name, state(name)) for name in CREDENTIAL_NAMES]
 
 
@@ -184,12 +186,17 @@ def stop_if_missing(*names):
 
     Returns nothing when all of them are set. The names go out, never the values, and the line names the fix
     in either place a credential comes from: the command that writes the file, or the variable.
+
+    The file is opened here even where every name given is set in the environment, because a file doxo cannot
+    read is worth stopping for before a stage opens its output: `sources.py` asks an optional key, Semantic
+    Scholar's, only when it makes that request, which can be long after a Search's own files were opened.
     """
+    file_values()  # read it here, while nothing of the run's is open: an unreadable file stops the run early
     missing = [name for name in names if credential(name) is None]
     if missing:
         listed = " and ".join(missing)
         one = len(missing) == 1
-        fix = f"`doxo keys set {missing[0]} <value>`" if one else "`doxo keys set <name> <value>`"
+        fix = f"`doxo keys set {missing[0]}`" if one else "`doxo keys set <name>`"
         sys.exit(f"no {listed} set: run {fix}, or set {'it' if one else 'them'} in the environment")
 
 
@@ -238,7 +245,7 @@ def address(name):
 def refusal(name, value):
     """Why this is not a credential worth storing under this name, or None where it is. Never the value."""
     if name not in CREDENTIAL_NAMES:
-        return "doxo has no credential of that name, and `doxo keys list` reports the ones it reads"
+        return "doxo has no credential of that name, so the file would hold a line nothing reads"
     if not value.strip():
         return "an empty value is a placeholder, not a credential, and doxo would read the name as unset"
     if ONE_WORD.search(value):
@@ -292,11 +299,14 @@ def _write_0600(path, text):
 
     The mode is said twice -- passed to `open`, then set on the finished part -- because a umask is allowed to
     take bits away from the one passed in, and `os.replace` moves a whole file, so an interrupted write leaves
-    the file that was there before it, never half of this one. No part is left behind either way.
+    the file that was there before it, never half of this one. The part carries this run's own name, so a
+    second `keys set` beside the first cannot have its half-written file unlinked by the other.
     """
-    part = path.with_name(path.name + ".tmp")
+    part = path.with_name(f"{path.name}.tmp.{os.getpid()}")  # this run's own, never another's to remove
+    made = False
     try:
         handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, MODE_FILE)
+        made = True
         with os.fdopen(handle, "w") as opened:
             opened.write(text)
         os.chmod(part, MODE_FILE)
@@ -305,5 +315,5 @@ def _write_0600(path, text):
         sys.exit(f"doxo could not write the credentials file {path}: "
                  f"{failure.strerror or 'the write failed'}, {write_tail(path)}")
     finally:
-        if part.exists():
+        if made and part.exists():  # a part this run never opened belongs to whoever made it, and stays
             part.unlink()
