@@ -660,12 +660,13 @@ class ACredentialFileIsTheSecondPlace(unittest.TestCase):
         (folder / "hits.tsv").write_text("an earlier row\n")
         before = tree(self.review.root)
 
-        with credentials_home(f"semantic_scholar_api_key = {DIGITS}"):
+        with credentials_home(f"semantic_scholar_api_key = {SECRET}"):  # unquoted: not TOML at all
             with unset("semantic_scholar_api_key"):
                 run = run_doxo(["search", SEARCH], self.review.root, refused(asked))
 
         self.assertEqual(run.code, 1, run.printed)
         self.assertIn("credentials.toml", run.printed)
+        self.assertNotIn(SECRET, run.printed, "the line printed what the file held")
         self.assertEqual((folder / "records.jsonl").read_text(), "an earlier record\n", "results were truncated")
         self.assertEqual((folder / "hits.tsv").read_text(), "an earlier row\n", "the log was truncated")
         self.assertEqual(tree(self.review.root), before, "the run wrote before it stopped")
