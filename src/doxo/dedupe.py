@@ -228,5 +228,7 @@ def main(argv):
     works.link_to_other_files(other_key.Lookups(D, f"{D}/works.jsonl", args.retry_not_held))
     works.write()
     held = works.works()
+    if not sources.semantic_scholar_has_key():
+        print("no semantic_scholar_api_key environment variable is set: no key was sent to Semantic Scholar")
     print(f"records {len(recs)} -> works {len(held)}, new {sum(w in held for w in new)}; "
           f"flagged retracted/withdrawn {sum(1 for w in held if w.get('retracted'))}")

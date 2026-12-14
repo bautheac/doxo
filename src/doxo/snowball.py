@@ -184,6 +184,8 @@ def main(argv):
     round_rows.link_to_other_files(other_key.Lookups(D, f"{D}/snowball-{ROUND}.jsonl", args.retry_not_held))
     round_rows.write()
     works = round_rows.works()
+    if not sources.semantic_scholar_has_key():
+        print("no semantic_scholar_api_key environment variable is set: no key was sent to Semantic Scholar")
     # `is True`, not truthiness: a row of an earlier run of this round can record that no rule applied.
     verdict = f"pass topic rule {sum(w['passes_rule'] is True for w in works)}" if rule else f"topic rule: {NO_RULE}"
     print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); "
