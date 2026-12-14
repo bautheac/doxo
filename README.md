@@ -62,7 +62,7 @@ log = "research/search-log-2026-12-14.md"         # your search log, named in th
 from_year = 2018                                  # ignore anything published earlier
 semantic_scholar_seeds = []
 
-[topic_rule]   # regular expressions a snowball candidate's title and abstract must match
+[topic_rule]   # optional: regular expressions a snowball candidate's title and abstract must match
 topic = 'equity research|analyst report'
 ai = 'language model|llm|machine learning'
 role = 'information discovery|interpretation'

@@ -139,12 +139,6 @@ class Snowball(unittest.TestCase):
         passed = {r["openalex"]: r["passes_rule"] for r in map(json.loads, open(self.dir / "snowball-1.jsonl"))}
         self.assertEqual(passed, {"W1": True, "W2": False, "W3": True, "W4": False})
 
-    def test_a_definition_with_no_topic_rule_stops_before_any_request(self):
-        printed, code = run_doxo(["snowball", *self.args], self.review.root, offline)
-
-        self.assertEqual(code, 1)
-        self.assertIn("lacks topic_rule", printed)
-
 
 class LibrarySync(unittest.TestCase):
     """`doxo sync` on a Search that shares nothing with the current one."""

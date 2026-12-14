@@ -4,8 +4,9 @@
 that cite them. The seed file holds one work id per line (e.g. W0018), taken from works.jsonl or an
 earlier round's snowball file; it stays a path to a file. Writes `<search>/snowball-<round>.jsonl`
 with every new candidate, tagged by whether it passes the topic rule used before manual screening: the
-[topic_rule] of the Search's own search.toml. The round number keeps rounds comparable: it names the
-file and every ID in it.
+[topic_rule] of the Search's own search.toml. A Search with no [topic_rule] keeps every candidate, and
+its rows and its summary record `none` in place of a verdict. The round number keeps rounds comparable:
+it names the file and every ID in it.
 A request that still fails after retries stops the run before that file is written.
 A round whose `works.jsonl` or an earlier round's file is missing stops the run before any request,
 naming the file: one reader gives the earlier rounds, and to it a file that is not there is no rows,
@@ -26,6 +27,7 @@ from doxo.work_identity import norm_doi, title_key
 from doxo.work_ids import WorkIds, one_per_id
 
 ASKS_WITH = ("openalex_api_key",)
+NO_RULE = "none"  # the row value when the Search has no [topic_rule]; a blank value is refilled on a rerun
 
 
 def main(argv):
@@ -36,7 +38,9 @@ def main(argv):
                     "cite them. Reads one work id per line from <seed file>, taken from works.jsonl or an "
                     "earlier round's snowball file, and writes <search>/snowball-<round>.jsonl with every "
                     "new candidate, tagged by whether it passes the topic rule used before manual "
-                    "screening: the [topic_rule] of the Search's own search.toml. A rerun of a round keeps "
+                    "screening: the [topic_rule] of the Search's own search.toml, which a Search may leave "
+                    "out; with no topic rule every candidate is kept and the round records none instead of "
+                    "a verdict. A rerun of a round keeps "
                     "every earlier row, its ID and its stored values, and prints where OpenAlex differs "
                     "from them. A request that still fails after retries stops the run before that file "
                     "is written. Asks with the openalex_api_key variable, never prints a key, and stops "
@@ -61,7 +65,14 @@ def main(argv):
     D = find().search(args.search)  # find() first: a bad format or name stops before any read
     credentials.stop_if_missing(*ASKS_WITH)
     ROUND, SEEDS = args.round, args.seed_file
-    TOPIC, AI, ROLE = search_definition.topic_rule(D)  # stop now if this search has none
+    rule = search_definition.topic_rule(D)  # None when this search has no [topic_rule]
+
+    def passes(text):
+        """Whether the topic rule is satisfied, or the record that this search has no topic rule."""
+        if rule is None:
+            return NO_RULE
+        topic, ai, role = rule
+        return bool(topic.search(text) and (ai.search(text) or role.search(text)))
 
     # Named by number, as the bound below is: work_rows answers a file that is not there with no rows,
     # so a round the researcher never ran would pass for a round that held nothing.
@@ -142,7 +153,7 @@ def main(argv):
                 venue=((w.get("primary_location") or {}).get("source") or {}).get("display_name"),
                 type=w.get("type"), cited_by=w.get("cited_by_count"), retracted=w.get("is_retracted"),
                 abstract=abstract[:3000], via=sorted(cand[oid]),
-                passes_rule=bool(TOPIC.search(text) and (AI.search(text) or ROLE.search(text))),
+                passes_rule=passes(text),
             ))
 
     # A candidate is an earlier row if it has that row's OpenAlex ID or DOI. Those are
@@ -173,6 +184,7 @@ def main(argv):
     round_rows.link_to_other_files(other_key.Lookups(D, f"{D}/snowball-{ROUND}.jsonl", args.retry_not_held))
     round_rows.write()
     works = round_rows.works()
+    # `is True`, not truthiness: a row of an earlier run of this round can record that no rule applied.
+    verdict = f"pass topic rule {sum(w['passes_rule'] is True for w in works)}" if rule else f"topic rule: {NO_RULE}"
     print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); "
-          f"candidates {len(works)}, new {sum(c in works for c in new)}; "
-          f"pass topic rule {sum(w['passes_rule'] for w in works)}")
+          f"candidates {len(works)}, new {sum(c in works for c in new)}; {verdict}")
