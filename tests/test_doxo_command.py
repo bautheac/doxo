@@ -35,7 +35,21 @@ class Help(unittest.TestCase):
     def test_a_stage_doxo_does_not_have_is_named(self):
         printed, code = run_doxo(["bogus"], serve=offline)
         self.assertEqual(code, 2)
-        self.assertIn("no stage bogus", printed)
+        self.assertIn("no command bogus", printed)
+
+    def test_a_misspelt_setup_command_names_both_lists(self):
+        """`inits` is a stage-less word, and a line that only knows the stages sends the reader nowhere.
+
+        Listing the setup commands under their own heading is worth nothing to someone who mistyped one if
+        the answer they get says no stage of that name exists, as if the list they wanted did not.
+        """
+        printed, code = run_doxo(["inits"], serve=offline)
+
+        self.assertEqual(code, 2, printed)
+        line = " ".join(printed.split())
+        self.assertIn("no command inits", line)
+        self.assertIn("stages", line, f"the one line never points at the stages: {line}")
+        self.assertIn("setup commands", line, f"the one line never points at the setup commands: {line}")
 
 
 class WorkingDirectory(unittest.TestCase):
