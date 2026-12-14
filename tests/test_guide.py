@@ -17,15 +17,16 @@ from fake_network import ENV, Response, offline, run_doxo, throwaway_review
 
 FENCE = "```"
 
-# Fenced blocks of the guide that are not a file doxo reads, mapped to the reason they are fenced anyway.
-# Anything fenced is parsed as TOML unless it is named here, so a new example is checked by default and
-# getting past the check costs a stated reason. (bautheac/doxo#177 and #181 rewrite this text: a screening
-# file example would land here as `"W0042 inc I1": "a screening file is lines of ID, decision and code".`)
+# Fenced blocks of the guide that are not a file doxo reads, keyed by the block's first line and mapped to
+# the reason each is fenced anyway. Anything fenced is parsed as TOML unless it is named here, so a new
+# example is checked by default and getting past the check costs a stated reason. #177 and #181 rewrite this
+# text: an example of a screening file would be added as
+# `"W0042 inc I1": "a screening file is ID, decision and reason code, not TOML"`.
 NOT_A_FILE = {}
 
 
 def fenced_blocks(text):
-    """The guide's fenced blocks, in order, each as (its first line, its lines joined)."""
+    """The guide's fenced blocks, in order, each as (its lines joined, its first line)."""
     blocks, inside, current = [], False, []
     for line in text.splitlines():
         if line.strip() == FENCE:
