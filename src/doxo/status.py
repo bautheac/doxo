@@ -17,16 +17,19 @@ in `standing` below -- a step is offered only when the files it opens are there,
 the stage will read rather than by what one file holds. Each command step is held as the words of that command and
 printed with `shlex.join`, so the line is one a researcher can paste back with a space anywhere in the path.
 
-`Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) will serialise: `todo` names the
+`Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) serialises: `todo` names the
 step `next` recommends -- a stage, or one of the two steps a person does by hand -- so a reader that needs the step
 rather than its sentence does not derive it a second time, and `argv` is that step's command as a list, which is
 what an agent should be given: no shell, no quoting, no way to split a path in the wrong place. `missing_keys` is
 the same step's answer to what it still waits on (bautheac/doxo#176), so a key is set before a run stops for it
-rather than after.
+rather than after. The text report prints nothing for both of its answers -- no command, and a command that needs
+no key -- so `--json` is where `None` and `()` stay apart: `null` for a step with no command, `[]` for a command
+that stops for nothing.
 """
 import argparse
 import ast
 import glob
+import json
 import os
 import shlex
 from importlib.resources import files
@@ -46,6 +49,11 @@ NEW_SEARCH = "doxo new-search <query>"
 # the way `doxo --help` names an argument: the report names the keys it is missing, and this is what to do with
 # each of them. No value is ever printed beside a name, and none is needed to say how to set it.
 KEYS_TO_SET = "doxo keys set <name>"
+
+# The version of the `--json` document (bautheac/doxo#175), printed first so a reader knows which shape it holds
+# before it reads anything else. A field is added by raising this number, never by changing what one means: an
+# agent acts on this output, and a silent change of shape is an action taken on the wrong field.
+FORMAT = 1
 
 # The screen the count of awaiting decisions is taken from, and the file the next step names: the authoritative
 # one, which `doxo add` trusts and `doxo screen --accept` appends an agent's decisions into
@@ -426,6 +434,21 @@ def report(review):
         yield standing(search, review)
 
 
+def entry(one):
+    """One **Search** as the JSON object `--json` prints for it: every field of `Standing`, nothing derived.
+
+    The names are the tuple's, except `argv`, which is printed as `next_argv` because that is the field a reader
+    runs, and it goes out as the list of words the step was built from rather than as the shell line: an agent
+    handed a list never quotes, splits, or parses one, so a **Review** under a folder with a space in it cannot be
+    cut in the wrong place here (bautheac/doxo#174, CARRY.md C51). `unscreened` goes out as the First IDs the text
+    report counts, so the reader has the works and the number. `missing_keys` goes out as it is held -- `null` for
+    a step a person does by hand, `[]` for a command that stops for no key -- which is the one difference the text
+    cannot show, since it prints nothing for either.
+    """
+    return {"name": one.name, "done": one.done, "unscreened": one.unscreened, "todo": one.todo,
+            "next": one.next, "next_argv": one.argv, "missing_keys": one.missing_keys}
+
+
 def main(argv):
     """Print where each **Search** of the **Review** of the current folder stands. Asks nothing, writes nothing."""
     parser = argparse.ArgumentParser(
@@ -436,10 +459,19 @@ def main(argv):
                     "source and writes no file, so it is always safe to run. With no Search yet it points at doxo "
                     "new-search.",
     )
-    parser.parse_args(argv)  # the Review and its Searches come from doxo.toml, never from the command line
+    parser.add_argument("--json", action="store_true",
+                        help="print the report as one JSON document instead of lines of text, for a program or an "
+                             "agent to read: a format version and one entry per Search, with the next step's "
+                             "command as the list of words it runs with")
+    args = parser.parse_args(argv)  # the Review and its Searches come from doxo.toml, never from the command line
     review = find()
     review.stop_if_unusable("searches", "bibliography")  # the two places every line below is read from
+    # Every answer, and every read of the credentials file, is taken before a single character goes out: a run that
+    # stops on a credentials file doxo cannot read then leaves no half document for a script to fail to parse.
     searches = list(report(review))
+    if args.json:
+        print(json.dumps({"format": FORMAT, "searches": [entry(one) for one in searches]}))
+        return
     if not searches:
         print(f"no Search in {review.searches}: run {NEW_SEARCH} to start one, then doxo status again")
         return
