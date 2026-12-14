@@ -19,7 +19,7 @@ You do the judging. doxo does the searching, matching, fetching and bookkeeping 
 
 - Python 3.11 or later, and [uv](https://docs.astral.sh/uv/).
 - Free API keys for OpenAlex and CORE, and an email address for Unpaywall and Crossref. A Semantic Scholar key is optional for the first stages and needed for `doxo expand` and `doxo versions`. [docs/protocol.md](docs/protocol.md#credentials) says where to get each one.
-- Optional: a SerpAPI key, for Google Scholar coverage in `doxo versions`, and an [Altero](docs/protocol.md#credentials) server, the self-hosted Zotero API that `doxo sync` writes to.
+- For two optional stages: a paid SerpAPI key, which `doxo versions` needs to run at all (without one, skip it and download PDFs yourself), and an [Altero](docs/protocol.md#credentials) server, the self-hosted Zotero API that `doxo sync` writes to.
 
 ## Install
 
