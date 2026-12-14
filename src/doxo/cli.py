@@ -1,8 +1,8 @@
-"""The `doxo` command: one subcommand per stage, in stage order.
+"""The `doxo` command: the stages in order, and the setup commands around them.
 
-The command reads the stage name and nothing else. Each stage parses its own arguments, so the
-words after the stage name reach it unchanged and `doxo <stage> --help` shows that stage's
-arguments and what it writes rather than the command's.
+The command reads the first word and nothing else. Each subcommand parses its own arguments, so the
+words after it reach the subcommand unchanged and `doxo <stage> --help` shows that stage's arguments and
+what it writes rather than the command's.
 
 A stage ticket adds a stage in two edits:
 
@@ -15,16 +15,26 @@ A stage ticket adds a stage in two edits:
 2. Add its row to STAGES below, in stage order: the subcommand, the module in this package, and
    the one line `doxo --help` shows for it.
 
-No stage module is imported unless its subcommand runs.
+A setup command -- one that is not a stage -- is added the same two edits, with its row in SETUP instead of
+STAGES: write `src/doxo/<command>.py` with `main(argv)`, and add the row. What makes it a setup command is
+that it has no place in the stage order: it sets a Review up, reports on one, or explains it. It is
+therefore not a row of the numbered stage lists of `README.md` and `docs/reference.md`, which the docs
+tests check against the stages alone; `doxo guide` is the first, and `init`, `keys`, `new-search`,
+`status` and `screen` will follow. Its arguments belong to its own parser: nothing here parses a setup
+command, and `setup_help` below only prints one line for it.
+
+No module is imported unless its subcommand runs.
 """
 import argparse
 import importlib
+import shutil
 import sys
+import textwrap
 
 from doxo import __version__
 
 # `doxo --help` prints this as the purpose of the command.
-PURPOSE = "Run a repeatable literature search of one Review: one subcommand per stage, in stage order."
+PURPOSE = "Run a repeatable literature search of one Review: the stages in stage order, and the setup commands around them."
 
 # Rows of (subcommand, module in this package, the line `doxo --help` shows for it), in stage
 # order: search, dedupe, snowball, expand, add, access, versions, inbox, bibliography, sync,
@@ -45,18 +55,64 @@ STAGES = (
     ("check", "check", "check that the committed search data of the Review agrees with itself"),
 )
 
+# Rows of the same shape as STAGES, for the subcommands that are not stages. `main` dispatches them exactly
+# as it dispatches a stage, and `setup_help` prints them under their own heading after the stages. A setup
+# ticket adds one row here and its module: see the docstring.
+SETUP = (
+    ("guide", "guide", "print the workflow of the installed version, for the researcher and their agent"),
+)
 
-def stage_module(name):
-    """The module of a stage, or None if doxo has no stage of that name."""
-    return next((module for stage, module, _ in STAGES if stage == name), None)
+# The line under that heading. Its first word is followed by one space, which is how a reader of `doxo
+# --help` tells the note apart from a listed command.
+SETUP_NOTE = "not stages: run them before and between the stages"
+
+
+def setup_help(width):
+    """The setup commands as lines of `doxo --help`, wrapped at `width` the way argparse wraps its own.
+
+    argparse allows one set of subcommands per parser, so a second heading cannot be a second
+    `add_subparsers` call, and a listed command that is not a stage cannot be a subparser. The stages keep
+    the section argparse prints from them, which is what the docs tests read and what gives a stage its usage
+    line; a setup command is dispatched by `main` by name and never parsed here, so its row is laid out by
+    hand: two spaces, the name, two spaces, and its line wrapped under itself.
+    """
+    names = max(len(name) for name, _, _ in SETUP)
+    start = 2 + names + 2
+    note = textwrap.wrap(SETUP_NOTE, max(width - 2, 20), initial_indent="  ", subsequent_indent="  ")
+    lines = ["setup commands:", *note, ""]
+    for name, _, summary in SETUP:
+        wrapped = textwrap.wrap(summary, max(width - start, 20))
+        lines.append(f"  {name:<{names}}  {wrapped[0]}")
+        lines += [" " * start + line for line in wrapped[1:]]
+    return lines
+
+
+class Help(argparse.ArgumentParser):
+    """The top-level parser, whose help carries a second command heading argparse will not make itself.
+
+    Overriding the parser's help rather than the formatter's is deliberate: `--version` formats its line with
+    the same formatter, so a formatter that appended a section would append it to the version too.
+    """
+
+    def format_help(self):
+        columns = shutil.get_terminal_size().columns - 2  # the usable width argparse itself writes at
+        return super().format_help().rstrip("\n") + "\n\n" + "\n".join(setup_help(columns)) + "\n"
+
+
+def command_module(name):
+    """The module of a subcommand, stage or setup, or None if doxo has no command of that name."""
+    return next((module for command, module, _ in (*STAGES, *SETUP) if command == name), None)
 
 
 def build_parser():
-    """The command's parser: its purpose, --version, and the stages in order."""
-    parser = argparse.ArgumentParser(prog="doxo", description=PURPOSE)
+    """The command's parser: its purpose, --version, the stages in order, and the setup commands."""
+    parser = Help(prog="doxo", description=PURPOSE)
     parser.add_argument("--version", action="version", version=f"doxo {__version__}",
                         help="print the installed version and exit")
-    stages = parser.add_subparsers(dest="stage", title="stages", metavar="<stage>", required=True)
+    # The stages keep a plain parser, so their help and their usage lines stay argparse's own: a subclass
+    # here would otherwise be copied into every one of them by add_subparsers.
+    stages = parser.add_subparsers(dest="stage", title="stages", metavar="<stage>", required=True,
+                                   parser_class=argparse.ArgumentParser)
     for name, _, summary in STAGES:  # a subparser holds no arguments: the stage parses its own
         stages.add_parser(name, help=summary, description=summary)
     return parser
@@ -67,9 +123,9 @@ def main(argv=None):
     words = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     if words and not words[0].startswith("-"):
-        module = stage_module(words[0])
+        module = command_module(words[0])
         if module is None:
-            parser.error(f"no stage {words[0]}: run doxo --help for the stages")
+            parser.error(f"no command {words[0]}: run doxo --help for the stages and setup commands")
         importlib.import_module(f"doxo.{module}").main(words[1:])
         return
     parser.parse_args(words)  # --help and --version answer themselves; a bare doxo names a stage
