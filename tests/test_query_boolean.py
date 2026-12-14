@@ -127,7 +127,11 @@ class AMalformedQuerySendsNoRequest(unittest.TestCase):
 
     def stop(self, line):
         """Run the Search on that one `query` line, and return what it stopped with."""
-        (self.dir / "search.toml").write_text(definition(line))
+        return self.stops_at(definition(line))
+
+    def stops_at(self, text):
+        """Run the Search on that search.toml, and return what it stopped with."""
+        (self.dir / "search.toml").write_text(text)
         for name in ("records.jsonl", "hits.tsv"):
             (self.dir / name).write_text("an earlier run's line\n")
         asked = []
@@ -178,6 +182,14 @@ class AMalformedQuerySendsNoRequest(unittest.TestCase):
         """The tree is as deep as the brackets nest, and the read is recursive: past the interpreter's
         limit doxo says so rather than ending in a traceback."""
         self.assertIn("nested deeper than doxo can read", self.stop("(" * 2000 + "a" + ")" * 2000))
+
+    def test_a_written_out_form_beside_the_line_does_not_rescue_a_line_doxo_cannot_read(self):
+        """An old key beside the line sends its own Sources the written string instead of the
+        translation, but the line is still read first: a malformed one costs no request either way."""
+        printed = self.stops_at(HEAD + "\n[queries.Q1_boolean]\nquery = 'a AND'\n"
+                                       "boolean = 'a OR b'\nplain = 'a b'\narxiv = 'all:a OR all:b'\n")
+
+        self.assertIn('"AND" at character 3 is not followed by a word, a phrase or a bracket', printed)
 
 
 if __name__ == "__main__":
