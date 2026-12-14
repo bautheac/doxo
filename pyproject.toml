@@ -1,6 +1,6 @@
 [project]
 name = "doxo"
-version = "0.3.0"
+version = "0.4.0"
 description = "A repeatable, auditable literature search for one research question: one command, its stages in stage order, and its setup commands."
 requires-python = ">=3.11"
 license = "MIT"
