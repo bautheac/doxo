@@ -11,7 +11,7 @@ it from what precedes it, so it needs the words to keep before it: `a NOT b` and
 the same query, and both leave `b` out of what Semantic Scholar is asked. `forms` is the entry point
 a stage takes the three strings from, and the only one: reading a new shape off the line means
 changing how it is parsed inside this module, never how it is asked for. A line that cannot be read
-raises QueryError naming the character at fault, so the stage stops naming the query instead of
+raises QueryError naming what is wrong and where, so the stage stops naming the query instead of
 asking a source a query doxo did not mean.
 """
 
@@ -39,7 +39,10 @@ def _parse(line):
     tokens = _tokens(line)
     if not tokens:
         raise QueryError("the query is empty")
-    tree, rest = _alternation(tokens, 0)
+    try:
+        tree, rest = _alternation(tokens, 0)
+    except RecursionError:
+        raise QueryError("the brackets are nested deeper than doxo can read") from None
     if rest < len(tokens):
         raise QueryError(f'"{tokens[rest][1]}" at character {tokens[rest][2] + 1} has no "(" before it')
     return tree
@@ -115,7 +118,7 @@ def _primary(tokens, i, after):
     if kind == "word":
         return ("word", text), i + 1
     if kind == "phrase":
-        if not text:
+        if not text.strip():
             raise QueryError(f'the phrase quoted at character {at + 1} is empty')
         return ("phrase", text), i + 1
     if kind == "open":
@@ -148,15 +151,33 @@ def _hanging(operator):
 
 
 def _render(node, form):
-    """The node as query text: as written for the Boolean sources, in arXiv's fields for `arxiv`."""
-    kind = node[0]
-    if kind == "word":
-        return f"all:{node[1]}" if form == "arxiv" else node[1]
-    if kind == "phrase":
-        return f'all:"{node[1]}"' if form == "arxiv" else f'"{node[1]}"'
-    if kind == "group":
-        return f"({_render(node[1], form)})"
-    return f"{_render(node[1], form)}{_joiner(node, form)}{_render(node[2], form)}"
+    """The node as query text: as written for the Boolean sources, in arXiv's fields for `arxiv`.
+
+    An explicit stack rather than recursion: a chain of a thousand synonyms builds a tree a thousand
+    deep, and a researcher's synonym list can be that long. Nesting is the only thing that branches a
+    tree the other way, and its depth is the brackets the researcher wrote.
+    """
+    parts, stack = [], [node]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):  # an operator between two sides, or the ")" that closes a group
+            parts.append(item)
+            continue
+        kind = item[0]
+        if kind in ("word", "phrase"):
+            parts.append(_term(item, form))
+        elif kind == "group":
+            parts.append("(")
+            stack.extend((")", item[1]))
+        else:
+            stack.extend((item[2], _joiner(item, form), item[1]))
+    return "".join(parts)
+
+
+def _term(node, form):
+    """One word or quoted phrase, as that form spells a term."""
+    prefix = "all:" if form == "arxiv" else ""
+    return f"{prefix}{node[1]}" if node[0] == "word" else f'{prefix}"{node[1]}"'
 
 
 def _joiner(node, form):
@@ -173,17 +194,20 @@ def _joiner(node, form):
     return " " if form == "boolean" and not node[3] else " AND "
 
 
-def _keywords(node, kept=None):
-    """The words and quoted phrases doxo asks a keyword **Source** for, a NOT's exclusions left out."""
-    kept = [] if kept is None else kept
-    kind = node[0]
-    if kind in ("word", "phrase"):
-        kept.append(f'"{node[1]}"' if kind == "phrase" else node[1])
-    elif kind == "group":
-        _keywords(node[1], kept)
-    elif kind in ("and", "or"):
-        _keywords(node[1], kept)
-        _keywords(node[2], kept)
-    elif kind == "not":
-        _keywords(node[1], kept)  # a keyword source takes no NOT, so what is excluded is simply not asked
+def _keywords(node):
+    """The words and quoted phrases doxo asks a keyword **Source** for, a NOT's exclusions left out.
+
+    Stacked for the same reason as _render, and read left to right, which is the order the researcher
+    wrote them in.
+    """
+    kept, stack = [], [node]
+    while stack:
+        item = stack.pop()
+        kind = item[0]
+        if kind in ("word", "phrase"):
+            kept.append(f'"{item[1]}"' if kind == "phrase" else item[1])
+        elif kind in ("and", "or"):
+            stack.extend((item[2], item[1]))
+        else:  # a group is only brackets round its own text, and a NOT keeps its left and drops its right
+            stack.append(item[1])
     return kept

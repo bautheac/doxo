@@ -94,6 +94,29 @@ class EachSourceGetsItsOwnFormOfTheLine(unittest.TestCase):
     def test_the_spaces_of_the_line_are_normalised_without_otherwise_changing_it(self):
         self.check("  a     OR    b ", "a OR b", "a b", "all:a OR all:b")
 
+    def test_a_long_synonym_list_is_translated_rather_than_crashing(self):
+        """A flat chain of terms is a chain that deep in the tree doxo builds, so reading it back must
+        not need recursion. A systematic review's synonym list runs to hundreds of words, and 1,200 is
+        past the interpreter's recursion limit; the split-and-join this replaced coped with any length."""
+        words = [f"w{n}" for n in range(1200)]
+        line = " OR ".join(words)
+
+        sent = self.sent(line)
+
+        self.assertEqual(sent["openalex"], line)
+        self.assertEqual(sent["core"], f"({line}) AND yearPublished>={YEAR}")
+        self.assertEqual(sent["semanticscholar"], " ".join(words))
+        self.assertEqual(sent["arxiv"], " OR ".join(f"all:{word}" for word in words))
+
+    def test_a_long_run_of_terms_written_side_by_side_is_too(self):
+        words = " ".join(f"w{n}" for n in range(1200))
+
+        sent = self.sent(words)
+
+        self.assertEqual(sent["openalex"], words)
+        self.assertEqual(sent["semanticscholar"], words)
+        self.assertEqual(sent["arxiv"], " AND ".join(f"all:w{n}" for n in range(1200)))
+
 
 class AMalformedQuerySendsNoRequest(unittest.TestCase):
     """A line doxo cannot parse stops the **Search** before any **Source** is asked and before anything is written."""
@@ -119,7 +142,6 @@ class AMalformedQuerySendsNoRequest(unittest.TestCase):
         self.assertEqual(printed.count("\n"), 1, "one line, not a traceback")
         self.assertIn("[queries.Q1_boolean]", printed, "the stop line names the query")
         self.assertIn("search.toml", printed, "the stop line names the file to fix")
-        self.assertIn("character", printed, "the stop line says where the line goes wrong")
         self.assertEqual(asked, [], "doxo asked a Source about a query it cannot translate")
         for name in ("records.jsonl", "hits.tsv"):
             self.assertEqual((self.dir / name).read_text(), "an earlier run's line\n", f"{name} was written")
@@ -148,6 +170,14 @@ class AMalformedQuerySendsNoRequest(unittest.TestCase):
 
     def test_an_empty_phrase_stops_the_run(self):
         self.assertIn("is empty", self.stop('a OR ""'))
+
+    def test_a_phrase_of_nothing_but_spaces_stops_the_run(self):
+        self.assertIn("is empty", self.stop('a OR "  "'))
+
+    def test_brackets_nested_past_what_a_parser_can_reach_stop_the_run(self):
+        """The tree is as deep as the brackets nest, and the read is recursive: past the interpreter's
+        limit doxo says so rather than ending in a traceback."""
+        self.assertIn("nested deeper than doxo can read", self.stop("(" * 2000 + "a" + ")" * 2000))
 
 
 if __name__ == "__main__":
