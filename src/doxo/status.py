@@ -17,12 +17,14 @@ in `standing` below -- a step is offered only when the files it opens are there,
 the stage will read rather than by what one file holds. Each command step is held as the words of that command and
 printed with `shlex.join`, so the line is one a researcher can paste back with a space anywhere in the path.
 
-`Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) will serialise: `todo` names the
+`Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) serialises: `todo` names the
 step `next` recommends -- a stage, or one of the two steps a person does by hand -- so a reader that needs the step
 rather than its sentence does not derive it a second time, and `argv` is that step's command as a list, which is
 what an agent should be given: no shell, no quoting, no way to split a path in the wrong place. `missing_keys` is
 the same step's answer to what it still waits on (bautheac/doxo#176), so a key is set before a run stops for it
-rather than after.
+rather than after. The text report prints nothing for both of its answers -- no command, and a command that needs
+no key -- so `--json` is where `None` and `()` stay apart: `null` for a step with no command, `[]` for a command
+that stops for nothing.
 """
 import argparse
 import ast
