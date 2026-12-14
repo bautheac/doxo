@@ -19,6 +19,25 @@ NAME = test_search.NAME
 ONE = test_search.ONE
 TWO = ONE + '\n[queries.Q2_beta]\nquery = "beta"\n'
 
+# A query family is a TOML table key, and a quoted key may hold a space. `hits.tsv` separates its columns
+# with tabs, so a name like this one survives the file and has to survive the reader of it too.
+SPACED = '''tag = "lit-search-golden"
+log = "docs/research/search-log-golden.md"
+from_year = 2018
+semantic_scholar_seeds = []
+
+[queries."Q1 alpha"]
+boolean = '"alpha"'
+plain = "alpha"
+arxiv = 'ti:alpha'
+'''
+SPACED_PAIR = SPACED + '''
+[queries."Q1 beta"]
+boolean = '"beta"'
+plain = "beta"
+arxiv = 'ti:beta'
+'''
+
 
 def review_with(case, definition=ONE, **fields):
     """A throwaway **Review** whose one Search is defined by `definition`, its doxo.toml by `fields`."""
@@ -242,6 +261,30 @@ class CheckerReportsTheSkip(unittest.TestCase):
                           "no openalex_api_key environment variable is set",
                           f"coverage: {NAME} skipped core for Q1_alpha, Q2_beta: "
                           "no core_api_key environment variable is set"])
+
+    def test_a_query_family_whose_name_holds_a_space_is_still_reported(self):
+        """`hits.tsv` splits on tabs, and a quoted TOML key may hold a space: the row is not whitespace."""
+        review = review_with(self, definition=SPACED)
+        with unset("openalex_api_key"):
+            run_doxo(["search", NAME], review.root, empty_answers([]))
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertIn(f"coverage: {NAME} skipped openalex for Q1 alpha: no openalex_api_key", printed)
+
+    def test_two_families_sharing_their_first_word_are_both_named(self):
+        """`Q1 alpha` and `Q1 beta` are two rows; read as whitespace they would be one family, `Q1`."""
+        review = review_with(self, definition=SPACED_PAIR)
+        with unset("openalex_api_key"):
+            run_doxo(["search", NAME], review.root, empty_answers([]))
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual([line for line in printed.splitlines() if line.startswith("coverage:")],
+                         [f"coverage: {NAME} skipped openalex for Q1 alpha, Q1 beta: "
+                          "no openalex_api_key environment variable is set"])
 
     def test_a_rerun_that_answered_settles_the_coverage_line(self):
         """The skip row stays in the file as history, but the pair's last row is what the Search covers."""

@@ -181,6 +181,17 @@ def screened_ids(search):
                 yield "title_pass.txt", wid(token)
 
 
+def tab_rows(path):
+    """The rows of a tab-separated file, cut on the tab and on nothing else.
+
+    Not `lines`, which cuts on arbitrary whitespace and is right for the screening and seed files that are
+    written that way: a query family is a TOML table key, and a quoted key may hold a space, so whitespace
+    would turn `Q1 alpha` into two columns and read the next one as the family.
+    """
+    with open(path, encoding="utf-8") as f:
+        return [row.rstrip("\n").split("\t") for row in f if row.strip()]
+
+
 def skipped_sources(search):
     """The Sources this Search answered nothing for, as (source, variable, [query families]).
 
@@ -191,7 +202,7 @@ def skipped_sources(search):
     """
     path = f"{search}/hits.tsv"
     last = {}  # (source, query family) -> the http cell of its latest row, which is today's answer
-    for fields in lines(path) if os.path.exists(path) else []:
+    for fields in tab_rows(path) if os.path.exists(path) else []:
         if len(fields) > 2:
             last[(fields[0], fields[1])] = fields[2]
     by_source = {}  # (source, variable) -> the query families still left skipped under it
