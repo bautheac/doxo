@@ -12,7 +12,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Literature search
 
-Before running or changing a stage, read `README.md`: it lists the stages in order, and which ones overwrite committed data. The files under `scripts/` are this repository's own tooling, not stages.
+Before running or changing a stage, read `docs/reference.md`: it lists the stages in order, and its Data traps section says which ones overwrite committed data. `README.md` is the user-facing summary. The files under `scripts/` are this repository's own tooling, not stages; `docs/development.md` describes them.
 
 ## Pull requests
 

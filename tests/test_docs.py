@@ -37,6 +37,7 @@ from fake_network import ENV, offline, run_doxo
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OWN = pathlib.Path(__file__).resolve()
 README = ROOT / "README.md"
+REFERENCE = ROOT / "docs" / "reference.md"
 PACKAGE = ROOT / "src" / "doxo"
 # The documents a reviewer and a researcher read, in the order they meet them. Every markdown file at the
 # root belongs here: a document no guard reads goes stale behind its own heading, which is how
@@ -165,10 +166,10 @@ def help_usage(stage):
     return " ".join(word for word in usage[3:] if word != "[-h]")
 
 
-def readme_stage_rows():
-    """The README's stage list, in the order it lists them."""
+def readme_stage_rows(path=README):
+    """A document's stage list, in the order it lists them."""
     rows = []
-    for line in README.read_text().splitlines():
+    for line in path.read_text().splitlines():
         match = STAGE_ROW.match(line)
         if match:
             rows.append((match.group(1), " ".join(match.group(2).split()), line))
@@ -207,34 +208,38 @@ def heading_slugs(text):
 
 
 class ReadmeListsTheStages(unittest.TestCase):
-    """The README's stage list is the command's stage list, in order, one line each."""
+    """The stage lists of the README and the reference are the command's stage list, in order, one line each."""
 
     def test_the_readme_lists_every_subcommand_in_stage_order(self):
-        listed = [stage for stage, _, _ in readme_stage_rows()]
-
-        self.assertEqual(listed, help_stages(), "the README's stages are not the ones doxo --help lists")
+        for path in (README, REFERENCE):
+            with self.subTest(document=path.name):
+                listed = [stage for stage, _, _ in readme_stage_rows(path)]
+                self.assertEqual(listed, help_stages(), f"{path.name}'s stages are not the ones doxo --help lists")
 
     def test_the_readme_shows_each_stage_the_arguments_it_takes(self):
-        for stage, arguments, _ in readme_stage_rows():
-            with self.subTest(stage=stage):
-                self.assertEqual(arguments, help_usage(stage), f"the README's arguments for {stage} are wrong")
+        for path in (README, REFERENCE):
+            for stage, arguments, _ in readme_stage_rows(path):
+                with self.subTest(document=path.name, stage=stage):
+                    self.assertEqual(arguments, help_usage(stage), f"{path.name}'s arguments for {stage} are wrong")
 
     def test_the_readme_gives_each_stage_one_line(self):
-        rows = readme_stage_rows()
-        self.assertEqual(len(rows), len(help_stages()))
-        for stage, _, line in rows:
-            with self.subTest(stage=stage):
-                self.assertTrue(line.split("`**", 1)[-1].strip(), f"the README says nothing about {stage}")
+        for path in (README, REFERENCE):
+            rows = readme_stage_rows(path)
+            self.assertEqual(len(rows), len(help_stages()), path.name)
+            for stage, _, line in rows:
+                with self.subTest(document=path.name, stage=stage):
+                    self.assertTrue(line.split("`**", 1)[-1].strip(), f"{path.name} says nothing about {stage}")
 
 
 class ReadmeNamesTheVariablesEachStageNeeds(unittest.TestCase):
-    """The README's per-stage variables are exactly the ones that stage's own --help names."""
+    """The per-stage variables of the README and the reference are exactly the ones that stage's own --help names."""
 
     def test_each_stage_line_names_the_variables_its_help_names(self):
-        for stage, _, line in readme_stage_rows():
-            with self.subTest(stage=stage):
-                self.assertEqual(credential_names(line), credential_names(help_text([stage, "--help"])),
-                                 f"the README's variables for {stage} are not what doxo {stage} --help names")
+        for path in (README, REFERENCE):
+            for stage, _, line in readme_stage_rows(path):
+                with self.subTest(document=path.name, stage=stage):
+                    self.assertEqual(credential_names(line), credential_names(help_text([stage, "--help"])),
+                                     f"{path.name}'s variables for {stage} are not what doxo {stage} --help names")
 
 
 class InstallIsFromGitAtATag(unittest.TestCase):
@@ -273,7 +278,7 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
     def test_the_readme_and_protocol_name_no_stage_script(self):
         # The one old script name the README must keep is the note doxo sync finds its own uploads by:
         # it is written into the library, so the docs quote it as data rather than run it as a command.
-        for path in (README, ROOT / "docs" / "protocol.md"):
+        for path in (README, REFERENCE, ROOT / "docs" / "protocol.md"):
             text = path.read_text()
             self.assertNotIn("scripts/lit_", text, f"{path.name} runs a stage as a script")
             for match in STAGE_SCRIPT.finditer(text):
@@ -288,7 +293,7 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         long as the stages took turns landing, because no guard opened either file. `shared/` goes with
         them: it was the folder the shared modules came out of, and they are in the package now.
         """
-        for path in [doc for doc in DOCS if doc not in (README, ROOT / "docs" / "protocol.md")]:
+        for path in [doc for doc in DOCS if doc not in (README, REFERENCE, ROOT / "docs" / "protocol.md")]:
             text = path.read_text()
             document = path.relative_to(ROOT).as_posix()
             for match in STAGE_SCRIPT.finditer(text):
@@ -426,7 +431,7 @@ class SyncSparesOnlyWhatItSays(unittest.TestCase):
     """
 
     def test_every_claim_about_an_untouched_item_names_the_exclusion(self):
-        for path in [README, *sorted(PACKAGE.glob("*.py"))]:
+        for path in [README, REFERENCE, *sorted(PACKAGE.glob("*.py"))]:
             for clause in clauses(path.read_text()):
                 if not KEPT_ITEM.search(clause):
                     continue
@@ -451,21 +456,22 @@ class EveryRootDocumentIsRead(unittest.TestCase):
 
 
 class LinksResolve(unittest.TestCase):
-    """Every link a reader can follow out of the README and the protocol goes somewhere."""
+    """Every link a reader can follow out of the README, the reference, the development notes and the protocol goes somewhere."""
 
     def test_every_relative_link_points_at_a_file_that_is_there(self):
-        for path in (README, ROOT / "docs" / "protocol.md"):
+        for path in (README, REFERENCE, ROOT / "docs" / "development.md", ROOT / "docs" / "protocol.md"):
             text = path.read_text()
-            anchors = heading_slugs(text)
             for target in LINK.findall(text):
                 with self.subTest(link=target, path=path.name):
                     place, _, anchor = target.partition("#")
                     if place.startswith(("http://", "https://", "mailto:")):
                         continue
+                    linked = (path.parent / place).resolve() if place else path
                     if place:
-                        self.assertTrue((path.parent / place).resolve().exists(), f"{path.name} links {place!r}")
-                    if anchor:
-                        self.assertIn(anchor, anchors, f"{path.name} links an anchor it has no heading for")
+                        self.assertTrue(linked.exists(), f"{path.name} links {place!r}")
+                    if anchor and linked.is_file():
+                        self.assertIn(anchor, heading_slugs(linked.read_text()),
+                                      f"{path.name} links an anchor {linked.name} has no heading for")
                     self.assertTrue(place or anchor, f"{path.name} holds an empty link")
 
     def test_no_instruction_points_at_the_deleted_scripts_readme(self):
@@ -500,15 +506,15 @@ if __name__ == "__main__":
 
 
 class ReadmeStatesTheShortTitleThreshold(unittest.TestCase):
-    """The number that tells a long title from a short one is in the README, and both sites keep to it.
+    """The number that tells a long title from a short one is in the reference, and both sites keep to it.
 
     `doxo.kept_rows` and `doxo.check` each hold the number, since the checker shares no code with the
-    stages (ADR 0001). The README names it, so a reader of doxo alone knows what `doxo check` accepts.
+    stages (ADR 0001). docs/reference.md names it, so a reader of doxo alone knows what `doxo check` accepts.
     """
 
-    def test_the_readme_gives_the_threshold_the_code_uses(self):
+    def test_the_reference_gives_the_threshold_the_code_uses(self):
         from doxo import check, kept_rows
-        stated = int(re.search(r"(\d+) characters or fewer", README.read_text()).group(1))
+        stated = int(re.search(r"(\d+) characters or fewer", REFERENCE.read_text()).group(1))
         for length, long_enough in ((stated, False), (stated + 1, True)):
             title = "a" * length
             with self.subTest(length=length):

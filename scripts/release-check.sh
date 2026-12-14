@@ -2,7 +2,7 @@
 # Check that a release tag can be installed by a research project holding no credentials for this repository,
 # which is the situation a consumer's CI is in. Run it before pushing a tag; CI runs it on every tag push.
 # Usage: bash scripts/release-check.sh [tag, default $GITHUB_REF_NAME] [repository URL]
-# Kept out of check.sh on purpose: README.md defines that file as every offline check, and this one asks GitHub.
+# Kept out of check.sh on purpose: docs/development.md defines that file as every offline check, and this one asks GitHub.
 # Exits 1 when the tag cannot be pinned as published, 2 when the check could not decide.
 set -euo pipefail
 cd "$(dirname "$0")/.."
