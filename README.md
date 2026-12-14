@@ -7,7 +7,7 @@ You do the judging. doxo does the searching, matching, fetching and bookkeeping 
 ## How a search runs
 
 1. **Search.** doxo sends your queries to every source and merges the results, so each paper gets one row and a permanent ID such as `W0042`.
-2. **Screen.** You read titles and abstracts, and mark each paper `inc` (include), `exc` (exclude) or `unres` (unresolved) in a text file, with a reason code from your own criteria.
+2. **Screen.** You read titles and abstracts, and mark each paper `inc` (include), `exc` (exclude) or `unres` (unresolved) in a text file, with a reason code from your own criteria; an agent may draft the lines, but only you accept them into that file.
 3. **Snowball.** The papers you included become seeds. doxo follows their citations, both the papers they cite and the papers that cite them, and you screen what it finds.
 4. **Shortlist.** doxo collects every paper you marked `inc` or `unres` into the shortlist.
 5. **Full text.** doxo finds an open-access copy of each shortlisted paper. You download the rest yourself.
@@ -99,6 +99,10 @@ doxo dedupe search-2026-12-14
 # screen by hand: one line per paper in research/search-2026-12-14/screening_decisions.txt --
 #   ID, decision, reason code, such as "W0042 inc I1" (the codes are yours; doxo add stops on an
 #   inc line without one)
+# or an agent can draft the lines into research/search-2026-12-14/screening-agent.txt, never the
+#   file above. You read the draft and run doxo screen --accept search-2026-12-14: it appends
+#   only the works no screen has decided yet, so your call wins. An agent never accepts its own
+#   draft. Then doxo agreement --agent search-2026-12-14 reports how far it agreed with you.
 # seeds: the IDs you included, one per line, in research/search-2026-12-14/seeds-1.txt
 doxo snowball search-2026-12-14 1 research/search-2026-12-14/seeds-1.txt
 # screen the snowball results the same way
