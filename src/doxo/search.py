@@ -39,6 +39,14 @@ ASKS_WITH = ()  # it stops for no key: it gives up the one Source whose key is m
 SKIPS_WITHOUT = {"openalex": ("openalex_api_key", sources.openalex_has_key),
                  "core": ("core_api_key", sources.core_has_key)}
 
+# The Source doxo asks with a key only where one is set, with the same predicate: no Source is given up for
+# want of it, but its credential is still resolved here rather than inside `sources.semantic_scholar`. That
+# lookup is where a credentials file that is not readable is met, and `ask()` has opened `<search>/
+# records.jsonl` and `hits.tsv` in write mode by then -- so the run would lose the previous results and stop
+# under a line saying it wrote nothing (bautheac/doxo#158). Resolving it settles the file, not the Source: an
+# optional key that is simply unset asks that Source with nothing, as before.
+ASKS_WITH_KEY_WHERE_SET = {"semanticscholar": ("semantic_scholar_api_key", sources.semantic_scholar_has_key)}
+
 
 def keyless_sources(wanted):
     """The Sources out of `wanted` that have no key set, each with the variable that would hold it.
@@ -46,8 +54,12 @@ def keyless_sources(wanted):
     A Source doxo asks for free is absent from `SKIPS_WITHOUT`, so it is never missing one, and a Source
     added to it has to say where its key is read: `doxo.sources` is where a Source's key lives.
     """
-    return [(name, var) for name, (var, has_key) in SKIPS_WITHOUT.items()
-            if name in wanted and not has_key()]
+    keyless = [(name, var) for name, (var, has_key) in SKIPS_WITHOUT.items()
+               if name in wanted and not has_key()]
+    for name, (_, has_key) in ASKS_WITH_KEY_WHERE_SET.items():
+        if name in wanted:
+            has_key()  # the answer is not used: the resolution is what finds a file doxo cannot read
+    return keyless
 
 
 def inv_abstract(inv):
@@ -203,6 +215,7 @@ def main(argv):
                              "such as openalex:Q1_llm_analyst_report; the whole Search runs without it")
     args = parser.parse_args(argv)
     review = find()  # find() first: a bad format or name stops before any read
+    credentials.preflight()  # then the key file: `ask()` truncates this Search's own files, after this
     search = review.search(args.search)
     source = (args.source_query or "").split(":", 1)[0]
     if source and not review.uses(source):

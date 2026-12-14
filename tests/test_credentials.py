@@ -562,7 +562,8 @@ class ACredentialFileIsTheSecondPlace(unittest.TestCase):
         self.assertEqual(run.code, 1, run.printed)
         self.assertIn("openalex_api_key", run.printed)
         self.assertIn("environment", run.printed, "the line says the other place it could be set")
-        self.assertIn("doxo keys set openalex_api_key", run.printed, "the line does not name the fix")
+        self.assertIn("credentials.toml", run.printed, "the line does not name where the fix goes")
+        self.assertNotIn("doxo keys", run.printed, "the line names a command this tree does not ship")
         self.assertEqual(run.printed.count("\n"), 1, f"a stop is one line, not a traceback: {run.printed!r}")
         self.assertEqual(asked, [], "the stage asked a source on a credential the file left blank")
 
@@ -619,6 +620,70 @@ class ACredentialFileIsTheSecondPlace(unittest.TestCase):
                     self.assertEqual(asked, [], "a source was asked on a file doxo cannot read")
                     run = run_doxo(["snowball", SEARCH, "1", "seeds.txt"], self.review.root, refused([]))
                     self.assertEqual(run.printed.count("\n"), 1, f"one line, not a traceback: {run.printed!r}")
+
+    def test_an_optional_key_held_as_a_number_leaves_the_round_output_as_it_was(self):
+        """A name this stage never asks about is still checked, because the file is one thing it reads.
+
+        Only OpenAlex is declared by `snowball`, and Semantic Scholar's key arrives from the file -- as a
+        number, which is valid TOML and no credential. Parsing is not validating, so the type of every name
+        doxo reads is settled at the read, not when a lookup happens to reach for it: the round file this run
+        would rewrite, and the sources it would ask, must both be untouched (reviewer P1-2 on the PR).
+        """
+        asked = []
+        folder = self.review.search(SEARCH)
+        (folder / "snowball-01.jsonl").write_text('{"id": "S1-0001", "title": "An earlier round"}\n')
+        before = tree(self.review.root)
+
+        with unset("semantic_scholar_api_key"):
+            run = self.snowballed(f"semantic_scholar_api_key = {DIGITS}", asked=asked)
+
+        self.assertEqual(run.code, 1, run.printed)
+        self.assertIn("other than text", run.printed)
+        self.assertIn("credentials.toml", run.printed)
+        self.assertEqual((folder / "snowball-01.jsonl").read_text().splitlines(),
+                         ['{"id": "S1-0001", "title": "An earlier round"}'], "the round file was rewritten")
+        self.assertEqual(tree(self.review.root), before, "the run wrote before it stopped")
+        self.assertEqual(asked, [], "a source was asked on a file doxo cannot use")
+
+    def test_search_stops_on_the_file_before_it_opens_its_own_results(self):
+        """`doxo search` never calls `stop_if_missing` on the normal path, so it checks the file itself.
+
+        With OpenAlex and CORE set in the environment the run skips nothing, and the one credential that
+        would have read the file was Semantic Scholar's -- which `search` used to resolve only inside
+        `sources.semantic_scholar`, after `ask()` had opened `records.jsonl` and `hits.tsv` in write mode. So
+        the previous results were gone before the run said it had written nothing (reviewer P1-1, and P1-3:
+        the optional name was never resolved by the preflight at all).
+        """
+        asked = []
+        folder = self.review.search(SEARCH)
+        (folder / "records.jsonl").write_text("an earlier record\n")
+        (folder / "hits.tsv").write_text("an earlier row\n")
+        before = tree(self.review.root)
+
+        with credentials_home(f"semantic_scholar_api_key = {DIGITS}"):
+            with unset("semantic_scholar_api_key"):
+                run = run_doxo(["search", SEARCH], self.review.root, refused(asked))
+
+        self.assertEqual(run.code, 1, run.printed)
+        self.assertIn("credentials.toml", run.printed)
+        self.assertEqual((folder / "records.jsonl").read_text(), "an earlier record\n", "results were truncated")
+        self.assertEqual((folder / "hits.tsv").read_text(), "an earlier row\n", "the log was truncated")
+        self.assertEqual(tree(self.review.root), before, "the run wrote before it stopped")
+        self.assertEqual(asked, [], "a source was asked on a file doxo cannot use")
+
+    def test_a_file_that_is_not_utf8_stops_the_run_in_one_line(self):
+        """Bytes that are not text at all answer with the promised line, not with a UnicodeDecodeError."""
+        asked = []
+        with credentials_home() as file:
+            file.write_bytes(b'openalex_api_key = "\xff\xfe not utf-8"\n')
+            with unset("openalex_api_key", "core_api_key"):
+                run = run_doxo(["snowball", SEARCH, "1", "seeds.txt"], self.review.root, refused(asked))
+
+        self.assertEqual(run.code, 1, run.printed)
+        self.assertEqual(run.printed.count("\n"), 1, f"one line, not a traceback: {run.printed!r}")
+        self.assertNotIn("Traceback", run.printed)
+        self.assertIn("credentials.toml", run.printed)
+        self.assertEqual(asked, [])
 
     def test_xdg_points_at_the_file_and_home_is_neither_read_nor_written(self):
         """The file doxo reads is the one XDG_CONFIG_HOME names, not the one sitting in the home folder.

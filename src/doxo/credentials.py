@@ -111,6 +111,22 @@ def file_values():
     it, and that part may be a key.
     """
     path = credentials_file()
+    return checked(path, _parsed(path))
+
+
+def preflight():
+    """Read and check the credentials file now, before a caller opens anything of its own.
+
+    A stage that stops for no key -- `doxo search`, which gives up the one Source whose key is missing rather
+    than the run (bautheac/doxo#162) -- never reaches `stop_if_missing`, so it would otherwise meet a file it
+    cannot read only when an optional key comes up: after its own output was opened in write mode, under a
+    line claiming the run wrote nothing. `stop_if_missing` calls this too, so the promise holds everywhere.
+    """
+    file_values()
+
+
+def _parsed(path):
+    """What the file holds, or the one line that says it cannot be used: never bytes, and never a value."""
     try:
         with path.open("rb") as opened:
             return tomllib.load(opened)
@@ -119,8 +135,23 @@ def file_values():
     except OSError as failure:
         sys.exit(f"doxo cannot read the credentials file {path}: "
                  f"{failure.strerror or 'it is not readable'}, {READ_TAIL}")
-    except tomllib.TOMLDecodeError as failure:
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as failure:
         sys.exit(f"the credentials file {path} is not TOML doxo can read ({_spot(failure)}), {READ_TAIL}")
+
+
+def checked(path, held):
+    """Refuse a known credential held as anything but text, whether or not this run asks for that name.
+
+    Parsing is not validating: a file with `serpapi_key = 4711` is valid TOML, and the type is only a problem
+    for the names doxo reads, so those are settled here, once, for the whole file. A name doxo has never heard
+    of is left alone -- it is the researcher's own line, and nothing sends it anywhere.
+    """
+    for name in CREDENTIAL_NAMES:
+        value = held.get(name)
+        if value is not None and not isinstance(value, str):
+            sys.exit(f"the credentials file {path} holds {name} as something other than text, {READ_TAIL}: "
+                     f'write it as `name = "value"`')
+    return held
 
 
 def _spot(failure):
@@ -132,16 +163,9 @@ def _spot(failure):
 def written(name):
     """What the credentials file holds for `name`, as written, or None where it holds no such name.
 
-    A name held as anything but text stops the run: doxo would send `123` where a key belongs, and a key is
-    text. A name doxo never asks about is left alone, so a line of the researcher's own is no error.
+    `file_values` has already refused a known name held as anything but text, so what comes back is text.
     """
-    held = file_values().get(name)
-    if held is None:
-        return None
-    if not isinstance(held, str):
-        sys.exit(f"the credentials file {credentials_file()} holds {name} as something other than text, "
-                 f'{READ_TAIL}: write it as `name = "value"`')
-    return held
+    return file_values().get(name)
 
 
 def credential(name):
@@ -184,8 +208,9 @@ def states():
 def stop_if_missing(*names):
     """Exit with one line naming every credential in `names` that nothing sets.
 
-    Returns nothing when all of them are set. The names go out, never the values, and the line names the fix
-    in either place a credential comes from: the command that writes the file, or the variable.
+    Returns nothing when all of them are set. The names go out, never the values, and the line names the two
+    places the fix lives -- the file, and the variable (bautheac/doxo#162): it does not name a command, because
+    the command that sets a credential is #159's to land and its value form is not this tree's to promise.
 
     The file is opened here even where every name given is set in the environment, because a file doxo cannot
     read is worth stopping for before a stage opens its output: `sources.py` asks an optional key, Semantic
@@ -196,8 +221,9 @@ def stop_if_missing(*names):
     if missing:
         listed = " and ".join(missing)
         one = len(missing) == 1
-        fix = f"`doxo keys set {missing[0]}`" if one else "`doxo keys set <name>`"
-        sys.exit(f"no {listed} set: run {fix}, or set {'it' if one else 'them'} in the environment")
+        sys.exit(f"no {listed} set: write {'it' if one else 'them'} into {credentials_file()} as "
+                 f'`name = "value"`, or set {"it" if one else "them"} in the environment, '
+                 "so nothing was written")
 
 
 def store(name, value):

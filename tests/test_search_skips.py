@@ -11,7 +11,8 @@ the bytes of `hits.tsv` and `records.jsonl`.
 import unittest
 
 import test_search
-from fake_network import ENV, offline, run_doxo, throwaway_review, work, write
+from fake_network import (ENV, NO_CREDENTIALS_FILE, offline, run_doxo, throwaway_review, work,
+                          write)
 from test_credentials import refused, tree, unset
 from test_sources_off import empty_answers, sources_asked
 
@@ -150,8 +151,8 @@ class NothingLeftToAsk(unittest.TestCase):
         # The words are #158's: a credential can now come from a file as well, so the line that says what to
         # set names both places. The stop, the code, the untouched files and the skipped asks are #162's claim.
         self.assertEqual(printed.splitlines(), [
-            "no openalex_api_key and core_api_key set: run `doxo keys set <name>`, or set them in the "
-            "environment"])
+            f'no openalex_api_key and core_api_key set: write them into {NO_CREDENTIALS_FILE} as '
+            '`name = "value"`, or set them in the environment, so nothing was written'])
         self.assertEqual(asked, [], "a Source with no key was asked anyway")
         self.assertEqual(tree(review.root), before, "a run with nothing to ask wrote into the Review")
 
@@ -170,7 +171,8 @@ class NothingLeftToAsk(unittest.TestCase):
         self.assertEqual(code, 1, printed)
         self.assertIn("openalex_api_key", printed)
         self.assertEqual(printed.splitlines(), [
-            "no openalex_api_key set: run `doxo keys set openalex_api_key`, or set it in the environment"])
+            f'no openalex_api_key set: write it into {NO_CREDENTIALS_FILE} as `name = "value"`, or set it '
+            'in the environment, so nothing was written'])
         self.assertEqual(asked, [], "the rerun asked a Source with no key")
         self.assertEqual(tree(review.root), before, "a refused rerun rewrote the Search's files")
 
