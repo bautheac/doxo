@@ -31,8 +31,10 @@ def queries(search, definition):
     """Each query family's three strings, under `boolean`, `plain` and `arxiv`, from [queries].
 
     A block holds either one `query` line, which doxo translates for every source, or the three
-    strings to send as written. A block holding neither stops the run naming itself, and every
-    block is settled before the caller opens a file or asks a source anything.
+    strings to send as written. Beside a `query` line, any of the three keys is sent as written in
+    place of the translation, to the sources of that form alone; the other sources keep theirs. A
+    block holding neither stops the run naming itself, and every block is settled before the caller
+    opens a file or asks a source anything.
     """
     path = os.path.join(search, "search.toml")
     strings = {}
@@ -44,9 +46,10 @@ def queries(search, definition):
             strings[qid] = {form: block[form] for form in query_translation.FORMS}
             continue
         try:
-            strings[qid] = query_translation.forms(block["query"])
+            translated = query_translation.forms(block["query"])
         except query_translation.QueryError as e:
             sys.exit(f"{path}: [queries.{qid}]: {e}")
+        strings[qid] = {form: block.get(form, translated[form]) for form in query_translation.FORMS}
     return strings
 
 
