@@ -65,6 +65,7 @@ SETUP = (
     ("status", "status", "report where each Search of the Review stands: which stages wrote their output, what awaits screening, and the one step to run next"),
     ("keys", "keys", "report which credentials are set and where each is read from, and keep one you give on "
                      "standard input in your own credentials file"),
+    ("screen", "screen", "accept an agent's screening decisions into the Search's own screening file, for each work that file has no line on yet"),
 )
 
 # The line under that heading. Its first word is followed by one space, which is how a reader of `doxo
