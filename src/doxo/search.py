@@ -40,6 +40,7 @@ SKIPS_WITHOUT = {"openalex": ("openalex_api_key", sources.openalex_has_key),
                  "core": ("core_api_key", sources.core_has_key)}
 
 
+
 def keyless_sources(wanted):
     """The Sources out of `wanted` that have no key set, each with the variable that would hold it.
 
@@ -203,6 +204,7 @@ def main(argv):
                              "such as openalex:Q1_llm_analyst_report; the whole Search runs without it")
     args = parser.parse_args(argv)
     review = find()  # find() first: a bad format or name stops before any read
+    credentials.preflight()  # then the key file: `ask()` truncates this Search's own files, after this
     search = review.search(args.search)
     source = (args.source_query or "").split(":", 1)[0]
     if source and not review.uses(source):

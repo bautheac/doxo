@@ -92,7 +92,7 @@ arxiv = '(abs:"large language model" OR abs:LLM) AND abs:"equity research"'
 
 `boolean` goes to OpenAlex and CORE, `plain` to Semantic Scholar and Crossref, and `arxiv` to arXiv. [The Search definition](https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-search-definition) explains every key.
 
-**3. Set your keys** as environment variables. doxo reads keys only from the environment, and it never prints them:
+**3. Set your keys** as environment variables, or in `~/.config/doxo/credentials.toml`. doxo reads the environment first, and that file only for a name the environment does not hold. It never prints a key:
 
 ```
 export openalex_api_key=...

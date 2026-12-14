@@ -13,7 +13,8 @@ run_doxo(argv, cwd, serve) runs the `doxo` command in this process, from a folde
 choosing, and returns what it printed and its exit code. It installs the offline world with
 faked(serve). throwaway_review(case, ...) builds the throwaway Review those runs work on.
 assert_stopped(case, argv, cwd, path, serve, *named) is the assertion they share: a run that stopped
-left that file untouched, said why in one line, and printed no key.
+left that file untouched, said why in one line, and printed no key. credentials_home(*lines) holds a
+folder for the one credentials file doxo reads, so a run never reads or writes this machine's own.
 """
 import collections, contextlib, email.message, hashlib, importlib, io, json, os, pathlib, shutil, sys, tempfile, time, types
 import urllib.parse, urllib.request, urllib.response
@@ -26,6 +27,38 @@ ENV = {name: f"SECRET-{name}" for name in (
     "openalex_api_key", "semantic_scholar_api_key", "core_api_key", "serpapi_key",
     "crossref_mailto", "unpaywall_email", "altero_api_key", "altero_user_id")}
 ENV["altero_api_url"] = "https://library.example"
+
+# Where a faked run looks for a credentials file. doxo reads one through XDG_CONFIG_HOME (ADR 0007), so a run
+# must never reach the folder this machine really uses: an empty throwaway folder means "no file" for a plain
+# run, and a test that wants a file calls credentials_home below (bautheac/doxo#158).
+#
+# The name is kept out of ENV on purpose: every value in ENV is one a test asserts was never printed, and a
+# stop line about a credentials file is allowed -- and needs -- to name the file it could not read.
+NO_CREDENTIALS = tempfile.TemporaryDirectory(prefix="doxo-no-credentials-")
+CONFIG_HOME = [None]  # what the runs inside name as their config folder, or None for the throwaway one
+
+
+@contextlib.contextmanager
+def credentials_home(*lines, xdg=True):
+    """Hold a credentials file for the runs inside, and yield its path: `doxo/credentials.toml` in it.
+
+    `faked` points XDG_CONFIG_HOME at that folder for the block, so a test writes a key and reads it back
+    without touching this machine's own config. One `line` is one line of the file, written as given; with
+    none, the folder is there and the file is not. `xdg=False` sets the name empty instead, which is the unset
+    case: doxo then reads `~/.config/doxo/credentials.toml`, and the test stands in for HOME itself. The
+    folder is deleted on the way out.
+    """
+    home = pathlib.Path(tempfile.mkdtemp(prefix="doxo-credentials-"))
+    (home / "doxo").mkdir()
+    file = home / "doxo" / "credentials.toml"
+    if lines:
+        file.write_text("".join(f"{line}\n" for line in lines))
+    held, CONFIG_HOME[0] = CONFIG_HOME[0], (str(home) if xdg else "")
+    try:
+        yield file
+    finally:
+        CONFIG_HOME[0] = held
+        shutil.rmtree(home, ignore_errors=True)
 
 
 class Request:
@@ -164,8 +197,9 @@ def faked(serve, stderr=False):
 
     Every urllib request asks `serve` for an answer, `requests` cannot be imported, pypdf is the
     fake reader, `time.sleep` costs nothing, and the credential variables hold values a test can
-    assert are never printed. With `stderr`, error output joins the transcript, as it does on a
-    terminal. Each use starts afresh: patch.dict forgets the modules the run imported.
+    assert are never printed. XDG_CONFIG_HOME names an empty folder, so a run reads no credentials file
+    unless the test made one with credentials_home. With `stderr`, error output joins the transcript, as it
+    does on a terminal. Each use starts afresh: patch.dict forgets the modules the run imported.
     """
     def urllib_open(handler, req):
         answer = serve(Request(req.get_method(), req.full_url, headers=dict(req.header_items()), body=req.data))
@@ -184,7 +218,10 @@ def faked(serve, stderr=False):
         if stderr:
             stack.enter_context(contextlib.redirect_stderr(printed))
         stack.enter_context(mock.patch.dict(sys.modules, {"requests": None, "pypdf": pypdf}))
-        stack.enter_context(mock.patch.dict(os.environ, ENV))
+        # A run reads a credentials file through XDG_CONFIG_HOME, so the overlay always names a folder: the
+        # one credentials_home set up, or an empty throwaway one (bautheac/doxo#158).
+        overlay = dict(ENV, XDG_CONFIG_HOME=NO_CREDENTIALS.name if CONFIG_HOME[0] is None else CONFIG_HOME[0])
+        stack.enter_context(mock.patch.dict(os.environ, overlay))
         stack.enter_context(mock.patch.object(urllib.request.HTTPSHandler, "https_open", urllib_open))
         stack.enter_context(mock.patch.object(urllib.request.HTTPHandler, "http_open", urllib_open))
         stack.enter_context(mock.patch.object(time, "sleep"))
