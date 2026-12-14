@@ -153,7 +153,7 @@ where the tag and the search log get their names. What the Search asks for
 besides its queries is copied from the Review's latest Search, so a second one
 keeps your years, your seeds, your `[topic_rule]` and your `[agreement]`; a
 first one has nothing to copy and gets no `[topic_rule]` until you write one.
-A first Search's file, then, with one query and a topic rule added by hand:
+A first Search's file is this, with a topic rule added by hand:
 
 ```
 tag = "lit-search-2026-12-14"  # the tag on this Search's library items
@@ -161,8 +161,7 @@ log = "research/search-log-2026-12-14.md"  # named at the head of the bibliograp
 from_year = 2016               # the seed search asks for nothing published earlier
 semantic_scholar_seeds = []    # IDs of seed Works that OpenAlex lacks
 
-[topic_rule]                   # a snowball candidate's title and abstract
-                                # must match these, added by hand
+[topic_rule]                   # expressions a candidate's title and abstract match
 topic = 'equity research|analyst report'
 ai = 'language model|llm|machine learning'
 role = 'information discovery|interpretation'
