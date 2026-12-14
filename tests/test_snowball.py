@@ -286,22 +286,6 @@ class StopsAndWritesNothing(unittest.TestCase):
         for secret in ENV.values():
             self.assertNotIn(secret, printed)
 
-    def test_a_definition_with_no_topic_rule_stops_before_any_request(self):
-        review = round_one(self)
-        asked = []
-
-        def serve(request):
-            asked.append(request.url)
-            return Response({"results": [], "meta": {}})
-
-        (review.search(NAME) / "search.toml").write_text('tag = "t"\nfrom_year = 2018\nsemantic_scholar_seeds = []\n')
-
-        printed, code = snowball(review, NAME, "1", str(review.search(NAME) / "seeds-1.txt"), serve=serve)
-
-        self.assertEqual(code, 1, printed)
-        self.assertIn("lacks topic_rule", printed)
-        self.assertEqual(asked, [])
-
 
 class RefusesBeforeReading(unittest.TestCase):
     """A run that cannot name its Search, or its Review, reads no file and asks no source."""

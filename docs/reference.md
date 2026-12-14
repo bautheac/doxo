@@ -93,7 +93,7 @@ A PDF fetched from a source you did not choose is untrusted input. Read it with 
 | --- | --- | --- |
 | `[queries.<name>]` | One query family: `boolean`, `plain` and `arxiv` strings. `doxo expand` records the part of `<name>` before the first `_`, so give each family its own | `doxo search`, `doxo expand` (`plain`) |
 | `from_year` | The seed search asks for nothing published earlier | `doxo search` |
-| `[topic_rule]` | `topic`, `ai` and `role`: regular expressions, case ignored. A snowball candidate passes if its title and abstract match `topic`, and `ai` or `role` | `doxo snowball` |
+| `[topic_rule]` | Optional. With it, `topic`, `ai` and `role`: regular expressions, case ignored, and a snowball candidate passes if its title and abstract match `topic`, and `ai` or `role`. Without it every candidate is kept, and `snowball-<round>.jsonl` records `none` where a verdict would go | `doxo snowball` |
 | `semantic_scholar_seeds` | IDs of seed **Works** that OpenAlex lacks, or `[]` | `doxo expand` |
 | `tag` | Tag on each library item of a **Work** this **Search** has and does not exclude. Items of a **Work** no other **Search** has are tagged only when created, so a later change does not retag them | `doxo sync` |
 | `log` | Path of the search log, named at the head of the bibliography with those of the other **Searches**. Keep it beside the **Search** folders: the head's paths to each `included.jsonl` are built from the log's folder | `doxo bibliography` |
@@ -103,7 +103,7 @@ A **Search** is any folder in the `searches` folder whose name starts with `sear
 
 ## Starting a new Search
 
-1. Make a `search-<date>` folder in the `searches` folder and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year`, the queries and `[topic_rule]`, set `semantic_scholar_seeds = []`, and delete `[agreement]`.
+1. Make a `search-<date>` folder in the `searches` folder and copy an earlier `search.toml` into it. Set `tag`, `log`, `from_year` and the queries, set `semantic_scholar_seeds = []`, delete `[agreement]`, and add a `[topic_rule]` only if you want one.
 2. Run `doxo search` and `doxo dedupe`, then screen by hand into `screening_decisions.txt`.
 3. Write the included IDs to `seeds-1.txt` and run `doxo snowball`. Put any seed it prints as unresolved in OpenAlex into `semantic_scholar_seeds`.
 4. Run `doxo add` **before** `doxo expand`: `doxo expand` reads `included.jsonl`, which only `doxo add` creates.

@@ -26,9 +26,13 @@ def read(search, *needed):
 
 
 def topic_rule(search):
-    """The patterns of [topic_rule], compiled to ignore case: (topic, ai, role). Exits if one
-    is missing or is no regular expression."""
-    rule = read(search, "topic_rule")["topic_rule"]
+    """The patterns of [topic_rule], compiled to ignore case: (topic, ai, role). None when the
+    search has no [topic_rule] at all. Exits if the table is there but one is missing or is no
+    regular expression."""
+    definition = read(search)
+    if "topic_rule" not in definition:
+        return None
+    rule = definition["topic_rule"]
     path, names = os.path.join(search, "search.toml"), ("topic", "ai", "role")
     missing = [f"topic_rule.{k}" for k in names if k not in rule]
     if missing:
