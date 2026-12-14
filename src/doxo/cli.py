@@ -19,8 +19,8 @@ A setup command -- one that is not a stage -- is added the same two edits, with 
 STAGES: write `src/doxo/<command>.py` with `main(argv)`, and add the row. What makes it a setup command is
 that it has no place in the stage order: it sets a Review up, reports on one, or explains it. It is
 therefore not a row of the numbered stage lists of `README.md` and `docs/reference.md`, which the docs
-tests check against the stages alone; `doxo guide` is the first, and `init`, `keys`, `new-search`,
-`status` and `screen` will follow. Its arguments belong to its own parser: nothing here parses a setup
+tests check against the stages alone; `doxo guide` and `doxo keys` are the first two, and `init`,
+`new-search`, `status` and `screen` will follow. Its arguments belong to its own parser: nothing here parses a setup
 command, and `setup_help` below only prints one line for it.
 
 No module is imported unless its subcommand runs.
@@ -60,6 +60,7 @@ STAGES = (
 # ticket adds one row here and its module: see the docstring.
 SETUP = (
     ("guide", "guide", "print the workflow of the installed version, for the researcher and their agent"),
+    ("keys", "keys", "report which credentials doxo reads, and set one in your own file"),
 )
 
 # The line under that heading. Its first word is followed by one space, which is how a reader of `doxo
