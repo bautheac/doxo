@@ -35,9 +35,6 @@ ENV["altero_api_url"] = "https://library.example"
 # The name is kept out of ENV on purpose: every value in ENV is one a test asserts was never printed, and a
 # stop line about a credentials file is allowed -- and needs -- to name the file it could not read.
 NO_CREDENTIALS = tempfile.TemporaryDirectory(prefix="doxo-no-credentials-")
-# The file a plain `faked` run reads, by name: a stop line that says where a key goes says this path, so a
-# test that compares the whole line takes it from here rather than guessing at a temporary folder.
-NO_CREDENTIALS_FILE = pathlib.Path(NO_CREDENTIALS.name, "doxo", "credentials.toml")
 CONFIG_HOME = [None]  # what the runs inside name as their config folder, or None for the throwaway one
 
 

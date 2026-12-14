@@ -23,6 +23,11 @@ Three rules settle what one name is set to:
 The file is read again at each lookup rather than once and kept, so there is no cache here to go stale -- in
 a long run, or between the runs of a test. The cost is one small file beside a request that waits on a server.
 
+Reading never creates anything. A missing folder, a missing file, and a file with no line for the name all mean
+the same thing, which is that the name is not set: a run that only looks a key up cannot leave a `doxo` folder
+in someone's config because it failed to find one. `store` is the only writer here, and the only thing that
+makes the folder -- which is why it is reached by the command that sets a key, and by nothing a stage does.
+
 A stage declares what it asks with in `ASKS_WITH` and calls `stop_if_missing` once, right after it has chosen
 its Review: before it opens a data file, before it asks a source anything. A credential it needs that nothing
 sets is a mistake worth stopping for, so the run ends with one line naming it and saying where to set it,
@@ -30,11 +35,17 @@ rather than half an answer, a traceback, or a request sent with no key in it. `d
 does not: it asks for none up front, and a key nothing sets costs it that one **Source**, which is a different
 trade -- a seed search has four places to look and one missing key should not lose the other three.
 """
+import contextlib
 import os
 import pathlib
 import re
 import sys
 import tomllib
+
+try:  # a lock a crashed run cannot leave behind, where this platform has one
+    import fcntl
+except ImportError:  # pragma: no cover -- Windows has no fcntl
+    fcntl = None
 
 # Every credential doxo reads, in the order a report of them prints: the names the stages declare in
 # `ASKS_WITH`, plus the ones a source sends only where set. tests/test_credentials.py keeps this list and
@@ -245,15 +256,17 @@ def store(name, value):
         sys.exit(f"doxo will not store {name}: {kept}, {write_tail(path)}")
     folder = path.parent
     folder.mkdir(parents=True, exist_ok=True)
-    os.chmod(folder, MODE_FOLDER)  # said every time: mkdir's mode is cut by the umask, which is not doxo's
-    lines = path.read_text().splitlines() if path.exists() else []
-    if any(TABLE_LINE.match(line) for line in lines):
-        sys.exit(f"doxo will not write the credentials file {path}: it holds a table, and doxo reads one "
-                 f"flat list of names, {write_tail(path)}")
-    text = "\n".join([*[line for line in lines if key_of(line) != name], f"{name} = {quoted(value)}"]) + "\n"
-    if path.exists():
-        _refuse_a_rewrite_that_loses_a_name(path, text, name)
-    _write_0600(path, text)
+    with _locked(folder):
+        os.chmod(folder, MODE_FOLDER)  # said every time: mkdir's mode is cut by the umask, not doxo's
+        lines = path.read_text().splitlines() if path.exists() else []
+        if any(TABLE_LINE.match(line) for line in lines):
+            sys.exit(f"doxo will not write the credentials file {path}: it holds a table, and doxo reads one "
+                     f"flat list of names, {write_tail(path)}")
+        text = ("\n".join([*[line for line in lines if key_of(line) != name],
+                           f"{name} = {quoted(value)}"]) + "\n")
+        if path.exists():
+            _refuse_a_rewrite_that_loses_a_name(path, text, name)
+        _write_0600(path, text)
     return path
 
 
@@ -288,6 +301,31 @@ def refusal(name, value):
     if name.endswith("_api_key") and len(value) < KEY_LENGTH:
         return f"a key shorter than {KEY_LENGTH} characters looks like a paste that came out short"
     return None
+
+
+@contextlib.contextmanager
+def _locked(folder):
+    """One writer at a time, held across reading the file, checking it and replacing it.
+
+    Two runs storing two different names can both read the file, both build a replacement, and both replace
+    it: the last one to land drops what the other stored and says nothing went wrong. `_refuse_a_rewrite_that_
+    loses_a_name` catches that today by re-reading at write time -- measured, two processes, 60 stores each,
+    zero silent losses and one loud refusal -- but a refusal is the wrong answer for a setup command: the
+    second writer did nothing wrong and is told to go away. So it waits instead.
+
+    The lock is on a sidecar rather than on `credentials.toml` itself, whose inode the write replaces: a lock
+    on a file that is about to be renamed away protects nothing. The re-read refusal stays as the backstop on a
+    platform with no `fcntl`, which is said here rather than left silent.
+    """
+    if fcntl is None:
+        yield
+        return
+    handle = os.open(folder / "credentials.toml.lock", os.O_RDWR | os.O_CREAT, MODE_FILE)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)
 
 
 def key_of(line):

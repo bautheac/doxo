@@ -11,8 +11,7 @@ the bytes of `hits.tsv` and `records.jsonl`.
 import unittest
 
 import test_search
-from fake_network import (ENV, NO_CREDENTIALS_FILE, offline, run_doxo, throwaway_review, work,
-                          write)
+from fake_network import (ENV, credentials_home, offline, run_doxo, throwaway_review, work, write)
 from test_credentials import refused, tree, unset
 from test_sources_off import empty_answers, sources_asked
 
@@ -144,14 +143,15 @@ class NothingLeftToAsk(unittest.TestCase):
         before = tree(review.root)
         asked = []
 
-        with unset("openalex_api_key", "core_api_key"):
-            printed, code = run_doxo(["search", NAME], review.root, refused(asked))
+        with credentials_home() as keys_file:  # the path the stop line names is this run's own folder
+            with unset("openalex_api_key", "core_api_key"):
+                printed, code = run_doxo(["search", NAME], review.root, refused(asked))
 
         self.assertEqual(code, 1, printed)
         # The words are #158's: a credential can now come from a file as well, so the line that says what to
         # set names both places. The stop, the code, the untouched files and the skipped asks are #162's claim.
         self.assertEqual(printed.splitlines(), [
-            f'no openalex_api_key and core_api_key set: write them into {NO_CREDENTIALS_FILE} as '
+            f'no openalex_api_key and core_api_key set: write them into {keys_file} as '
             '`name = "value"`, or set them in the environment, so nothing was written'])
         self.assertEqual(asked, [], "a Source with no key was asked anyway")
         self.assertEqual(tree(review.root), before, "a run with nothing to ask wrote into the Review")
@@ -165,13 +165,14 @@ class NothingLeftToAsk(unittest.TestCase):
         before = tree(review.root)
         asked = []
 
-        with unset("openalex_api_key"):
-            printed, code = run_doxo(["search", NAME, "openalex:Q1_alpha"], review.root, refused(asked))
+        with credentials_home() as keys_file:
+            with unset("openalex_api_key"):
+                printed, code = run_doxo(["search", NAME, "openalex:Q1_alpha"], review.root, refused(asked))
 
         self.assertEqual(code, 1, printed)
         self.assertIn("openalex_api_key", printed)
         self.assertEqual(printed.splitlines(), [
-            f'no openalex_api_key set: write it into {NO_CREDENTIALS_FILE} as `name = "value"`, or set it '
+            f'no openalex_api_key set: write it into {keys_file} as `name = "value"`, or set it '
             'in the environment, so nothing was written'])
         self.assertEqual(asked, [], "the rerun asked a Source with no key")
         self.assertEqual(tree(review.root), before, "a refused rerun rewrote the Search's files")

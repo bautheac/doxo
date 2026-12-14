@@ -24,7 +24,7 @@ two it sends. Each stage names its variables in ASKS_WITH, read here out of the 
 it, and what it declares is checked against what its code actually reads: a preflight cannot quietly fall
 behind a new lookup.
 """
-import ast, contextlib, importlib, io, os, pathlib, re, tempfile, tomllib, unittest
+import ast, contextlib, fcntl, importlib, io, os, pathlib, re, tempfile, threading, time, tomllib, unittest
 from unittest import mock
 
 from fake_network import (ENV, Response, assert_stopped, credentials_home, faked, offline, run_doxo,
@@ -686,6 +686,36 @@ class ACredentialFileIsTheSecondPlace(unittest.TestCase):
         self.assertIn("credentials.toml", run.printed)
         self.assertEqual(asked, [])
 
+    def test_dedupe_meets_the_file_before_it_rewrites_works(self):
+        """`doxo dedupe` declares no credential, so nothing stopped for one -- and its only lookup is late.
+
+        Its last act is a notice about Semantic Scholar's key, which is the first moment the file used to be
+        read, by which point `works.jsonl` had been rewritten and the line still said nothing was written. So
+        the file is met at the top of the run, like every other stage's: the existing bytes stay, no source is
+        asked, and the line names the file and nothing in it.
+        """
+        asked = []
+        folder = self.review.search(SEARCH)
+        write(folder / "records.jsonl", [{"id": "R1", "title": "Title of W0001", "doi": "10.1/w0001",
+                                         "source": "openalex", "query": "Q1"}])
+        kept = '{"id": "W0001", "title": "An earlier works row"}\n'
+        (folder / "works.jsonl").write_text(kept)
+        before = tree(self.review.root)
+
+        with mock.patch.dict(ENV, {"planted-in-the-file": SECRET}):
+            with credentials_home(f"semantic_scholar_api_key = {SECRET}") as file:  # unquoted: not TOML
+                with unset("semantic_scholar_api_key"):
+                    run = run_doxo(["dedupe", SEARCH], self.review.root, refused(asked))
+
+        self.assertEqual(run.code, 1, run.printed)
+        self.assertEqual(run.printed.count("\n"), 1, f"one line, not a traceback: {run.printed!r}")
+        self.assertIn(file.name, run.printed)
+        self.assertIn("not written", run.printed)
+        self.assertNotIn(SECRET, run.printed, "the line printed what the file held")
+        self.assertEqual((folder / "works.jsonl").read_text(), kept, "works.jsonl was rewritten")
+        self.assertEqual(tree(self.review.root), before, "the run wrote before it stopped")
+        self.assertEqual(asked, [], "a source was asked on a file doxo cannot use")
+
     def test_xdg_points_at_the_file_and_home_is_neither_read_nor_written(self):
         """The file doxo reads is the one XDG_CONFIG_HOME names, not the one sitting in the home folder.
 
@@ -754,7 +784,10 @@ class StoringAndReportingACredential(unittest.TestCase):
                             except SystemExit as refused:
                                 stopped = str(refused.code) or said.getvalue()
             held = file.read_text() if file.exists() else None
-            names = sorted(other.name for other in file.parent.iterdir())
+            # The lock sidecar a write leaves beside the file is not a part of the write: what is checked is
+            # that no half-written file stayed behind, and that nothing a refusal was not supposed to make did.
+            names = sorted(other.name for other in file.parent.iterdir()
+                           if not other.name.endswith(".lock"))
             modes = ((oct(os.stat(file).st_mode & 0o777), oct(os.stat(file.parent).st_mode & 0o777))
                      if file.exists() else (None, None))
         return held, names, modes, stopped
@@ -880,6 +913,35 @@ class StoringAndReportingACredential(unittest.TestCase):
         self.assertEqual(names, ["credentials.toml"], "a part file was left behind")
         self.assertIn("credentials.toml", stopped)
         self.assertNotIn("sk-OLD-old-old", stopped, "the line about the failure printed a key")
+
+    def test_two_stores_of_different_names_both_survive(self):
+        """One writer at a time, so the second store reads the line the first one wrote.
+
+        Both read the same file, both build their own replacement, and both `os.replace` would succeed:
+        without a lock the last one to land silently drops the other's credential and says nothing about it.
+        The lock is held on a sidecar across the read, the check and the replace, so the second store waits
+        instead.
+        """
+        with credentials_home('core_api_key = "Kk-11111111"') as file:
+            with faked(offline):
+                credentials = self.module()
+                held = os.open(file.with_name("credentials.toml.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(held, fcntl.LOCK_EX)
+                started, finished = [], []
+                thread = threading.Thread(
+                    target=lambda: finished.append(credentials.store("altero_api_key", "Kk-22222222")))
+                started.append(thread)
+                thread.start()
+                time.sleep(0.3)
+                self.assertEqual(finished, [], "the second store wrote while the first one held the lock")
+                fcntl.flock(held, fcntl.LOCK_UN)
+                thread.join(10)
+                os.close(held)
+
+            self.assertEqual(finished and "written" or "", "written", "the second store never finished")
+            self.assertEqual(tomllib.loads(file.read_text()), {"core_api_key": "Kk-11111111",
+                                                              "altero_api_key": "Kk-22222222"},
+                             "the second store dropped a name the first one kept")
 
     def test_another_run_part_file_is_left_where_it_is(self):
         """A part file this run did not open is not this run's to delete.
