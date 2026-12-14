@@ -126,7 +126,7 @@ doxo check
 8. **`doxo inbox <search>`** files the PDFs you downloaded yourself under their paper IDs. Needs nothing.
 9. **`doxo bibliography`** writes one BibTeX file of every included paper. Needs `crossref_mailto`.
 10. **`doxo sync [--overwrite] [--dry-run]`** copies the **Shortlist** into your Zotero library. Needs `zotero_api_key` and `zotero_user_id`; `zotero_api_url` only to reach Altero or another server that speaks the Zotero API.
-11. **`doxo agreement <search>`** reports how far a second screener agrees with the first. Needs nothing.
+11. **`doxo agreement [--agent] <search>`** reports how far a second screener agrees with the first, or with `--agent` how far your agent **Screener** agrees with you. Needs nothing.
 12. **`doxo check`** checks that your committed data and bibliography agree, and prints a coverage line for each source a search skipped for want of its key. It exits 1 on a problem, so CI can run it. Needs nothing.
 
 ## Keep your data safe
