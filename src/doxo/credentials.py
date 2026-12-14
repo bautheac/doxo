@@ -40,12 +40,18 @@ import os
 import pathlib
 import re
 import sys
+import time
 import tomllib
 
-try:  # a lock a crashed run cannot leave behind, where this platform has one
+try:
     import fcntl
-except ImportError:  # pragma: no cover -- Windows has no fcntl
+except ImportError:  # pragma: no cover -- not every platform has it
     fcntl = None
+
+# How one process waits for another on this platform: a whole-file `flock`, a byte range through `os.locking`
+# (the name Windows answers with, where the interpreter has it), or neither -- which is settled once here so a
+# refusal is a fact about the machine and not a guess about its version.
+LOCK = "flock" if fcntl is not None else ("locking" if hasattr(os, "locking") else None)
 
 # Every credential doxo reads, in the order a report of them prints: the names the stages declare in
 # `ASKS_WITH`, plus the ones a source sends only where set. tests/test_credentials.py keeps this list and
@@ -102,10 +108,14 @@ def config_folder():
 
     The one place doxo looks for it, in the one module the environment scan of tests/test_credentials.py lets
     read the environment. `$XDG_CONFIG_HOME` unset, empty, or not a full path is no folder to use, and
-    `~/.config` stands in for it, as the XDG base directory rule puts it.
+    `~/.config` stands in for it, as the XDG base directory rule puts it. That is the whole platform question:
+    doxo keeps XDG semantics everywhere, Windows included, because `~/.config` is the default the spec chose and
+    a platform's own app-data folder would be a second location nobody picked.
     """
     named = os.environ.get(CONFIG_FOLDER_VAR, "")
-    base = pathlib.Path(named) if named.startswith("/") else pathlib.Path("~/.config").expanduser()
+    # `is_absolute`, not a leading slash: what counts as a full path is the platform's answer, and a check that
+    # knows only one of them would walk past a configured folder without saying so.
+    base = pathlib.Path(named) if pathlib.Path(named).is_absolute() else pathlib.Path("~/.config").expanduser()
     return base / "doxo"
 
 
@@ -314,18 +324,47 @@ def _locked(folder):
     second writer did nothing wrong and is told to go away. So it waits instead.
 
     The lock is on a sidecar rather than on `credentials.toml` itself, whose inode the write replaces: a lock
-    on a file that is about to be renamed away protects nothing. The re-read refusal stays as the backstop on a
-    platform with no `fcntl`, which is said here rather than left silent.
+    on a file that is about to be renamed away protects nothing. Where there is no `fcntl` there is no write
+    either: the re-read refusal below narrows the window between reading and replacing, and does not close it --
+    two processes can both pass it before either lands -- so a store that reported success on such a platform
+    would be promising an atomicity this module cannot enforce. The guard stays because it does catch a file
+    changed between the caller's read and its write; it is a narrowing, not a lock.
+
+    Which wait the platform offers is settled in `LOCK`: `flock` takes the whole file, `os.locking` takes a
+    byte range and is the name Windows answers with, and a platform with neither gets a refusal rather than a
+    half-measure -- the re-read check in `store` narrows the read-to-replace window and does not close it. The
+    byte-range branch has no test here: this box's CPython has no `os.locking` at all, and the repository has
+    no Windows runner, so it is written against the documented call and waits for a platform to prove it.
     """
-    if fcntl is None:
-        yield
-        return
     handle = os.open(folder / "credentials.toml.lock", os.O_RDWR | os.O_CREAT, MODE_FILE)
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        if LOCK == "flock":
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        elif LOCK == "locking":
+            _wait_for_bytes(handle)
+        else:
+            sys.exit(f"doxo cannot lock the credentials file {credentials_file()} on this platform, "
+                     f"{write_tail(credentials_file())}: set the credential in the environment instead")
         yield
     finally:
         os.close(handle)
+
+
+def _wait_for_bytes(handle, tries=200):
+    """Hold the first byte of the lock file, waiting for whoever holds it now.
+
+    `os.locking` has no wait-until-free mode that fails usefully -- `LK_LOCK` retries inside the interpreter for
+    minutes before raising -- so this asks for the byte without waiting and retries here for ten seconds, which
+    is one run finishing a write rather than a hung one, then says so in one line.
+    """
+    for _ in range(tries):
+        try:
+            os.locking(handle, os.LK_LOCKNB, 1)
+            return
+        except OSError:
+            time.sleep(0.05)
+    sys.exit(f"doxo is still waiting for another run to finish writing "
+             f"{credentials_file()}, {write_tail(credentials_file())}")
 
 
 def key_of(line):

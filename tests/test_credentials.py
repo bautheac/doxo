@@ -716,6 +716,20 @@ class ACredentialFileIsTheSecondPlace(unittest.TestCase):
         self.assertEqual(tree(self.review.root), before, "the run wrote before it stopped")
         self.assertEqual(asked, [], "a source was asked on a file doxo cannot use")
 
+    def test_a_relative_config_home_falls_back_to_home_rather_than_the_working_folder(self):
+        """Absoluteness is the platform's answer, so a relative `$XDG_CONFIG_HOME` is no folder to use.
+
+        A leading-slash test behaves the same here and differently elsewhere: on a system where
+        `C:\\research\\config` is a full path it would ignore the configured file and read the fallback,
+        silently. The fallback itself is what the next assertion pins.
+        """
+        with tempfile.TemporaryDirectory() as home:
+            home_config(home, 'openalex_api_key = "key-from-the-home-folder"')
+            run = self.snowballed(without=("openalex_api_key",), home=home, xdg=False,
+                                  holds={"XDG_CONFIG_HOME": "relative/config"})
+
+            self.assertEqual(run.code, 0, run.printed)
+
     def test_xdg_points_at_the_file_and_home_is_neither_read_nor_written(self):
         """The file doxo reads is the one XDG_CONFIG_HOME names, not the one sitting in the home folder.
 
@@ -914,6 +928,15 @@ class StoringAndReportingACredential(unittest.TestCase):
         self.assertIn("credentials.toml", stopped)
         self.assertNotIn("sk-OLD-old-old", stopped, "the line about the failure printed a key")
 
+    def test_the_platform_wait_the_store_uses_is_the_one_it_claims(self):
+        """`LOCK` is the whole answer to "can two writers wait for each other here", so say what it is.
+
+        The byte-range branch exists for the platforms that need it and cannot be run from this one: this box
+        has no `os.locking`, so only its own path is exercised, and the claim about the other stays in the
+        docstring rather than in a test that would pass without touching it.
+        """
+        self.assertEqual(self.module().LOCK, "flock", "this platform's wait changed, and store follows it")
+
     def test_two_stores_of_different_names_both_survive(self):
         """One writer at a time, so the second store reads the line the first one wrote.
 
@@ -942,6 +965,27 @@ class StoringAndReportingACredential(unittest.TestCase):
             self.assertEqual(tomllib.loads(file.read_text()), {"core_api_key": "Kk-11111111",
                                                               "altero_api_key": "Kk-22222222"},
                              "the second store dropped a name the first one kept")
+
+    def test_without_an_interprocess_lock_the_store_refuses_rather_than_risk_a_lost_key(self):
+        """No `fcntl`, no write. The re-read check narrows the read-to-replace window and does not close it.
+
+        Two writers can both pass that check before either replaces, and the last to land drops the other's
+        name while reporting success. So on a platform with no interprocess lock doxo declines to store a key
+        and points at the environment, instead of promising an atomicity the module cannot enforce there.
+        """
+        with credentials_home('core_api_key = "Kk-11111111"') as file:
+            before = file.read_bytes()
+            with faked(offline):
+                with mock.patch.object(self.module(), "LOCK", None):  # neither flock nor a byte-range lock
+                    with self.assertRaises(SystemExit) as refused:
+                        self.module().store("altero_api_key", "Kk-22222222")
+
+            stopped = str(refused.exception.code)
+            self.assertIn("cannot lock", stopped, stopped)
+            self.assertIn("credentials.toml", stopped)
+            self.assertIn("environment", stopped, "the line does not say where the key can go instead")
+            self.assertNotIn("Kk-11111111", stopped, "the refusal printed a key from the file")
+            self.assertEqual(file.read_bytes(), before, "an unlocked platform still wrote")
 
     def test_another_run_part_file_is_left_where_it_is(self):
         """A part file this run did not open is not this run's to delete.
