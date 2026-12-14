@@ -280,7 +280,7 @@ class OneSearch(unittest.TestCase):
         write(self.search / "included.jsonl", [
             {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "publisher"}])
         write(self.search / "expand.jsonl", [])
-        (self.search / "versions.tsv").write_text("W0001\tfound\n", encoding="utf-8")
+        hunted(self.search, "W0001")
         self.review.bibliography.write_text("@article{W0001,\n title = {One work}\n}\n", encoding="utf-8")
 
         printed = self.status()
@@ -297,7 +297,7 @@ class OneSearch(unittest.TestCase):
         write(self.search / "included.jsonl", [
             {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "none found"}])
         write(self.search / "expand.jsonl", [])
-        (self.search / "versions.tsv").write_text("W0001\ttoolarge\n", encoding="utf-8")
+        hunted(self.search, "W0001")
         self.review.bibliography.write_text("@article{W0001,\n title = {One work}\n}\n", encoding="utf-8")
         self.assertIn(NEXT + "doxo sync --dry-run", self.status())
 
@@ -451,7 +451,7 @@ class RecommendationsThatCanRun(unittest.TestCase):
              "arxiv": f"2401.0000{n}", "access_route": route}
             for n, wid in enumerate(("W0001", "W0002"), start=1)])
         if versions:
-            (self.search / "versions.tsv").write_text("W0001\tfound\n", encoding="utf-8")
+            hunted(self.search, "W0001", "W0002")
         if pdf:
             (self.search / "fulltext" / "inbox").mkdir(parents=True, exist_ok=True)
             (self.search / "fulltext" / "inbox" / pdf).write_bytes(PDF)
@@ -509,6 +509,24 @@ class RecommendationsThatCanRun(unittest.TestCase):
 
         self.assertIn(NEXT + "doxo bibliography", printed, "a Shortlist newer than the bibliography is not noticed")
         self.assertIn(f"{NAME}:", printed)
+
+    def test_a_work_shortlisted_after_the_hunt_is_owed_one(self):
+        """`versions.tsv` is read for the works it names, not just for being there.
+
+        `doxo versions` records each work as it attempts it, so a file from an earlier run says nothing about a
+        work screened in since -- nor about the works a run cut short never reached. Keying the step on the file's
+        presence sent the **Review** to the export with that copy never hunted, and the hunt is the step the docs
+        put before it (docs/reference.md, "Starting a new Search", step 6).
+        """
+        self.hand_round("none found", pdf=None)
+        (self.search / "screening_decisions.txt").write_text(
+            "W0001 inc I1\nW0002 inc I1\nW0003 inc I1\n", encoding="utf-8")
+        with open(self.search / "included.jsonl", "a", encoding="utf-8") as f:
+            f.write('{"id": "W0003", "status": "inc", "code": "I1", "title": "Three",'
+                    ' "doi": "10.1/w0003", "access_route": "none found"}\n')
+
+        self.assertIn(NEXT + f"doxo versions {NAME}", status(self, self.review),
+                      "a work on the Shortlist with no row in versions.tsv is not owed a hunt")
 
     def test_an_entry_the_reader_refuses_is_not_counted_as_a_waiting_copy(self):
         """A login page saved into the inbox stays there by design, and `doxo inbox` says so and moves on."""
@@ -655,6 +673,13 @@ def empty(request):
     if "arxiv" in request.url:
         return Response('<feed xmlns="http://www.w3.org/2005/Atom"></feed>')
     return Response({"results": [], "meta": {"count": 0}, "total": 0})
+
+
+def hunted(folder, *ids):
+    """A versions.tsv that has hunted those works, in the shape `doxo versions` writes: header, then one row each."""
+    header = "id\tresult\thost\tcandidates_tried\tscholar\turl"
+    (folder / "versions.tsv").write_text(
+        header + "".join(f"\n{wid}\tfound\tpublisher.example\t2\t\t" for wid in ids) + "\n", encoding="utf-8")
 
 
 def recommended(printed):

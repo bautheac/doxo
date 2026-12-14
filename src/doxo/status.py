@@ -213,7 +213,7 @@ def shortlist_rows(search):
 
 
 def needs_a_copy(search):
-    """(whether a **Work** still needs a copy, the line the selector stopped with, or an empty string).
+    """(the IDs of the **Works** still needing a copy, the line the selector stopped with, or an empty string).
 
     `shortlist.needing_copy` is the stages' own answer -- the works `doxo versions` hunts and `doxo inbox` files --
     so the next step cannot drift from what a run would do. It reads every **Shortlist** of the **Review** as one,
@@ -222,9 +222,26 @@ def needs_a_copy(search):
     read, and the clashing one is sent to `doxo check`, which is the command that names the IDs and the files.
     """
     try:
-        return bool(shortlist.needing_copy(search)), ""
+        return [row["id"] for row in shortlist.needing_copy(search)], ""
     except SystemExit as stopped:
-        return False, str(stopped.code)
+        return [], str(stopped.code)
+
+
+def unhunted(search, needing, ids):
+    """The **Works** needing a copy that `versions.tsv` holds no row for.
+
+    `doxo versions` records each work as it is attempted, so a file from an earlier run covers the works that run
+    hunted and nothing else: a **Work** screened in afterwards, or a run cut short part way through, leaves its
+    rows absent. Reading the rows rather than the file's presence is what keeps the step from going quiet on a
+    **Search** whose newest work nobody has hunted yet, and the names are matched through `doxo work_ids` because
+    a hunt records a work by whichever of its IDs the **Shortlist** row carried.
+    """
+    tried = set()
+    path = os.path.join(search, "versions.tsv")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            tried = {ids.first(line.split("\t", 1)[0]) for line in f.read().splitlines()[1:] if line.strip()}
+    return [wid for wid in needing if ids.first(wid) not in tried]
 
 
 def unfiled(search):
@@ -285,7 +302,8 @@ def standing(search, review):
     waiting = unfiled(search)
     snowballed = ran("snowball", search, review)
     short = shortlisted(search)
-    to_hunt, clashing = needs_a_copy(search) if short else (False, "")
+    to_hunt, clashing = needs_a_copy(search) if short else ([], "")
+    unhunted_ids = unhunted(search, to_hunt, ids)
     # `doxo bibliography` and `doxo sync` take the whole Review and read the Shortlist of each Search that has
     # one, so one **Search** with rows is enough for them to run; a Review none has screened into stops on the
     # file that was never written. `doxo check` reads either state, so it is the step left when they are not.
@@ -311,10 +329,10 @@ def standing(search, review):
         # One ID naming two different Works is the state the copy question stops on, and no step past it can be
         # read from the files: `doxo check` names the ID, the two Searches and the rows, and writes nothing.
         Step("clash", bool(clashing), ("doxo", "check")),
-        # `doxo versions` writes versions.tsv only for the works it hunts, so with nothing to hunt the stage prints
-        # `found 0 of 0` and leaves no file: the same no-op loop as a Work a later screen took back out, asked of
-        # the stage's own selector instead of the file.
-        Step("versions", to_hunt and not ran("versions", search, review), ("doxo", "versions", name), runs=short),
+        # `doxo versions` writes a row for every work it hunts, so the step is owed by the works needing a copy
+        # that no row names yet -- a work screened in after the run, or one a cut-short run never reached. The
+        # file's presence alone says nothing about either, and answering from it left a new work unhunted.
+        Step("versions", bool(unhunted_ids), ("doxo", "versions", name), runs=short),
         # A PDF of a Work whose copy is already held is left in the inbox by design -- `doxo inbox` matches only
         # the works still needing one -- so an inbox that is not empty is not a step owed unless there is still a
         # Work for it to file. Otherwise the run prints "no match, left in inbox", changes nothing, and the report
