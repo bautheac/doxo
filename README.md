@@ -100,6 +100,14 @@ export core_api_key=...
 export unpaywall_email=you@example.org
 ```
 
+Or keep one in that file without opening an editor, giving doxo the value on standard input so it never stands on a command line, in a shell history, or in an agent's transcript:
+
+```
+doxo keys set openalex_api_key
+```
+
+The run reads one line, replaces whatever that name already held, keeps every other name, and prints the name back rather than the value. A name doxo does not read is refused, with the list of the ones it does.
+
 Later stages need more variables. Each line in the stage list below says which.
 
 **4. Run the stages**, from the project root, screening by hand between them:
