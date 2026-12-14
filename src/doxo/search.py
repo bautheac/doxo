@@ -7,6 +7,9 @@ Usage:
 The queries and years come from the Search's own search.toml. The optional second argument
 "source:query" reruns one pair and appends its results.
 
+The Review's doxo.toml may name the Sources it searches. A Source it leaves out is never asked, key
+set or not, and naming one on the command line stops rather than silently doing nothing.
+
 Writes <search>/records.jsonl (one normalised record per hit) and <search>/hits.tsv
 (source, query, http, hits reported, records kept). A run with no source:query truncates both.
 Asks with the openalex_api_key and core_api_key variables, never prints a key, and stops before any
@@ -15,7 +18,7 @@ source:query rerun asks one source, so it needs that source's key alone, and arX
 A query that still fails after retries, on any page, has "failed:<status or error>"
 under http, and the run goes on. Its records, if any, are partial.
 """
-import argparse, json
+import argparse, json, sys
 
 from doxo import credentials, search_definition, search_name, sources
 from doxo.review import find
@@ -121,11 +124,12 @@ SOURCES = {"openalex": (openalex, "boolean"), "semanticscholar": (s2, "plain"), 
            "arxiv": (arxiv, "arxiv")}
 
 
-def ask(search, only, definition):
+def ask(search, only, definition, enabled):
     """Ask every source of every query family, and write the Search's records and hits files.
 
-    `only` is a "source:query" pair to rerun, or None for the whole Search. Without it both files
-    are opened for writing, so an earlier run's rows go; with it they are appended to, and the
+    `only` is a "source:query" pair to rerun, or None for the whole Search. `enabled` is the Sources this
+    Review searches: one it left out is never asked, whatever keys are set for it. Without `only` both
+    files are opened for writing, so an earlier run's rows go; with it they are appended to, and the
     header line is not written again. A pair that still fails after retries is written up under
     `failed:` and the run goes on, leaving partial records.
     """
@@ -139,6 +143,8 @@ def ask(search, only, definition):
             hit_f.write("source\tquery\thttp\thits_reported\trecords_kept\n")
         for qid, strings in queries.items():
             for name, (fn, idx) in SOURCES.items():
+                if name not in enabled:
+                    continue
                 if only and only != f"{name}:{qid}":
                     continue
                 try:
@@ -172,7 +178,11 @@ def main(argv):
                         help="rerun one source and query family and append its results, "
                              "such as openalex:Q1_llm_analyst_report; the whole Search runs without it")
     args = parser.parse_args(argv)
-    search = find().search(args.search)  # find() first: a bad format or name stops before any read
+    review = find()  # find() first: a bad format or name stops before any read
+    search = review.search(args.search)
     source = (args.source_query or "").split(":", 1)[0]
+    if source and not review.uses(source):
+        sys.exit(f"{review.config} searches no Source named {source}, so {args.source_query} ran "
+                 "nothing and wrote nothing")
     credentials.stop_if_missing(*ASKS_BY_SOURCE.get(source, ASKS_WITH))
-    ask(search, args.source_query, search_definition.read(search, "from_year", "queries"))
+    ask(search, args.source_query, search_definition.read(search, "from_year", "queries"), review.sources)

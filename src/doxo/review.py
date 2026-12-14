@@ -8,12 +8,14 @@ that works on one **Search** goes on to name it: `find().search(name)`, the rule
 
 `doxo.toml` sits at the root of a research project and is found by walking up from the current folder
 to the filesystem root, the way git finds `.git`. Its paths are relative to itself, so the project works
-wherever it is cloned. All four fields are required; the shape, with one project's values, is:
+wherever it is cloned. The first four fields are required and `sources` is optional; the shape, with one
+project's values, is:
 
     format = 1
     searches = "docs/research"                   # holds the search-* folders
     bibliography = "docs/research/references.bib"
     collection = "Digital Financial Analyst"     # the library collection doxo sync writes to
+    sources = ["openalex", "arxiv"]              # the Sources doxo search asks; all four without it
 
 A stage that works on the whole Review also asks `Review.stop_if_unusable` about the paths it is about to
 use, so a config that names a place which is not there costs one line naming the field rather than a
@@ -36,11 +38,17 @@ CONFIG = "doxo.toml"
 # it. There is no upgrade command: pin the doxo that reads the format the Review states.
 FORMATS = (1,)
 
-# Each text field, and what doxo reads it as. With format these are all a config may hold: the
-# sentence below is what an error tells a reader who has written something else.
+# Each text field, and what doxo reads it as. With format and sources these are all a config may hold:
+# the sentence below is what an error tells a reader who has written something else.
 TEXT = (("searches", "a folder"), ("bibliography", "a file"), ("collection", "a name"))
-FIELDS = ("format",) + tuple(name for name, _ in TEXT)
-HOLDS = "a Review config holds format, searches, bibliography and collection"
+FIELDS = ("format", "sources") + tuple(name for name, _ in TEXT)
+HOLDS = "a Review config holds format, searches, bibliography and collection, and optionally sources"
+
+# The Sources a Review may name in `sources`: the four `doxo search` asks. The services it contacts for
+# something else -- Crossref, Unpaywall, SerpAPI and the library -- answer a stage's question rather than
+# a Search's, so a Review cannot turn them off. Without the field, a Review searches all four.
+SOURCES = ("openalex", "semanticscholar", "core", "arxiv")
+LISTED = ", ".join(SOURCES[:-1]) + f" and {SOURCES[-1]}"
 
 
 class Review(NamedTuple):
@@ -52,6 +60,17 @@ class Review(NamedTuple):
     bibliography: pathlib.Path  # the .bib file the bibliography stage writes
     collection: str  # the library collection the sync stage writes to
     format: int  # the data format the Review's files are in
+    sources: tuple  # the Source names this Review searches, in the order doxo asks them
+
+    def uses(self, source):
+        """Whether this **Review** searches the **Source** named `source`.
+
+        `doxo.toml` may leave a Source out, and a **Search** then asks it nothing, whatever keys the
+        environment holds. A stage that asks a Source asks this first. The names a config may hold are
+        this module's `SOURCES`, checked when the config is read, so a Source missing from the answer was
+        turned off on purpose rather than misspelt.
+        """
+        return source in self.sources
 
     def search(self, name):
         """The folder of the **Search** this Review holds under the name `name`.
@@ -108,8 +127,8 @@ def find(start=None):
 
     Exits with one line naming the file or the field: no doxo.toml here or above it, a file that is
     not TOML or not UTF-8, a field missing, unknown or not of the shape doxo reads, a format this doxo
-    does not read. A stage calls it before it opens a data file, so a wrong config leaves it writing
-    nothing.
+    does not read, a `sources` list that is empty or names a Source doxo does not search. A stage calls
+    it before it opens a data file, so a wrong config leaves it writing nothing.
     """
     here = pathlib.Path(os.getcwd() if start is None else start).resolve()
     for folder in (here, *here.parents):
@@ -161,6 +180,21 @@ def read(path):
     if lacking:
         sys.exit(f"{path} lacks {', '.join(lacking)}: {HOLDS}")
 
+    named = fields.get("sources")
+    if named is None:
+        sources = SOURCES
+    elif not isinstance(named, list):
+        sys.exit(f"{path} has sources = {shown(named)}: doxo reads a list of Source names: {LISTED}")
+    elif not named:
+        sys.exit(f"{path} has sources = []: name at least one of {LISTED}, or drop the field to "
+                 "search them all")
+    else:
+        strangers = [shown(name) for name in named if name not in SOURCES]
+        if strangers:
+            sys.exit(f"{path} has sources = {shown(named)}: no Source named "
+                     f"{', '.join(strangers)}; doxo searches {LISTED}")
+        sources = tuple(name for name in SOURCES if name in named)
+
     root = path.parent
     return Review(root, path, root / text["searches"], root / text["bibliography"], text["collection"],
-                  stated)
+                  stated, sources)

@@ -6,13 +6,14 @@ The full detail behind the [README](../README.md): what each file holds, what ea
 
 A **Review** config is `doxo.toml`, at the root of a research project. Every subcommand finds it by walking up from the current folder to the filesystem root, the way git finds `.git`, so doxo runs from any subfolder. Paths in the file are relative to the file, so the project works wherever it is cloned.
 
-All four fields are required. This is one project's file, as an example:
+Four fields are required, and `sources` is optional. This is one project's file, as an example:
 
 ```
 format = 1
 searches = "docs/research"                      # holds the search-* folders
 bibliography = "docs/research/references.bib"
 collection = "Digital Financial Analyst"        # the collection doxo sync writes to
+sources = ["openalex", "arxiv"]                 # optional: the Sources doxo search asks
 ```
 
 | Field | What doxo reads it as |
@@ -21,6 +22,7 @@ collection = "Digital Financial Analyst"        # the collection doxo sync write
 | `searches` | A folder: the one that holds the **Search** folders. |
 | `bibliography` | A file: the BibTeX `doxo bibliography` writes and `doxo check` reads. |
 | `collection` | A name: the library collection `doxo sync` writes to. It comes from the config alone, so a mistyped name cannot create a second collection. |
+| `sources` | Optional. A list of **Source** names out of `openalex`, `semanticscholar`, `core` and `arxiv`: the ones `doxo search` asks, in that order. Without the field it asks all four. The services other stages ask for something else (Crossref, Unpaywall, SerpAPI and the library) are not **Sources** a **Search** picks, so they cannot be listed here. |
 
 Use your own folders and your own collection. Those values are an example, not a default.
 
@@ -29,6 +31,7 @@ doxo reads the config and checks `format` before any stage opens a data file or 
 - No `doxo.toml` in this folder or any folder above it: the line names the file and where to write it.
 - A field missing, empty, or not the kind above: the line names the field.
 - A field doxo does not know: the line names it, so a misspelt field is never ignored.
+- `sources` empty, or naming something doxo does not search: the line quotes the field and lists the four. A **Source** a **Review** leaves out is never contacted by `doxo search`, key set or not, and naming it as `doxo search <search> source:query` stops with one line rather than doing nothing.
 - `format` missing, or a value this doxo does not read: the line states the format found and the formats doxo reads. Pin a doxo that reads the stated format. There is no upgrade command, because there is no second format yet.
 - A path pointing at a place doxo cannot use: the line names the field and the place. The **Review**'s `searches` folder has to exist for anything to be read from it; the bibliography only has to sit somewhere doxo can write, because a **Review** that has not exported yet has no bibliography file, and `doxo check` says to run `doxo bibliography` when one is owed and missing.
 
