@@ -13,12 +13,15 @@ bytes against, and `doxo dedupe` needs only the arXiv check it makes about a **W
 Later tickets extend this file: `--json` (bautheac/doxo#175), the missing credentials of the next stage
 (bautheac/doxo#176), and the decisions an agent screen is waiting to have accepted (bautheac/doxo#180).
 """
-import json, re, unittest
+import json, os, re, unittest
 
 import test_search
 from fake_network import ENV, Response, offline, run_doxo, throwaway_review, write
 
 NAME = "search-under-test"
+
+# The two files a researcher writes, named the way the report names them.
+DECISIONS, SEEDS = "screening_decisions.txt", "seeds-1.txt"
 
 # The head of each of the three lines `doxo status` prints under a Search's name.
 RUN = "  stages run: "
@@ -151,7 +154,7 @@ class OneSearch(unittest.TestCase):
 
         self.assertIn(RUN + "search, dedupe\n", printed)
         self.assertIn(UNSCREENED + f"{len(works)} works with no line in screening_decisions.txt", printed)
-        self.assertIn(NEXT + f"screen {len(works)} works into docs/research/{NAME}/screening_decisions.txt",
+        self.assertIn(NEXT + f"screen {len(works)} works into {self.search / DECISIONS}",
                       printed, "the step owed does not name the file the Screener writes")
 
     def test_screening_the_works_moves_the_next_step_to_the_seed_list(self):
@@ -161,7 +164,25 @@ class OneSearch(unittest.TestCase):
         printed = self.status()
 
         self.assertIn(UNSCREENED + "0 works with no line in screening_decisions.txt", printed)
-        self.assertIn(NEXT + f"write the included ids of {NAME} into docs/research/{NAME}/seeds-1.txt", printed)
+        self.assertIn(NEXT + f"write the included ids of {NAME} into {self.search / SEEDS}", printed)
+
+    def test_a_file_the_report_names_the_stage_can_open_from_wherever_status_ran(self):
+        """A `next:` line is copied into a command, so its path has to reach the file from any folder.
+
+        `doxo snowball` opens its seed list relative to the folder the researcher stands in, and `doxo status`
+        runs from any folder of the **Review** at all: a path written relative to the Review root is one that
+        fails for the researcher who was standing in the **Search** when the report told them to use it.
+        """
+        works = self.dedupe_the_records()
+        self.screen(works)
+        (self.search / SEEDS).write_text("W0001\n", encoding="utf-8")
+
+        printed, code = run_doxo(["status"], self.search, offline)
+
+        self.assertEqual(code, 0, printed)
+        said = [line[len(NEXT):] for line in printed.splitlines() if line.startswith(NEXT)]
+        self.assertEqual(said, [f"doxo snowball {NAME} 1 {self.search / SEEDS}"], printed)
+        self.assertTrue(os.path.exists(said[0].split()[-1]), "the report points at a seed list that is not there")
 
     def test_the_seed_list_is_asked_for_once_and_a_round_moves_past_it(self):
         """A Search with a round behind it is not asked to write a second seed list (docs/reference.md, step 3)."""
@@ -169,7 +190,7 @@ class OneSearch(unittest.TestCase):
         self.screen(works)
         (self.search / "seeds-1.txt").write_text("W0001\n", encoding="utf-8")
 
-        self.assertIn(NEXT + f"doxo snowball {NAME} 1 docs/research/{NAME}/seeds-1.txt", self.status())
+        self.assertIn(NEXT + f"doxo snowball {NAME} 1 {self.search / SEEDS}", self.status())
         write(self.search / "snowball-1.jsonl", [{"id": "S1-0001", "title": "Snowballed", "passes_rule": True}])
 
         printed = self.status()
@@ -199,6 +220,31 @@ class OneSearch(unittest.TestCase):
 
         self.assertIn(RUN + "search, dedupe, snowball, add\n", printed)
         self.assertIn(NEXT + f"doxo add {NAME}", printed, "a screened-in Work with no Shortlist row goes unreported")
+
+    def test_a_row_access_would_skip_does_not_hold_access_open(self):
+        """`doxo access` looks at one row per Work, and at no excluded one, so neither can leave it owed.
+
+        A Shortlist row carrying `exc`, and the second row of a Work already on the list, are both rows the stage
+        passes by (docs/reference.md, "Data traps"). Counting them would keep the report on `doxo access` for a
+        **Search** whose every following stage had run, and following the recommendation would change nothing.
+        """
+        write(self.search / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "One",
+                                              "doi": "10.1/one", "arxiv": None}])
+        write(self.search / "works.jsonl", [
+            {"id": "W0001", "title": "One work", "doi": "10.1/one"},
+            {"id": "W0002", "title": "Two work", "doi": "10.1/two"}])
+        (self.search / "screening_decisions.txt").write_text("W0001 inc I1\nW0002 exc E2\n", encoding="utf-8")
+        write(self.search / "snowball-1.jsonl", [])
+        write(self.search / "expand.jsonl", [])
+        write(self.search / "included.jsonl", [
+            {"id": "W0001", "status": "inc", "code": "I1", "title": "One", "access_route": "publisher"},
+            {"id": "W0002", "status": "exc", "code": "E2", "title": "Two"},  # excluded: never looked up
+            {"id": "W0003", "status": "inc", "code": "I1", "title": "One again", "merged_into": "W0001"}])
+
+        printed = self.status()
+
+        self.assertIn(NEXT + f"doxo versions {NAME}", printed)
+        self.assertNotIn("doxo access", printed, "a row doxo access skips is holding the report on it")
 
     def test_a_finished_search_is_pointed_at_the_library_it_was_never_synced_to(self):
         """Nothing of the Search is owed, so the report names the first stage that leaves no file to show."""

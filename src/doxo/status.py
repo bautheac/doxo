@@ -149,11 +149,10 @@ def standing(search, review):
     """Where one **Search** stands, in the order docs/reference.md runs the stages.
 
     `search` is the folder `doxo.review.Review.all_searches` hands back and `review` the **Review** holding it.
-    A file the researcher writes by hand is named as a path from the folder holding `doxo.toml`, which is the
-    folder the commands these lines recommend run from.
+    A file the researcher writes is named by the whole path doxo finds it at, as a stop line names a file: the
+    recommendation reaches the right folder whichever folder the command was run from.
     """
     name = os.path.basename(os.path.abspath(search))
-    folder = os.path.relpath(search, review.root)  # the Search's folder, as doxo.toml would point at it
     ids = WorkIds.of(search)
     said = decisions(search)
     # A screen may name any one of a Work's IDs, and `doxo add` counts its decision for the whole Work, so the
@@ -168,17 +167,20 @@ def standing(search, review):
     # `doxo expand` reaches a researcher (docs/reference.md, "Starting a new Search", step 5).
     owed = {ids.first(wid) for wid, decision in said.items() if decision in ("inc", "unres")}
     have = {ids.first(row["id"]) for row in listed}
+    # `doxo access` looks at one row per Work of the Shortlist and at no excluded one, so only those rows can
+    # leave it owed. A row answered "none found" is settled: that is a real answer, and asking again costs a
+    # request on every run for the same sentence.
+    unlooked = (row for row in ids.one_per_work(listed) if not shortlist.excluded(row))
     steps = (
         Step("search", not ran("search", search, review), f"doxo search {name}"),
         Step("dedupe", not ran("dedupe", search, review), f"doxo dedupe {name}"),
-        Step("screen", bool(unscreened),
-             f"screen {len(unscreened)} works into {os.path.join(folder, DECISIONS)}"),
+        Step("screen", bool(unscreened), f"screen {len(unscreened)} works into {os.path.join(search, DECISIONS)}"),
         Step("seeds", not snowballed and not os.path.exists(os.path.join(search, SEEDS)),
-             f"write the included ids of {name} into {os.path.join(folder, SEEDS)}"),
-        Step("snowball", not snowballed, f"doxo snowball {name} 1 {os.path.join(folder, SEEDS)}"),
+             f"write the included ids of {name} into {os.path.join(search, SEEDS)}"),
+        Step("snowball", not snowballed, f"doxo snowball {name} 1 {os.path.join(search, SEEDS)}"),
         Step("add", not owed <= have, f"doxo add {name}"),
         Step("expand", not ran("expand", search, review), f"doxo expand {name}"),
-        Step("access", bool(listed) and not all(row.get("access_route") for row in listed), f"doxo access {name}"),
+        Step("access", any(not row.get("access_route") for row in unlooked), f"doxo access {name}"),
         Step("versions", not ran("versions", search, review), f"doxo versions {name}"),
         Step("inbox", bool(waiting), f"doxo inbox {name}"),
         Step("bibliography", not ran("bibliography", search, review), "doxo bibliography"),
