@@ -27,7 +27,9 @@ transcript puts one in (bautheac/doxo#222). A word after the name -- the shape a
 a line copied out of a log -- is refused in a line that quotes nothing of it. The word that would be an
 action is turned away the same way and before the parser sees it, because that slot holds a key whenever
 someone runs `doxo keys <the key>` expecting the older single-argument shape, and argparse's complaint about
-an unknown action prints what it was given.
+an unknown action prints what it was given. So is any option written with a value attached to it
+(`doxo keys --check=<key>`), the one misuse the action scan cannot see because the word begins with a dash:
+argparse answers an option that takes no value by naming the value that stood after the `=` (bautheac/doxo#226).
 Nothing is prompted for, ever. At a terminal the read has no echo, so the key does not stand on the screen
 while it is typed; from a pipe it takes the line the pipe holds; with standard input shut it gets no line, and
 every one of those three ends on the same one line the credentials module already says for a value that is not
@@ -44,8 +46,10 @@ from doxo import credentials
 # The package's own folder: a report on the stages reads their files rather than importing them.
 PACKAGE = pathlib.Path(__file__).parent
 
-# What the report says for a name no stage stops for. Every credential doxo reads gets a row whether or not a
+# What the report says for a name no command stops for. Every credential doxo reads gets a row whether or not a
 # stage declares it, because a name that leaves the report when its stage does would leave it in a rename too.
+# The line is printed today, not held in reserve: `zotero_api_url` is a name doxo reads and no stage stops for,
+# since `doxo sync` asks for the key and the user ID alone.
 NO_STAGE = "no stage stops for it"
 
 
@@ -70,6 +74,12 @@ def rows():
     module's words: `states` is the report of the two places, told apart, and this command prints what it says
     rather than working out the same thing from the environment and the file a second time (ADR 0007).
 
+    Both of `doxo --help`'s lists are scanned, the stages and the setup commands, because `ASKS_WITH` is a
+    declaration a command makes about itself and a setup module makes one too (`screen.py`). Reading the stages
+    alone would answer "no stage stops for it" beside a name a setup command stops for, which is the one thing
+    this report exists not to do: a row that quietly omits what it was written to say. No setup command declares
+    a name today, so every name the column prints is still a stage's.
+
     The file is read once here rather than only for the names the environment leaves to it, because a command
     whose whole job is to say what doxo can read is the wrong place to stay quiet about a file it cannot read --
     which is what `preflight` is for, and what a stage that stops for no key reaches for too (bautheac/doxo#162).
@@ -78,7 +88,8 @@ def rows():
 
     credentials.preflight()
     return [(name, credentials.state(name),
-             ", ".join(stage for stage, module, _ in cli.STAGES if name in stops_with(module)) or NO_STAGE)
+             ", ".join(command for command, module, _ in (*cli.STAGES, *cli.SETUP)
+                       if name in stops_with(module)) or NO_STAGE)
             for name, _ in credentials.states()]
 
 
@@ -197,6 +208,15 @@ def main(argv):
     if given is not None and given not in actions.choices:
         parser.error("no action of that name: run doxo keys to report which credentials are set, doxo keys "
                      "--check for a setup script, or doxo keys set <name> to store one")
+    # And the same for the shape the action guard cannot see, because it begins with a dash: an option written
+    # with its value attached. `--check` takes no value, and argparse answers `--check=<key>` -- or the
+    # abbreviation `--c=<key>`, or `-h=<key>`, or the same attached to `doxo keys set --help=<key>` -- with
+    # "ignored explicit argument '<key>'": the word it refused, printed. Nothing of this command's own takes a
+    # value on the command line, so no such word is what a researcher meant, and it goes before the parse.
+    if any(word.startswith("-") and "=" in word for word in argv):
+        parser.error("no option of doxo keys takes a value written onto it: run doxo keys to report which "
+                     "credentials are set, doxo keys --check for a setup script, or doxo keys set <name> with "
+                     "the key on standard input")
     args, extra = parser.parse_known_args(argv)
     if args.action is None:
         if extra:

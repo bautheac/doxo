@@ -260,7 +260,12 @@ class InstallIsFromPyPIAtAVersion(unittest.TestCase):
         version = re.search(r'^version = "(.+)"$', (ROOT / "pyproject.toml").read_text(), re.M).group(1)
         self.assertIn("uv tool install doxo\n", text, "the README shows no way to install doxo from PyPI")
         self.assertIn(f'"doxo=={version}"', text, f"the README does not pin doxo=={version}, the declared version")
-        for pinned in re.findall(r"doxo\.git@(\S+?)[`\"\s]", text):
+        git = re.findall(r"doxo\.git@(\S+?)[`\"\s]", text)
+        # The loop below checks every pin it finds and nothing at all when it finds none, so deleting the sentence
+        # that carries it would leave half of this test quietly green. There is one git route in the install
+        # section, and a second would be a second line to keep at the tag, so the count is part of the check.
+        self.assertEqual(len(git), 1, f"the README shows {len(git)} git pins of doxo, expected exactly one")
+        for pinned in git:
             self.assertEqual(pinned, f"v{version}", "the README's git pin is not the tag of the declared version")
 
     def test_no_doc_pins_doxo_loosely(self):

@@ -15,6 +15,7 @@ none of them needs a **Review** to stand in, and none asks a **Source** anything
 import os
 import shutil
 import stat
+import sys
 import tomllib
 import unittest
 from unittest import mock
@@ -171,13 +172,18 @@ class StoringAKey(unittest.TestCase):
         terminal, the shell log and the transcript: the exact exposure the command exists to close.
         """
         for label, words in (("after the name", ["keys", "set", "core_api_key", KEY]),
-                             ("as an option", ["keys", "set", "core_api_key", f"--value={KEY}"])):
+                             ("as an option", ["keys", "set", "core_api_key", f"--value={KEY}"]),
+                             ("after an equals on a known option", ["keys", "set", f"--help={KEY}",
+                                                                   "core_api_key"]),
+                             ("after a bare equals", ["keys", "set", "core_api_key", f"--={KEY}"])):
             with self.subTest(given=label):
                 with credentials_home() as file:
                     printed, code = run_doxo(words, serve=offline, stdin=f"{OLD}\n")
 
                     self.assertEqual(code, 2, printed)
                     self.assertNotIn("unrecognized", printed, "argparse echoed the word it refused")
+                    self.assertNotIn("ignored explicit argument", printed,
+                                     "argparse echoed the value written onto an option it does not take")
                     assert_no_value(self, printed)
                     self.assertFalse(file.exists(), "the command took a value off the command line")
 
@@ -211,6 +217,32 @@ class StoringAKey(unittest.TestCase):
 
             self.assertEqual(code, 0, printed)
             self.assertEqual(tomllib.loads(file.read_text()), {"core_api_key": KEY})
+            assert_no_value(self, printed)
+
+    def test_the_terminal_arm_prints_no_question_before_it_takes_the_key(self):
+        """The promise is that no branch prints one, and the terminal branch is the only one that could.
+
+        The two tests above hand `getpass` a return value and drop its argument, so a question written into the
+        command would print itself onto a researcher's screen and keep this suite green. Here the prompt is kept:
+        the stand-in writes whatever it was handed before it returns the key, the way the real read puts a prompt
+        out before it waits, so a prompt added to `keys.read_line` reaches the transcript these lines read
+        (bautheac/doxo#154, story 15). The real `getpass` cannot simply be called: it opens `/dev/tty`, which
+        this machine has, and blocks on a keystroke no test can send -- measured, killed at a two-minute timeout.
+        """
+        asked = []
+
+        def read(prompt=""):
+            asked.append(prompt)
+            print(prompt, end="", file=sys.stderr)
+            return KEY
+
+        with credentials_home() as file:
+            with mock.patch("getpass.getpass", side_effect=read):
+                printed, code = run_doxo(["keys", "set", "core_api_key"], serve=offline, stdin=Terminal())
+
+            self.assertEqual(code, 0, printed)
+            self.assertEqual(asked, [""], "the command handed the terminal read a question to print")
+            self.assertEqual(printed, f"stored core_api_key in {file}\n", f"one line, and no prompt in it: {printed!r}")
             assert_no_value(self, printed)
 
     def test_a_shut_standard_input_refuses_in_one_line_too(self):

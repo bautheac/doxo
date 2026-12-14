@@ -785,6 +785,31 @@ class RecommendationsAreCopyable(unittest.TestCase):
         self.assertEqual(shlex.split(said[0])[-1], str(self.search / SEEDS),
                          "the seed list in the hand step splits in two, so it is not one path to copy")
 
+    def test_a_search_name_needing_quotes_is_one_word_in_the_hand_step_too(self):
+        """The seed sentence names a Search as well as a file, and the name is quoted the same way.
+
+        A folder may be called `search-a b`: a name is not a path, and `doxo new-search --name` asks nothing else
+        of it. That name is the word every stage takes on the command line, so the report has to hand it over as
+        one token -- the promise `docs/reference.md` makes for both halves of those sentences, and the case a
+        Review under a spaced folder does not reach, because its Search is named `search-<date>`.
+        """
+        review = throwaway_review(self, "search-a b")
+        search = review.search("search-a b")
+        write(search / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "One",
+                                         "doi": "10.1/one", "arxiv": None}])
+        write(search / "works.jsonl", [{"id": "W0001", "title": "One work", "doi": "10.1/one",
+                                        "arxiv": "2401.00001"}])
+        (search / DECISIONS).write_text("W0001 inc I1\n", encoding="utf-8")
+
+        said = recommended(status(self, review))
+
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("write the included ids of", said[0],
+                      f"the step owed for a screened-in Search is the seed list: {said[0]!r}")
+        words = shlex.split(said[0])
+        self.assertEqual(words[words.index("of") + 1:words.index("into")], ["search-a b"],
+                         f"the Search name is not one word in the line a person is told to act on: {said[0]!r}")
+
 
 class SeveralSearches(unittest.TestCase):
     """Each Search of the Review is reported on its own, and each by the name a stage takes."""
@@ -935,6 +960,58 @@ class AgentDecisionsAwaitingAcceptance(unittest.TestCase):
         self.assertNotIn(UNACCEPTED, again, "the report still counts lines the run has already taken up")
         self.assertIn(NEXT + f"write the included ids of {NAME} into", again,
                       "accepting the draft settled both Works, so the screening step is gone")
+
+    def test_a_draft_the_command_refuses_to_take_up_awaits_nothing(self):
+        """A line `doxo screen --accept` stops on is not a backlog, because the run appends nothing at all.
+
+        Counting it made the report recommend a command that writes no file, and recommend it forever: the line
+        said one work awaited acceptance while the stage answered "is not a decision line" and changed nothing,
+        which is the class bautheac/doxo#174 spent its review rounds on. So the count is the stage's own answer
+        -- what it appends -- and a draft holding a line it cannot mark is not owed a step. What the researcher
+        still owes is the hand screening, which does move the **Search** on, and the stage names the row when run.
+        """
+        for label, line in (("no reason code after the decision", "W0001 inc"),
+                            ("the marker standing in for the code", "W0001 inc agent")):
+            with self.subTest(line=label):
+                self.draft(line)
+
+                printed = status(self, self.review)
+
+                self.assertNotIn(UNACCEPTED, printed, f"{line}: a line the command refuses was counted as waiting")
+                self.assertNotIn("a person accepts", printed, printed)
+                self.assertIn(NEXT + "screen 2 works into", printed,
+                              f"{line}: with nothing to take up, the hand screening is the step owed")
+
+                said, code = run_doxo(["screen", "--accept", NAME], self.review.root, offline)
+
+                self.assertEqual(code, 1, said)
+                self.assertIn("is not a decision line", said, said)
+
+    def test_one_unmarkable_line_stands_the_whole_draft_down(self):
+        """The refusal is not confined to its own row: a file holding one stops with nothing appended.
+
+        The good lines beside it are still waiting for a person to fix the bad one, so counting them would
+        recommend a run that changes no file, exactly as the single malformed line does. The stage's own tally is
+        the number to report, and it is zero until the row is right -- after which both of them go in.
+        """
+        self.draft("W0001 inc I1 first pass", "W0002 exc", "# a note the screener left")
+
+        printed = status(self, self.review)
+
+        self.assertNotIn(UNACCEPTED, printed, printed)
+        self.assertNotIn("a person accepts", printed, printed)
+
+        (self.search / AGENT).write_text("W0001 inc I1 first pass\nW0002 exc E2 off topic\n"
+                                         "# a note the screener left\n", encoding="utf-8")
+        mended = status(self, self.review)
+        self.assertIn(UNACCEPTED + "2 lines of screening-agent.txt", mended,
+                      "the draft waits for nothing once its row is fixed, so the step never comes back")
+
+        said, code = run_doxo(["screen", "--accept", NAME], self.review.root, offline)
+
+        self.assertEqual(code, 0, said)
+        self.assertIn("accepted 2 agent decisions, skipped 0", said,
+                      f"the report said 2 where the stage said {said!r}")
 
     def test_the_report_never_runs_the_acceptance_itself(self):
         """`doxo status` is a report: it states the draft and stops, and accepting it is what a person then does.

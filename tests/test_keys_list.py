@@ -21,7 +21,7 @@ import unittest
 from unittest import mock
 
 from fake_network import ENV, assert_stopped, credentials_home, offline, run_doxo, throwaway_review
-from test_credentials import unset
+from test_credentials import assigned, text, unset
 from test_keys_set import Terminal, assert_no_value
 
 # A report row is three columns, and a column holds no two spaces together: the places and the stage lists use
@@ -32,6 +32,24 @@ COLUMNS = re.compile(r"\s{2,}")
 ENVIRONMENT = "the environment"
 FILE = "the credentials file"
 NOT_SET = "not set"
+
+# What the report says in the third column for a name no command stops for. Pinned as words rather than read
+# from `keys.NO_STAGE`, because a test runs the command instead of importing it.
+NO_STAGES = "no stage stops for it"
+
+# Every command `doxo --help` lists -- the stages and the setup commands -- as (subcommand, module), read out of
+# `cli.py` the way `doxo keys` reads it, so a command added to either list is covered here too.
+COMMANDS = [(command, module) for command, module, _ in
+            (*assigned("STAGES", text("cli")), *assigned("SETUP", text("cli")))]
+
+
+def declared(module):
+    """The names one command's own file says it stops without, or none where it declares none."""
+    try:
+        return assigned("ASKS_WITH", text(module))
+    except LookupError:
+        return ()
+
 
 # A value to file under a name, distinct from every ENV value, so a leak out of the file is as visible as a
 # leak out of the environment already is (tests/fake_network.py).
@@ -113,6 +131,39 @@ class TheReport(unittest.TestCase):
         self.assertEqual(rows["openalex_api_key"], [ENVIRONMENT, "snowball, versions"])
         self.assertEqual(rows["unpaywall_email"], [ENVIRONMENT, "add, access"])
         self.assertEqual(rows["crossref_mailto"], [ENVIRONMENT, "expand, bibliography"])
+
+    def test_the_third_column_names_every_command_whose_file_declares_the_name(self):
+        """The row is read off the declarations, from both of `doxo --help`'s lists, and says so or says none.
+
+        `ASKS_WITH` is a declaration a command makes about itself, and a setup module makes one too
+        (`screen.py`), so a report that walked the stages alone would print "no stage stops for it" beside a name
+        a setup command stops for -- the silent wrong answer this command exists to prevent. Built from the files
+        rather than from a table here, so a new declaration moves the expectation with it (bautheac/doxo#160).
+        """
+        with credentials_home():
+            printed, code = run_doxo(["keys"], serve=offline, stdin=None)
+
+        self.assertEqual(code, 0, printed)
+        rows = listed(printed)
+        for name in ENV:
+            with self.subTest(credential=name):
+                wanted = [command for command, module in COMMANDS if name in declared(module)]
+                self.assertEqual(rows[name][1], ", ".join(wanted) if wanted else NO_STAGES,
+                                 f"the row for {name} is not the commands that declare it")
+
+    def test_a_name_no_command_stops_for_is_said_so_instead_of_left_out(self):
+        """The line a researcher meets on every run, and not in a hypothetical: `zotero_api_url` has no stage.
+
+        `doxo sync` asks the address only where the researcher set one, so it is a name doxo reads that nothing
+        stops for, and the report keeps the row and says what the absence means rather than dropping the name.
+        Pinning the live row is what keeps a rename from moving it by accident (bautheac/doxo#160).
+        """
+        with credentials_home():
+            printed, code = run_doxo(["keys"], serve=offline, stdin=None)
+
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(listed(printed)["zotero_api_url"], [ENVIRONMENT, NO_STAGES])
+        self.assertIn(NO_STAGES, printed)
 
     def test_it_prints_no_value_and_asks_no_source(self):
         """The report is safe to paste, including beside a file that holds a key.
@@ -251,6 +302,33 @@ class RefusingWithoutRepeating(unittest.TestCase):
                 self.assertIn("no action of that name", printed)
                 self.assertIn("--check", printed, "the refusal does not say what the command takes")
                 self.assertFalse(file.exists(), "the refusal wrote the credentials file")
+
+    def test_an_option_written_with_a_key_after_the_equals_is_refused_without_being_repeated(self):
+        """The one misuse that reaches the parser, and the one line argparse answers it with: the key, printed.
+
+        `--check` takes no value, so `--check=<key>` is not read as one, and argparse says so by naming the word
+        it threw away -- `argument --check: ignored explicit argument '<key>'` on stderr, in the transcript, in
+        the shell's scrollback and in an agent's context. A researcher with an older habit writes exactly that,
+        because a longer command would have taken the value there. The abbreviation `--c=`, the help flag `-h=`,
+        and the same attached to the `set` action's own `--help` all reach the same line, so every word of that
+        shape goes before the parse, answered by words written here (bautheac/doxo#222, doxo#226).
+        """
+        for label, words in (("the check option", ["keys", f"--check={STORED}"]),
+                             ("its abbreviation", ["keys", f"--c={STORED}"]),
+                             ("the help flag", ["keys", f"-h={STORED}"]),
+                             ("the set action's help", ["keys", "set", f"--help={STORED}", "core_api_key"]),
+                             ("a bare assignment", ["keys", "set", "core_api_key", f"--={STORED}"])):
+            with self.subTest(given=label):
+                with credentials_home(f'serpapi_key = "{ENV["serpapi_key"]}"') as file:
+                    printed, code = run_doxo(words, serve=offline, stdin=None)
+
+                    self.assertEqual(code, 2, printed)
+                    self.assertNotIn("ignored explicit argument", printed, "argparse echoed what stood after `=`")
+                    self.assertNotIn(STORED, printed, "the refusal repeated the key it was given")
+                    assert_no_value(self, printed)
+                    self.assertIn("--check", printed, "the refusal does not say what the command takes")
+                    self.assertEqual(file.read_text(), f'serpapi_key = "{ENV["serpapi_key"]}"\n',
+                                     "the refusal wrote the credentials file")
 
     def test_a_flag_doxo_keys_does_not_have_is_refused_without_being_repeated(self):
         with credentials_home() as file:

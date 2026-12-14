@@ -14,7 +14,7 @@ still added, so an older **Review** gains it without its config moving. In a sub
 would make two Reviews of one research project and split its **Work** IDs. It asks for no typed input and
 sends no request, so a first run cannot hang and costs nothing.
 """
-import argparse, json, os, pathlib, sys
+import argparse, json, os, pathlib, sys, tomllib
 
 from doxo import review
 
@@ -65,11 +65,14 @@ def fields(root):
 def quoted(value):
     """A field's value as doxo.toml states it, and as the run prints it.
 
-    JSON quotes a string the way TOML does, but its default would write a character outside the basic plane --
-    which a folder name may well hold -- as a pair of surrogate escapes, and TOML refuses those: the command
-    would report a Review that every stage then stops on. UTF-8 is what `doxo.review` reads a config as.
+    JSON quotes a string the way TOML does, but two things it does not do are this file's to make up for. Its
+    default would write a character outside the basic plane -- which a folder name may well hold -- as a pair of
+    surrogate escapes, and TOML refuses those: the command would report a Review that every stage then stops on.
+    UTF-8 is what `doxo.review` reads a config as. And it escapes every control character *below* `0x20` while
+    leaving DEL raw, and `tomllib` refuses a raw DEL in a basic string, so a folder named with one writes a
+    config no stage can open (CARRY.md C48, and the same lesson `doxo new-search` learned at bautheac/doxo#172).
     """
-    return json.dumps(value, ensure_ascii=False)
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007F")
 
 
 def text(root):
@@ -80,19 +83,23 @@ def text(root):
 def create(here):
     """Make this folder a Review, and name what it made, for the run to say so.
 
-    The searches folder is made before the config is written, so a run stopped in the middle leaves a folder
-    and no `doxo.toml` pointing at a place that is not there. A file of that name stops the run instead,
-    because the config would point both the searches and the bibliography at it.
+    The config is built, read back with the parser every stage uses, and only then is anything made or written:
+    a file `doxo.review` cannot open is no Review, so a run that cannot write a whole one leaves the folder as it
+    found it rather than a searches folder and a `doxo.toml` pointing at a place that is not a Review. The same
+    four steps, in the same order, as `doxo new-search` (C48). A file of that name stops the run instead, because
+    the config would point both the searches and the bibliography at it.
     """
     searches = here / SEARCHES
     if searches.exists() and not searches.is_dir():
         sys.exit(f"{searches} is a file, not the folder of Searches doxo.toml names: doxo init wrote nothing, "
                  "move it aside and run it again")
+    written = text(here)
+    tomllib.loads(written)  # read back before a folder exists to hold it: a bad file costs no Review
     made = [review.CONFIG]
     if not searches.exists():
         searches.mkdir()
         made.append(f"{SEARCHES}/")
-    (here / review.CONFIG).write_text(text(here), encoding="utf-8")
+    (here / review.CONFIG).write_text(written, encoding="utf-8")
     return " and ".join(made)
 
 

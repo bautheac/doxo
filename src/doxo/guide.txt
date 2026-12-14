@@ -10,9 +10,10 @@ it again.
 
 You do the judging. doxo does the searching, matching, fetching and
 bookkeeping around your decisions. HUMAN marks the steps below that no stage
-and no agent can take for you: setting your keys, and reading papers to
-decide which are in. Everything else an agent may run, and an agent should
-read this guide before it runs any of it.
+and no agent can take for you: setting your keys, reading papers to decide
+which are in, and taking up an agent's draft into your own screening file.
+Everything else an agent may run, and an agent should read this guide before
+it runs any of it.
 
 Read the guide of the doxo you have rather than the one you remember:
 `doxo --version` says which that is, and every version is a git tag of
@@ -199,8 +200,12 @@ stages have written their output, how many Works still await a decision, the
 one step to run next, and the credentials that step still waits on. It asks no
 Source, writes no file and costs nothing, so run it as often as you like, and
 run it before you run anything else: it is how you find the next step without
-remembering the list below. When it names a step that waits on a key, that
-step is the researcher's, and the line says which command sets it.
+remembering the list below. A step that waits on a key is a command step, and
+an agent may run it as soon as that key is set; the line names the command
+that sets it, and running that one is the researcher's, because a key enters
+the machine through a person. The steps that are the researcher's own are the
+ones the report gives as a sentence and never as words to run: the screening,
+the seed list, and taking up an agent's draft.
 
 An agent reads `doxo status --json` instead of the lines: one JSON document,
 a format version first so a reader knows the shape before it reads anything,
@@ -321,6 +326,11 @@ that wrote a draft must not run `doxo screen --accept` on it -- accepting a
 judgment is the researcher's own act. `doxo status` holds the line the same
 way: for a Search waiting on acceptance it names the step as a person's, and
 its JSON report gives a reader no words to run for it.
+
+    HUMAN: read the draft, then run `doxo screen --accept <search>` to take it
+    up. This is the third step the marker stands on, beside setting your keys
+    and the screening itself: a judgment an agent made is accepted by a person
+    or it decides nothing.
 
 The researcher reads the draft and runs `doxo screen --accept <search>`, which
 appends to screening_decisions.txt every agent line whose Work no screen of the

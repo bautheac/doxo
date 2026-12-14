@@ -95,7 +95,12 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # The shapes a value has to have to be worth storing, per kind of name. Each rule answers a mistake a
 # researcher actually makes: an address with no @ in it, a link with no scheme, a paste that came out short,
 # and the demo key a service hands out for trying it, which answers with a watermark rather than a search.
-ADDRESS = re.compile(r"@[^@.]+\.[^@.]+$")
+# An address may hold as many dots after the @ as a domain really has: `j.smith@cs.mit.edu` is the shape a
+# university sends its Crossref polite-pool address under, and a rule that read the last label as the whole
+# domain refused it (bautheac/doxo#154 asks this command to refuse an unknown name and a blank, and nothing
+# else about an address). What it still refuses is the mistake: no `@`, nothing on one side of it, nothing
+# after the final dot.
+ADDRESS = re.compile(r"@[^@.]+(?:\.[^@.]+)+$")
 LINK = re.compile(r"https?://")
 SEPARATOR = re.compile(r"[:/@\\]")
 KEY_LENGTH = 8

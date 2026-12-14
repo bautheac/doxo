@@ -31,8 +31,9 @@ words go in the sentence and no list, whatever else the reader is allowed to do 
 the same step's answer to what it still waits on (bautheac/doxo#176), so a key is set before a run stops for it
 rather than after. The text report prints nothing for both of its answers -- no command, and a command that needs
 no key -- so `--json` is where `None` and `()` stay apart: `null` for a step with no command, `[]` for a command
-that stops for nothing. `unaccepted` (bautheac/doxo#180) counts the agent lines a **Search** has not taken up yet,
-and is the one place a reader learns that count when it is zero.
+that stops for nothing. `unaccepted` (bautheac/doxo#180) counts the agent lines `doxo screen --accept` brings
+into the human file, which is nothing for a draft holding a line that command refuses, so a report never
+recommends a run that changes no file. It is the one place a reader learns that count when it is zero.
 """
 import argparse
 import ast
@@ -84,6 +85,10 @@ LATER = ("screening-rescreen.txt", "screening-extra.txt")
 # reader imports, so it cannot import back. One test runs the stage against the count below, which is what stops
 # the two spellings from drifting apart in peace.
 AGENT = "screening-agent.txt"
+
+# The token `doxo screen --accept` puts after a line it takes up, and never in its place: `screen.MARKER`,
+# spelled again here for the same reason as the file above, and pinned the same way -- by running the command.
+MARKER = "agent"
 
 # The seed list a snowball round reads, written by hand from the decisions above (docs/reference.md,
 # "Starting a new Search", step 3). Only the first round is a step of the flow, so only it is asked for.
@@ -138,8 +143,9 @@ class Standing(NamedTuple):
     it takes is the question, and an agent reading this document is not allowed to answer it for a person.
     `missing_keys` is what that command stops for and nothing sets -- `None` for a step with no command at all,
     which waits on no key, so a reader can tell it from a command that asked for keys and already has them.
-    `unaccepted` counts the lines of the agent **Screener**'s draft that no screen has taken up, and is the number
-    the `accept` step is owed for.
+    `unaccepted` counts the lines of the agent **Screener**'s draft that `doxo screen --accept` appends, and is the
+    number the `accept` step is owed for: a draft holding a line that command will not mark counts as nothing
+    waiting, because that run writes nothing at all.
     """
 
     name: str  # the Search's folder name, which is exactly what a stage takes on the command line
@@ -149,7 +155,7 @@ class Standing(NamedTuple):
     next: str
     argv: tuple = ()  # what `next` was made from, for a reader that should not have to split a shell line
     missing_keys: tuple | None = None  # the credentials `argv` stops without; None where it is no command at all
-    unaccepted: int = 0  # lines of the agent screen no screen has a decision for, waiting on `doxo screen --accept`
+    unaccepted: int = 0  # lines of the agent screen `doxo screen --accept` appends, the count the accept step owes
 
 
 class Step(NamedTuple):
@@ -224,20 +230,28 @@ def judged(search, ids):
 
 
 def unaccepted(search, ids, decided):
-    """How many lines of the **Search**'s agent screen no screen `doxo add` reads has a decision for.
+    """How many lines `doxo screen --accept` appends for this **Search**, which is what the report counts.
 
-    The count the report prints, and the number `doxo screen --accept` appends lines for (bautheac/doxo#178,
-    story 71): a test runs the stage and reads its own tally back against this one, so the two cannot disagree
-    about which lines still wait. Asked the way the stage asks it, from the two readings this module already
-    owns -- `decided`, the **Works** every screen has a line for, and `doxo work_ids` for which IDs are one
-    **Work**. Not `screening_decisions.txt` alone: `add` ranks the IDs of one **Work** by which decision is
-    strongest rather than by which file came last, so a person's `exc` sitting in `screening-rescreen.txt`
-    under another of that **Work**'s IDs settles it everywhere, and a count that missed it would tell a
-    researcher to accept a decision the run has already overruled.
+    The count the report prints (bautheac/doxo#178, story 71), and the number the stage itself says it added: a
+    test runs the command and reads its tally back against this one, so the two cannot disagree about which lines
+    still wait. Asked the way the stage asks it, from the two readings this module already owns -- `decided`, the
+    **Works** every screen has a line for, and `doxo work_ids` for which IDs are one **Work**. Not
+    `screening_decisions.txt` alone: `add` ranks the IDs of one **Work** by which decision is strongest rather
+    than by which file came last, so a person's `exc` sitting in `screening-rescreen.txt` under another of that
+    **Work**'s IDs settles it everywhere, and a count that missed it would tell a researcher to accept a decision
+    the run has already overruled.
 
     Lines, not **Works**: two lines for one undecided **Work** are two lines the stage appends, and a researcher
     counting what a run will do counts lines. Blank and `#` lines decide nothing and are counted by neither this
     report nor the stage, and a screen-less draft says nothing, as a missing file does.
+
+    A draft holding one undecided line the stage refuses counts as **nothing waiting**, because that is what the
+    stage does with such a file: it stops at the line and appends nothing, naming the row (bautheac/doxo#178).
+    Counting the line anyway made the report recommend a run that changes no file, and recommend it forever -- the
+    class bautheac/doxo#174 spent seven review rounds on, "a recommendation that crashes or never converges". A
+    researcher who runs the command is told which line to fix; one who reads this report is sent to the screening
+    step, which does move the **Search** on. A decided line is never asked about, because the stage skips it
+    before it asks.
     """
     path = os.path.join(search, AGENT)
     if not os.path.isfile(path):
@@ -249,9 +263,24 @@ def unaccepted(search, ids, decided):
         words = line.split()
         if not words or words[0].startswith("#"):
             continue
-        if ids.first(work_id(words[0])) not in decided:
-            waiting += 1
+        if ids.first(work_id(words[0])) in decided:
+            continue
+        if not markable(words):
+            return 0  # the stage stops here and writes nothing, so nothing is waiting for acceptance
+        waiting += 1
     return waiting
+
+
+def markable(words):
+    """Whether `doxo screen --accept` can put its mark after this line, as the stage asks it.
+
+    Three words, and the third not the marker's own word: `screen.py` refuses anything else, because the token it
+    appends would land in the inclusion code's place and become that **Work**'s code. The rule is the stage's,
+    repeated here because this module is the one that stage imports -- the same reason `AGENT` and `MARKER` are
+    spelled twice (bautheac/doxo#238 files the consolidation) -- and the tests run the real command against the
+    count, which is what stops the two readings from drifting apart.
+    """
+    return len(words) >= 3 and words[2] != MARKER
 
 
 def held_works(search, ids):
@@ -458,7 +487,7 @@ def standing(search, review):
         # A Search whose every Work was excluded has no included ids to put in a seed list and no seed to snowball
         # from, so those two steps are passed over rather than recommended for a run that finds nothing.
         Step("seeds", not snowballed and not os.path.exists(seed_file), runs=bool(owed),
-             prose=f"write the included ids of {name} into {shlex.quote(seed_file)}"),
+             prose=f"write the included ids of {shlex.quote(name)} into {shlex.quote(seed_file)}"),
         Step("snowball", not snowballed, ("doxo", "snowball", name, "1", seed_file), runs=bool(owed)),
         # The Works a screen marks inc or unres are the ones `doxo add` owes a row for, so a row missing from the
         # Shortlist puts the stage back as the next step: that is how the second screening round after `doxo
