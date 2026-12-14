@@ -13,16 +13,19 @@ including inside CI beside `doxo check`. It says what the files are, not whether
 The recommendation is bounded by what can actually run. An agent obeys this line, so a command that crashes on
 the state reported, or that changes nothing and so comes back forever, defeats the command: hence the two rules
 in `standing` below -- a step is offered only when the files it opens are there, and it is judged owed by what
-the stage will read rather than by what one file holds.
+the stage will read rather than by what one file holds. Each command step is held as the words of that command and
+printed with `shlex.join`, so the line is one a researcher can paste back with a space anywhere in the path.
 
 `Standing` is the whole report shape, and it is what `--json` (bautheac/doxo#175) will serialise and what the
 missing-credentials section (bautheac/doxo#176) will add a field to: `todo` names the step `next` recommends --
 a stage, or one of the two steps a person does by hand -- so a reader that needs the step rather than its
-sentence does not derive it a second time.
+sentence does not derive it a second time, and `argv` is that step's command as a list, which is what an agent
+should be given: no shell, no quoting, no way to split a path in the wrong place.
 """
 import argparse
 import glob
 import os
+import shlex
 from typing import NamedTuple
 
 from doxo import search_files, shortlist
@@ -87,9 +90,10 @@ class Standing(NamedTuple):
 
     `done` names the stages of it whose output file is there, in the order the flow runs them; `unscreened`
     holds the First ID of every **Work** with no line in `screening_decisions.txt`; `todo` is the step `next`
-    recommends and `next` the sentence printed after `next: `. `todo` is a stage name -- one `doxo --help` lists
-    -- for a step a command answers, and `screen` or `seeds` for one of the two steps a person does by hand,
-    which have no command to run and so no credential to wait on.
+    recommends, `next` the sentence printed after `next: `, and `argv` that step's command as words. `todo` is a
+    stage name -- one `doxo --help` lists -- for a step a command answers, and `screen` or `seeds` for one of the
+    two steps a person does by hand, which have no command to run and so no credential to wait on: for those two,
+    and for a **Review** with nothing runnable yet, `argv` is empty and only `next` says anything.
     """
 
     name: str  # the Search's folder name, which is exactly what a stage takes on the command line
@@ -97,16 +101,29 @@ class Standing(NamedTuple):
     unscreened: tuple
     todo: str
     next: str
+    argv: tuple = ()  # what `next` was made from, for a reader that should not have to split a shell line
 
 
 class Step(NamedTuple):
-    """One step of the flow: what to call it, whether it is owed, what to tell a reader to run, and whether the
-    files on disk let its command run at all. A step that cannot run is passed over, not recommended."""
+    """One step of the flow: what to call it, whether it is owed, and whether the files on disk let its command
+    run at all. A step that cannot run is passed over, never recommended.
+
+    A step a command answers is held as `argv`, the words of that command, and printed as `shlex.join(argv)`: a
+    **Review** folder may hold a space, and a path interpolated raw into a line splits into the wrong words when
+    someone pastes the line back in. A step a person does by hand has no command, only `prose`, whose path is
+    quoted the same way so the file it asks for is one thing to copy.
+    """
 
     name: str
     owed: bool
-    next: str
+    argv: tuple = ()
+    prose: str = ""
     runs: bool = True
+
+    @property
+    def next(self):
+        """The words to tell a reader to run, or the sentence to tell them to do."""
+        return shlex.join(self.argv) if self.argv else self.prose
 
 
 def read_screen(search, name):
@@ -219,30 +236,31 @@ def standing(search, review):
     # one, so one **Search** with rows is enough for them to run; a Review none has screened into stops on the
     # file that was never written. `doxo check` reads either state, so it is the step left when they are not.
     shortlists = any(shortlisted(s) for s in review.all_searches())
+    seed_file, screen_file = os.path.join(search, SEEDS), os.path.join(search, DECISIONS)
     steps = (
-        Step("search", not ran("search", search, review), f"doxo search {name}"),
-        Step("dedupe", not ran("dedupe", search, review), f"doxo dedupe {name}"),
-        Step("screen", bool(unscreened), f"screen {len(unscreened)} works into {os.path.join(search, DECISIONS)}"),
+        Step("search", not ran("search", search, review), ("doxo", "search", name)),
+        Step("dedupe", not ran("dedupe", search, review), ("doxo", "dedupe", name)),
+        Step("screen", bool(unscreened), prose=f"screen {len(unscreened)} works into {shlex.quote(screen_file)}"),
         # A Search whose every Work was excluded has no included ids to put in a seed list and no seed to snowball
         # from, so those two steps are passed over rather than recommended for a run that finds nothing.
-        Step("seeds", not snowballed and not os.path.exists(os.path.join(search, SEEDS)),
-             f"write the included ids of {name} into {os.path.join(search, SEEDS)}", runs=bool(owed)),
-        Step("snowball", not snowballed, f"doxo snowball {name} 1 {os.path.join(search, SEEDS)}", runs=bool(owed)),
+        Step("seeds", not snowballed and not os.path.exists(seed_file), runs=bool(owed),
+             prose=f"write the included ids of {name} into {shlex.quote(seed_file)}"),
+        Step("snowball", not snowballed, ("doxo", "snowball", name, "1", seed_file), runs=bool(owed)),
         # The Works a screen marks inc or unres are the ones `doxo add` owes a row for, so a row missing from the
         # Shortlist puts the stage back as the next step: that is how the second screening round after `doxo
         # expand` reaches a researcher (docs/reference.md, "Starting a new Search", step 5).
-        Step("add", not owed <= have, f"doxo add {name}"),
-        Step("expand", not ran("expand", search, review), f"doxo expand {name}", runs=short),
-        Step("access", any(not row.get("access_route") for row in unlooked), f"doxo access {name}", runs=short),
-        Step("versions", not ran("versions", search, review), f"doxo versions {name}", runs=short),
-        Step("inbox", bool(waiting), f"doxo inbox {name}", runs=short),
-        Step("bibliography", not ran("bibliography", search, review), "doxo bibliography", runs=shortlists),
-        Step("sync", True, "doxo sync --dry-run", runs=shortlists),
-        Step("check", True, "doxo check"),  # the gate, always runnable: it reads the Review and writes nothing
+        Step("add", not owed <= have, ("doxo", "add", name)),
+        Step("expand", not ran("expand", search, review), ("doxo", "expand", name), runs=short),
+        Step("access", any(not row.get("access_route") for row in unlooked), ("doxo", "access", name), runs=short),
+        Step("versions", not ran("versions", search, review), ("doxo", "versions", name), runs=short),
+        Step("inbox", bool(waiting), ("doxo", "inbox", name), runs=short),
+        Step("bibliography", not ran("bibliography", search, review), ("doxo", "bibliography"), runs=shortlists),
+        Step("sync", True, ("doxo", "sync", "--dry-run"), runs=shortlists),
+        Step("check", True, ("doxo", "check")),  # the gate, always runnable: it reads the Review and writes nothing
     )
     todo = next(step for step in steps if step.runs and step.owed)
     return Standing(name, tuple(stage for stage, _ in OUTPUT if ran(stage, search, review)), unscreened,
-                    todo.name, todo.next)
+                    todo.name, todo.next, todo.argv)
 
 
 def report(review):

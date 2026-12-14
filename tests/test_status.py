@@ -13,7 +13,8 @@ bytes against, and `doxo dedupe` needs only the arXiv check it makes about a **W
 Later tickets extend this file: `--json` (bautheac/doxo#175), the missing credentials of the next stage
 (bautheac/doxo#176), and the decisions an agent screen is waiting to have accepted (bautheac/doxo#180).
 """
-import json, os, re, unittest
+import json, os, re, shutil, shlex, tempfile, unittest
+from unittest import mock
 
 import test_search
 from fake_network import ENV, Response, offline, run_doxo, throwaway_review, write
@@ -468,6 +469,71 @@ class ReportNamesOnlyWhatDoxoOffers(unittest.TestCase):
         for line in said:
             if line.startswith("doxo "):
                 self.assertIn(line.split()[1], offered, f"doxo status says to run {line!r}, which is no command")
+
+
+def empty(request):
+    """An answer with nothing found, from any source, so a stage runs to the end of its queries."""
+    if "arxiv" in request.url:
+        return Response('<feed xmlns="http://www.w3.org/2005/Atom"></feed>')
+    return Response({"results": [], "meta": {"count": 0}, "total": 0})
+
+
+def recommended(printed):
+    """The `next:` lines of a report, one per **Search**, as printed."""
+    return [line[len(NEXT):] for line in printed.splitlines() if line.startswith(NEXT)]
+
+
+class RecommendationsAreCopyable(unittest.TestCase):
+    """A `next:` line is meant to be pasted back, so it has to split into the words the stage takes.
+
+    The **Search**'s folder reaches the line as an absolute path, and `doxo.toml` may sit under one with a space
+    in it: a researcher's `My Review` folder, a drive named for a sentence. A path interpolated raw is then two
+    words where the stage wants one, and the command the report told the researcher to run dies in argparse
+    before it reads anything. `shlex.split` of the printed line against the words the report meant is the
+    assertion that says the line is executable; searching it for a quote character passes on a line quoted in the
+    wrong place, and an empty **Review** or a Search name alone cannot reach the case at all.
+    """
+
+    def setUp(self):
+        parent = tempfile.mkdtemp(prefix="My Review ")
+        self.addCleanup(shutil.rmtree, parent, True)
+        with mock.patch.object(tempfile, "tempdir", parent):
+            self.review = throwaway_review(self, NAME)
+        self.search = self.review.search(NAME)
+        self.assertIn(" ", str(self.review.root), "the Review did not land under a folder with a space")
+        write(self.search / "records.jsonl", [{"source": "openalex", "query": "Q1", "title": "One",
+                                              "doi": "10.1/one", "arxiv": None}])
+        # The work carries its OpenAlex ID, so `doxo snowball` resolves the seed without asking which ID a DOI
+        # maps to, and the only request the run makes is for the works it cites.
+        write(self.search / "works.jsonl", [{"id": "W0001", "title": "One work", "doi": "10.1/one",
+                                            "arxiv": "2401.00001", "openalex": "W42"}])
+        (self.search / DECISIONS).write_text("W0001 inc I1\n", encoding="utf-8")
+
+    def test_the_snowball_line_it_prints_splits_into_the_words_the_stage_takes(self):
+        (self.search / SEEDS).write_text("W0001\n", encoding="utf-8")
+
+        said = recommended(status(self, self.review))
+
+        self.assertEqual(len(said), 1, said)
+        self.assertEqual(shlex.split(said[0]), ["doxo", "snowball", NAME, "1", str(self.search / SEEDS)],
+                         "the recommended command does not split into what doxo snowball takes")
+
+    def test_the_same_line_reaches_the_stage_instead_of_argparse(self):
+        """Code 2 is argparse refusing the words; the stage itself may stop for its own reasons and that is fine."""
+        (self.search / SEEDS).write_text("W0001\n", encoding="utf-8")
+        words = shlex.split(recommended(status(self, self.review))[0])
+
+        printed, code = run_doxo(words[1:], self.review.root, empty)
+
+        self.assertNotEqual(code, 2, f"doxo refused the line doxo status printed {words}: {printed}")
+        self.assertNotIn("Traceback", printed)
+        self.assertTrue((self.search / "snowball-1.jsonl").exists(), "the round the line asked for did not happen")
+
+    def test_the_file_a_hand_step_names_is_one_word_to_copy(self):
+        said = recommended(status(self, self.review))
+
+        self.assertEqual(shlex.split(said[0])[-1], str(self.search / SEEDS),
+                         "the seed list in the hand step splits in two, so it is not one path to copy")
 
 
 class SeveralSearches(unittest.TestCase):
