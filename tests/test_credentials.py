@@ -928,6 +928,28 @@ class StoringAndReportingACredential(unittest.TestCase):
         self.assertIn("credentials.toml", stopped)
         self.assertNotIn("sk-OLD-old-old", stopped, "the line about the failure printed a key")
 
+    def test_the_first_store_of_the_first_name_is_parsed_before_it_is_written(self):
+        """The text is validated on every write, creation included, not only on a rewrite.
+
+        A first store into an absent file used to skip the parse, so a value that serialises into TOML the
+        parser refuses came back as a success -- and every later stage then failed its preflight reading that
+        file, including a stage whose own keys were exported, because the file is read whole. So: refuse the
+        bad one before anything is on disk, and read the good one back through the lookup.
+        """
+        bad, good = "sk-A1b2C3\x7f", "sk-A1b2C3\"d4E5"  # a raw DEL, and a quote that has to survive escaping
+
+        stopped, held, names = self.refused("openalex_api_key", bad)
+        self.assertIn("control character", stopped)
+        self.assertIsNone(held, "the refused first store left a file behind")
+
+        written, _, _, stopped = self.stored("core_api_key", good)
+        self.assertIsNone(stopped, written)
+        self.assertIn('core_api_key = "sk-A1b2C3\\"d4E5"', written, written)
+        with credentials_home(written.rstrip("\n")):
+            with unset("core_api_key"):
+                with faked(offline):
+                    self.assertEqual(self.module().credential("core_api_key"), good, "it did not read back")
+
     def test_the_platform_wait_the_store_uses_is_the_one_it_claims(self):
         """`LOCK` is the whole answer to "can two writers wait for each other here", so say what it is.
 
@@ -1016,6 +1038,7 @@ class StoringAndReportingACredential(unittest.TestCase):
                 ("no link", "altero_api_url", "library.example", "link"),
                 ("too short", "openalex_api_key", "sk", "short"),
                 ("the trial key", "serpapi_key", "demo", "watermark"),
+                ("a control character", "openalex_api_key", f"sk-A1b2C3\x1b{SECRET}", "control character"),
                 ("a link for a key", "openalex_api_key", "https://example.org/k", "colon"),
                 ("an address for a key", "core_api_key", "me@example.org", "at-sign"),
                 ("a path for a key", "altero_api_key", f"/home/me/{SECRET}", "slash"),

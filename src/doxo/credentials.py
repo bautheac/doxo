@@ -81,6 +81,9 @@ KEY_LINE = re.compile(r"""^\s*(?:"([^"]+)"|([A-Za-z0-9_.-]+))\s*=(?!=)""")
 TABLE_LINE = re.compile(r"^\s*\[")
 SPOT = re.compile(r"\bline (\d+)")
 ONE_WORD = re.compile(r"\s")
+# TOML forbids these inside a basic string, so a value carrying one cannot be stored as text at all: an
+# API key holds no control character, and a paste that brought one along brought more than the key.
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 # The shapes a value has to have to be worth storing, per kind of name. Each rule answers a mistake a
 # researcher actually makes: an address with no @ in it, a link with no scheme, a paste that came out short,
@@ -274,8 +277,7 @@ def store(name, value):
                      f"flat list of names, {write_tail(path)}")
         text = ("\n".join([*[line for line in lines if key_of(line) != name],
                            f"{name} = {quoted(value)}"]) + "\n")
-        if path.exists():
-            _refuse_a_rewrite_that_loses_a_name(path, text, name)
+        _refuse_a_rewrite_that_loses_a_name(path, text, name, value)
         _write_0600(path, text)
     return path
 
@@ -299,6 +301,9 @@ def refusal(name, value):
         return "an empty value is a placeholder, not a credential, and doxo would read the name as unset"
     if ONE_WORD.search(value):
         return "a credential is one word, with no space or line break in it"
+    if CONTROL.search(value):
+        return ("a credential holds no control character, and this value carries one: a paste brought more "
+                "than the key")
     if not address(name) and SEPARATOR.search(value):
         return ("a credential holds no colon, slash or at-sign: what was given is a link, a path or an "
                 "address, not the key the name stands for")
@@ -374,26 +379,32 @@ def key_of(line):
 
 
 def quoted(value):
-    """`value` as a TOML text value. doxo refuses a value with a space in it, so the only characters that
-    need an escape are the quote and the backslash."""
+    """`value` as a TOML text value: only the quote and the backslash need an escape, because `refusal` has
+    already turned away a space, a line break and any control character -- the rest of what TOML forbids in a
+    basic string. `_refuse_a_rewrite_that_loses_a_name` parses the line anyway, so that claim is checked and
+    not assumed."""
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _refuse_a_rewrite_that_loses_a_name(path, text, name):
-    """Stop unless the rewritten file parses and still holds every other name the file held.
+def _refuse_a_rewrite_that_loses_a_name(path, text, name, value):
+    """Stop unless the text about to be persisted parses, holds `name` as `value`, and keeps the other names.
 
-    The rewrite is line based, so a value written across several lines, or a name the file holds twice, would
-    come out of it changed. doxo's file is flat and one line per name; one that is not is refused rather than
-    quietly rewritten.
+    This runs on every write, including the first one into an absent file -- which is the case that used to
+    skip it, and the one that mattered: a value that serialises into TOML the parser refuses returned success,
+    and every later stage then failed its preflight on a file it could not read, even a stage whose own keys
+    were exported, because the file is read whole. A name doxo never reads is left alone, so a line of the
+    researcher's own is no error.
     """
     lost = (f"doxo cannot rewrite the credentials file {path}: it holds a line doxo would change, "
             f"{write_tail(path)}")
-    held = {key: value for key, value in file_values().items() if key != name}  # a bad file stops first
     try:
         after = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
         sys.exit(lost)
-    if {key: value for key, value in after.items() if key != name} != held:
+    if after.get(name) != value:
+        sys.exit(lost)  # what doxo wrote is not what doxo would read: an escape it did not expect
+    held = {key: had for key, had in file_values().items() if key != name}  # a bad file stops first
+    if {key: had for key, had in after.items() if key != name} != held:
         sys.exit(lost)
 
 
