@@ -33,22 +33,37 @@ def fields(root):
             "collection": root.name}
 
 
+def quoted(value):
+    """A field's value as doxo.toml states it, and as the run prints it.
+
+    JSON quotes a string the way TOML does, but its default would write a character outside the basic plane --
+    which a folder name may well hold -- as a pair of surrogate escapes, and TOML refuses those: the command
+    would report a Review that every stage then stops on. UTF-8 is what `doxo.review` reads a config as.
+    """
+    return json.dumps(value, ensure_ascii=False)
+
+
 def text(root):
-    """doxo.toml for this folder: one `name = value` line each. JSON quotes strings as TOML does."""
-    return "".join(f"{name} = {json.dumps(value)}\n" for name, value in fields(root).items())
+    """doxo.toml for this folder: one `name = value` line each."""
+    return "".join(f"{name} = {quoted(value)}\n" for name, value in fields(root).items())
 
 
 def create(here):
     """Make this folder a Review, and name what it made, for the run to say so.
 
     The searches folder is made before the config is written, so a run stopped in the middle leaves a folder
-    and no `doxo.toml` pointing at a place that is not there.
+    and no `doxo.toml` pointing at a place that is not there. A file of that name stops the run instead,
+    because the config would point both the searches and the bibliography at it.
     """
+    searches = here / SEARCHES
+    if searches.exists() and not searches.is_dir():
+        sys.exit(f"{searches} is a file, not the folder of Searches doxo.toml names: doxo init wrote nothing, "
+                 "move it aside and run it again")
     made = [review.CONFIG]
-    if not (here / SEARCHES).exists():
-        (here / SEARCHES).mkdir()
+    if not searches.exists():
+        searches.mkdir()
         made.append(f"{SEARCHES}/")
-    (here / review.CONFIG).write_text(text(here))
+    (here / review.CONFIG).write_text(text(here), encoding="utf-8")
     return " and ".join(made)
 
 
@@ -70,6 +85,6 @@ def main(argv):
         if above is not None:
             sys.exit(f"{above} is the config of the Review this folder sits in: doxo init wrote nothing here, "
                      f"run it in {above.parent}")
-        print(f"created {create(here)}: the Review {json.dumps(here.name)} holds its Searches in {SEARCHES}/ "
+        print(f"created {create(here)}: the Review {quoted(here.name)} holds its Searches in {SEARCHES}/ "
               f"and writes its bibliography to {BIBLIOGRAPHY}")
     print(f"next: run doxo guide, then make your first Search in {SEARCHES}/")

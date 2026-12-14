@@ -91,6 +91,19 @@ class WritesTheReview(unittest.TestCase):
 
         self.assertTrue((here / "research").is_dir())
 
+    def test_a_file_where_the_searches_folder_goes_stops_and_writes_nothing(self):
+        """A folder named `research` would make the config point both its searches and its bibliography at a
+        file, so the new **Review** would stop on its own paths in `doxo check`. Better one line now."""
+        here = project(self)
+        (here / "research").write_text("a note, not a folder\n")
+
+        printed, code = run_doxo(["init"], here, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn("research", printed)
+        self.assertFalse((here / "doxo.toml").exists(), "doxo init wrote a config pointing at a file")
+        self.assertEqual((here / "research").read_text(), "a note, not a folder\n", "doxo init overwrote the file")
+
     def test_it_prints_what_it_created_and_the_next_step(self):
         here = project(self)
 
@@ -165,6 +178,21 @@ class TheWrittenConfigIsTheOneDoxoReads(unittest.TestCase):
         self.assertIn("search data consistent", printed,
                       f"doxo check did not read the Review as a whole one: {printed}")
         self.assertNotIn("doxo.toml", printed, f"doxo check stopped on the config `doxo init` wrote: {printed}")
+
+    def test_a_folder_name_outside_the_basic_plane_still_gives_a_review_doxo_reads(self):
+        """A researcher names their own folder, and an emoji or a rare character in that name is a collection
+        name all the same. Quoting it as a JSON surrogate pair writes a `doxo.toml` that TOML refuses, so the
+        run would report a Review that every stage then stops on, and rerunning init would leave the broken
+        file as it is."""
+        here = project(self, "Review \U0001f52c")
+
+        created, code = run_doxo(["init"], here, offline)
+        self.assertEqual(code, 0, created)
+        self.assertEqual(tomllib.loads((here / "doxo.toml").read_text())["collection"], "Review \U0001f52c")
+
+        printed, code = run_doxo(["check"], here, offline)
+
+        self.assertEqual(code, 0, printed)
 
 
 class AsksNothingSendsNothing(unittest.TestCase):
