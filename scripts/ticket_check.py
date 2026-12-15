@@ -29,7 +29,7 @@ import sys
 
 CITED = re.compile(r"(?<![\w/.-])((?:src|tests|docs|scripts)/[\w./-]+?\.(?:py|md|sh|toml|txt))(?::(\d+))?")
 QUALIFIED = re.compile(r"([\w][\w.^~/@-]*):$")
-FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([ \t]*\S[^\n]*)?$")
+FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*(\S[^\n]*)?$")
 UNRESOLVED = object()
 
 
@@ -66,11 +66,13 @@ def unquoted(body):
     Delimiters are read line by line rather than counted: a run of three or more backticks or tildes opens a block
     that only a run of the same character, at least as long and carrying no info string, closes. A ticket quoting
     Markdown that itself contains a fence is the reason. Counting occurrences instead leaves prose after the closing
-    fence in a discarded segment, and a citation the tool never read is the defect this script exists to name.
+    fence unchecked, and a citation the tool never read is the defect this script exists to name. Space or a tab
+    after a delimiter belongs to the fence rather than to an info string, and line endings are dropped before
+    matching, so a body saved with CRLF still closes its blocks.
     """
     prose = []
     block = None
-    for line in body.splitlines(keepends=True):
+    for line in body.splitlines():
         mark = FENCE_LINE.match(line)
         if block is None:
             if mark:
@@ -79,7 +81,7 @@ def unquoted(body):
                 prose.append(line)
         elif mark and mark.group(2) is None and mark.group(1)[0] == block[0] and len(mark.group(1)) >= block[1]:
             block = None
-    return ["".join(prose)]
+    return ["\n".join(prose)]
 
 
 def revision_before(segment, start):

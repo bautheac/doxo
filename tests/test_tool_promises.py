@@ -150,6 +150,13 @@ class AQuotedPathIsNotACitation(unittest.TestCase):
     def test_a_tilde_fence_is_a_quotation_too(self):
         self.assertEqual(self.stale("~~~\ndocs/agreement-notes.md inside\n~~~\n"), [])
 
+    def test_a_closer_carrying_trailing_space_still_closes_the_block(self):
+        self.assertEqual(self.stale("```\ndocs/agreement-notes.md quoted\n```   \nthen `docs/agreement-notes.md`\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
+
+    def test_a_body_saved_with_crlf_endings_still_closes_its_fences(self):
+        self.assertEqual(self.stale("```\r\ndocs/agreement-notes.md quoted\r\n```\r\n"), [])
+
 
 def transcript(lines):
     """A session file holding these records, in the shape the tool reads."""
