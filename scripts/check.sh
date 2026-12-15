@@ -7,14 +7,13 @@ cd "$(dirname "$0")/.."
 # and restores it, so two gates sharing a checkout are two processes editing the sources the other is
 # judging, and both can print the clean verdict while neither measured the tree it names. That happened: a
 # run measured three interpreters by starting three gates in one tree, and the only trustworthy numbers were
-# the rerun in three separate worktrees (bautheac/doxo#259). The lock lives in the tree's own git directory
-# so parallel worktrees and CI's parallel jobs keep running side by side, and the exported tree the
-# pre-commit hook uses has no git directory to hold one, so it falls back to a name derived from its own path.
-if git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null); then
-    lock="$git_dir/doxo-check.lock"
-else
-    lock="${TMPDIR:-/tmp}/doxo-check-$(printf %s "$PWD" | cksum | tr -d ' ')"
-fi
+# the rerun in three separate worktrees (bautheac/doxo#259). The lock is a folder in the tree rather than one
+# in the git directory, because a tree reaches its gate through more than one door: `scripts/check-314.sh`
+# mounts the working tree alone into a container, where a linked worktree's git directory is not on the other
+# side of that mount, so a lock stored beside the metadata would be two different locks for one tree. A name
+# in the tree is the same folder to the host, to the container and to every worktree of it, and it is ignored,
+# so an interrupted run leaves no dirty-looking checkout behind beyond the lock it says to remove.
+lock=.doxo-check.lock
 if ! mkdir "$lock" 2>/dev/null; then
     echo "check.sh: a gate is already running for this tree ($lock)." >&2
     echo "Wait for it, or run this one in a worktree of its own; a tree two gates share answers neither." >&2

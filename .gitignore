@@ -10,3 +10,7 @@ dist/
 .qwen/tmp/
 .qwen/worktrees/
 .claude/worktrees/
+
+# The lock `scripts/check.sh` holds for one gate per tree. Ignored so an interrupted run leaves a
+# clean-looking checkout, which is the reason the repository says its own worktree folders are ignored.
+.doxo-check.lock

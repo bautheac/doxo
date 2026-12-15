@@ -11,6 +11,8 @@ import pathlib, re, shlex, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = ROOT / "/".join(["scripts", "check.sh"])  # the folder name is kept out of tests by test_docs
 MUTATOR = "/".join(["scripts", "mutation_check.py"])  # the same reason
+GITIGNORE = ROOT / ".gitignore"
+LOCK = ".doxo-check.lock"
 
 
 OPERATORS = {"&&", "||", ";", "|", "&"}
@@ -124,13 +126,16 @@ class TheGateIsPathScoped(unittest.TestCase):
                 self.assertEqual([w for words in commands(line) for w in whole_tree_words(words)], [])
 
 
-def lock_problems(text):
+def lock_problems(text, ignores=None):
     """Every way the gate can leave a second run in the same tree unrefused, named.
 
     Read as text, with the same shape as the scan above: the property is about the order the steps run in, so
     it is the position of the mutating step that gives the lock its meaning. A lock taken after that step is
-    a lock around nothing, and a lock nobody removes is a gate that blocks its own tree.
+    a lock around nothing, and a lock nobody removes is a gate that blocks its own tree. `ignores` is the
+    `.gitignore` list the lock has to appear in, so the case where it does not can be run and not argued.
     """
+    if ignores is None:
+        ignores = GITIGNORE.read_text(encoding="utf-8").splitlines()
     step = text.find(MUTATOR)
     held = text.find('mkdir "$lock"')
     if step == -1:
@@ -139,10 +144,11 @@ def lock_problems(text):
         return ["the gate takes no lock before the step that rewrites sources in place"]
     setup, contended = text[:step], text[held:step]
     problems = []
-    if not re.search(r'lock="\$git_dir/', setup):
-        problems.append("the lock is not the tree's own, so separate worktrees wait on one path")
-    if "--absolute-git-dir" not in setup:
-        problems.append("the tree's own git directory is never resolved, so a worktree locks its parent")
+    if f"lock={LOCK}" not in setup.splitlines():
+        problems.append("the lock is not a folder of the tree itself, so a container mounting that tree takes a "
+                        "different lock from the host running beside it")
+    if LOCK not in ignores:
+        problems.append("the lock is not ignored, so an interrupted run leaves the checkout looking dirty")
     if not re.search(r"\bexit [1-9]\b", contended):
         problems.append("a contended lock lets the second run carry on and print a verdict anyway")
     if 'rmdir "$lock"' not in contended or "EXIT" not in contended:
@@ -168,12 +174,26 @@ class TheGateRunsOncePerTree(unittest.TestCase):
         for broken in (gate.replace('if ! mkdir "$lock" 2>/dev/null; then', 'if false; then'),
                        gate.replace("    exit 1\nfi", "    echo carried on anyway\nfi"),
                        gate.replace("trap 'rmdir \"$lock\" 2>/dev/null || true' EXIT\n", ""),
-                       gate.replace('lock="$git_dir/doxo-check.lock"', 'lock=/tmp/doxo-check.lock'),
-                       gate.replace('if git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null); then',
-                                    'if git_dir=$(git rev-parse --git-common-dir 2>/dev/null); then'),
+                       gate.replace(f"lock={LOCK}", "lock=/tmp/doxo-check.lock"),
+                       gate.replace(f"lock={LOCK}", 'lock="$git_dir/doxo-check.lock"'),
                        gate.replace(f"uv run -q python {MUTATOR}", "uv run -q echo gone")):
             with self.subTest(broken=broken[:60]):
                 self.assertNotEqual(lock_problems(broken), [])
+
+    def test_a_lock_outside_the_tree_is_two_locks_for_one_tree(self):
+        """The rule the container taught the design.
+
+        `check-314.sh` mounts the working tree alone at /w, so for a linked worktree the git directory is not
+        reachable from inside that container: `git rev-parse --absolute-git-dir` over a `.git` file pointing
+        outside the mount exits 128, which was reproduced. A lock stored beside that metadata is a different
+        folder for the host run and the container run of one tree, and each edits what the other is judging.
+        """
+        moved = GATE.read_text().replace(f"lock={LOCK}", 'lock="$git_dir/x"')
+        self.assertTrue(any("container" in problem for problem in lock_problems(moved)))
+
+    def test_a_lock_nobody_ignores_leaves_the_checkout_looking_dirty(self):
+        self.assertTrue(any("ignored" in problem
+                            for problem in lock_problems(GATE.read_text(), ignores=[])))
 
 
 if __name__ == "__main__":
