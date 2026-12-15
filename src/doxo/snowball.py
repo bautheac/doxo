@@ -198,6 +198,9 @@ def main(argv):
         twin = openalex_by_title.get(title_key(c.get("title")))
         if twin:
             twin["via"] = sorted({*twin["via"], *via})
+            for field in ("scholar", "scholar_cluster"):  # the IDs Scholar gave, which a later round asks with
+                if c.get(field) and not twin.get(field):
+                    twin[field] = c[field]
         else:
             out.append({**c, "via": via, "passes_rule": passes(f"{c.get('title', '')} {c.get('snippet', '')}")})
 

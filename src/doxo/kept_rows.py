@@ -32,7 +32,7 @@ from doxo.work_ids import WorkIds
 
 # What a work brings with it from another search. Counts and provenance are this run's own.
 FROM_ELSEWHERE = ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract",
-                  "retracted", "scholar_cluster")
+                  "retracted", "scholar", "scholar_cluster")
 # Where one work has several shortlist rows or screens, the status of the highest rank speaks.
 RANK = {"inc": 2, "unres": 1, "exc": 0}
 
