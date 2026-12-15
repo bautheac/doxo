@@ -23,6 +23,7 @@ Text passed to `gh` inside double quotes is still shell text. A backtick runs as
 - Write the body to a file and pass `--body-file`. A heredoc with a quoted delimiter (`<<'EOF'`) is safe; an unquoted one is not.
 - A title has no file form, so quote it in single quotes. `--title "`doxo agreement` divides by zero"` ran `doxo` as a substitution and filed the issue under a title missing its subject.
 - After a post that matters, read the stored value back (`gh issue view <n> --json title,body`, or `gh api repos/<owner>/<repo>/issues/comments/<id> --jq .body`) and look for the identifiers that must be present. When a command printed a shell warning and exited 0, treat the output as suspect rather than successful.
+- The read-back is its own command. `--json` belongs to the view commands, not the edit ones: `gh pr edit <n> --body-file <path> --json url --jq .url` exits 1 with `unknown flag: --json` on `gh` 2.101.0, and the body was already posted by then, so asking the edit to answer as well loses the read-back and not the write.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
