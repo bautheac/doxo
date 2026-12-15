@@ -165,6 +165,26 @@ class Import(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual((rows[0]["doi"], rows[0]["eid"]), ("10.1/a", "e1"))
 
+    def test_a_repaired_title_keeps_the_work_of_an_entry_with_no_doi(self):
+        text = "TY  - JOUR\nTI  - A long enough title about analyst reports\nPY  - 2024\n" \
+               "UR  - https://x/?eid=2-s2.0-1&y=2\nER  - \n"
+        self.import_text("one.ris", text)
+        works = self.search / "works.jsonl"
+
+        def dedupe():
+            printed, code = run_doxo(["dedupe", NAME], cwd=self.review.root, serve=offline)
+            self.assertEqual(code, 0, printed)
+            return [json.loads(l) for l in works.read_text().splitlines()]
+
+        (first,) = dedupe()
+        self.assertEqual(first["eid"], "2-s2.0-1")
+        works.write_text(json.dumps({**first, "title": "A hand-repaired and different title"}) + "\n")
+
+        (again,) = dedupe()
+
+        self.assertEqual(again["id"], first["id"])
+        self.assertEqual(again["title"], "A hand-repaired and different title")
+
     def test_a_scopus_csv_row_with_no_title_names_its_line(self):
         bad = self.review.root / "bad.csv"
         bad.write_text("Authors,Title,Year,EID\nA B,Fine,2024,e1\nC D,,2023,e2\n")
