@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Run scripts/check.sh on the interpreter CI tests, which is not any interpreter on this box.
+# Run scripts/check.sh on a second build of the pinned interpreter, taken from a container image.
 # Usage: bash scripts/check-314.sh [image, default python:3.14]
-# docs/development.md keeps the reason: check.yml asks for no Python, so CI takes the runner's, while this
-# machine answers 3.13 for python3 and 3.12 for `uv run` (bautheac/doxo#192). A green local gate is then one
-# interpreter's opinion, and the merge wants the other one too.
+# `.python-version` pins 3.14, so the everyday gate and CI already agree on the minor version, which is what
+# bautheac/doxo#192 was about. This script answers the narrower question left over: whether a change depends on
+# the patch level it happened to be tested at. Three builds of 3.14 are in play and none is another's copy --
+# the image's 3.14.11, uv's managed 3.14.10, the runner's 3.14.4 -- so run it before merging anything that
+# touches test ordering or a standard-library version.
 # Inside the image, three settings are not defaults. It ships no shellcheck, so the gate's last step would
 # not run at all and the log would still read green two lines earlier. UV_PROJECT_ENVIRONMENT points uv at a
 # venv in the container: left at .venv, uv replaces the checkout's own with files the host user cannot delete.

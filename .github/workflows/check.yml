@@ -10,5 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # No python-version input on purpose: the interpreter comes from the repository's `.python-version`, so
+      # this job, every contributor's `uv run` and the pre-commit hook all resolve the same pin, and one file
+      # has to change when doxo moves.
       - uses: astral-sh/setup-uv@v6
       - run: bash scripts/check.sh
