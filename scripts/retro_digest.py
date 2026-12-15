@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Digest Qwen Code session transcripts into redacted, compact retro evidence.
+
+Transcripts are large (a two-day run is tens of megabytes) and ~94% of their
+lines are `ui_telemetry` records, so reading them directly is not an option.
+This tool turns one session, with its delegated subagent transcripts, into
+the handful of numbers and quotations a retrospective actually argues from.
+Secrets are redacted from every output.
+
+Usage
+  retro_digest.py locate [--project PATH]             list candidate session transcripts
+  retro_digest.py stats TRANSCRIPT                    call mix, failures, user messages
+  retro_digest.py briefs TRANSCRIPT                   delegation prompts and their fields
+  retro_digest.py subagents PARENT_ID [--dir DIR]     per-subagent cost and failed commands
+  retro_digest.py grep TRANSCRIPT PATTERN             redacted fragments around an incident
+
+Default transcript root: ~/.qwen/projects/<cwd-slug>/chats
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import glob
+import json
+import os
+import re
+import sys
+from datetime import datetime
+
+SECRET = re.compile(
+    r"(AIza[0-9A-Za-z_-]{8,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Za-z0-9_-]{28,}\.ey[A-Za-z0-9_-]{10,})"
+)
+
+
+def redact(text: str) -> str:
+    """Strip anything shaped like a credential before it reaches stdout."""
+    return SECRET.sub("[REDACTED]", text or "")
+
+
+def records(path: str):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("subtype") == "ui_telemetry":
+                continue
+            yield rec
+
+
+def calls(rec) -> list[tuple[str, dict]]:
+    """Every tool call in a record, unwrapping deferred tools."""
+    if rec.get("type") != "assistant":
+        return []
+    out = []
+    for part in rec.get("message", {}).get("parts", []):
+        fc = part.get("functionCall") or {}
+        args = fc.get("args") or {}
+        if fc.get("name") == "tool_call":
+            out.append((args.get("name", "?"), args.get("arguments") or {}))
+        elif fc.get("name"):
+            out.append((fc["name"], args))
+    return out
+
+
+def minutes(start: str, end: str) -> float:
+    try:
+        a = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        b = datetime.fromisoformat(end.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return float("nan")
+    return (b - a).total_seconds() / 60
+
+
+def project_root(explicit: str | None) -> str:
+    if explicit:
+        return os.path.abspath(explicit)
+    return os.getcwd()
+
+
+def slug(root: str) -> str:
+    return "-" + root.strip("/").replace("/", "-")
+
+
+def transcript_dir(root: str) -> str:
+    return os.path.expanduser(f"~/.qwen/projects/{slug(root)}")
+
+
+def cmd_locate(args) -> int:
+    base = transcript_dir(project_root(args.project))
+    chats = sorted(glob.glob(os.path.join(base, "chats", "*.jsonl")), key=os.path.getmtime)
+    print(f"project dir: {base}")
+    for path in chats:
+        size = os.path.getsize(path) / 1e6
+        stamp = datetime.fromtimestamp(os.path.getmtime(path)).isoformat(timespec="minutes")
+        head = next(records(path), None)
+        first = head.get("timestamp", "?") if head else "?"
+        cmd = ""
+        for rec in records(path):
+            if rec.get("subtype") == "slash_command":
+                cmd = rec.get("systemPayload", {}).get("rawCommand", "")
+                break
+        print(f"{size:7.1f} MB  {stamp}  starts {first}  {os.path.basename(path)[:8]}  {cmd[:60]}")
+    return 0
+
+
+def cmd_stats(args) -> int:
+    counts: collections.Counter = collections.Counter()
+    fails: collections.Counter = collections.Counter()
+    shells: collections.Counter = collections.Counter()
+    exits: collections.Counter = collections.Counter()
+    results = 0
+    biggest: list[tuple[int, str]] = []
+    users: list[tuple[str, str]] = []
+    pending: dict[str, str] = {}
+    turns = 0
+    for rec in records(args.transcript):
+        for name, call_args in calls(rec):
+            if rec.get("type") == "assistant":
+                counts[name] += 1
+                pending[call_args.get("id") or name] = name
+                if name == "run_shell_command":
+                    cmd = str(call_args.get("command", "")).strip()
+                    shells[cmd.split()[0] if cmd else "?"] += 1
+        if rec.get("type") == "assistant":
+            turns += 1
+        elif rec.get("type") == "tool_result":
+            tr = rec.get("toolCallResult", {})
+            # An errored result carries neither callId nor name, so it cannot be traced back to the call
+            # that produced it. Key it somewhere the report prints, or the failures vanish from view.
+            name = pending.get(tr.get("callId")) or tr.get("name") or "unresolved"
+            disp = tr.get("resultDisplay")
+            size = len(disp) if isinstance(disp, str) else len(json.dumps(disp or ""))
+            biggest.append((size, name))
+            results += 1
+            if tr.get("status") not in ("success", None):
+                fails[name] += 1
+                if isinstance(disp, dict):
+                    body = disp.get("response") or disp
+                    code = body.get("exitCode")
+                    if isinstance(code, int) and code:
+                        exits[code] += 1
+        elif rec.get("type") == "user" and rec.get("provenance") == "real_user":
+            text = "".join(p.get("text", "") for p in rec.get("message", {}).get("parts", []) if isinstance(p, dict))
+            if text.strip():
+                users.append((rec.get("timestamp", "?"), redact(text.strip().replace("\n", " "))))
+    print(f"assistant turns: {turns}   tool calls: {sum(counts.values())}   real user messages: {len(users)}")
+    print(f"tool results: {results}   failures: {sum(fails.values())}")
+    if fails:
+        print(f"  failures by tool: {dict(fails.most_common())}")
+    if exits:
+        print(f"  shell exit codes among them: {dict(exits.most_common())}")
+    print("\ncall mix (count, failures)")
+    for name, n in counts.most_common():
+        print(f"  {n:5d}  {name}{'  failures=' + str(fails[name]) if fails.get(name) else ''}")
+    print("\nshell first tokens")
+    for name, n in shells.most_common(15):
+        print(f"  {n:5d}  {name}")
+    print("\nlargest tool results (bytes)")
+    for size, name in sorted(biggest, reverse=True)[:10]:
+        print(f"  {size:9d}  {name}")
+    print("\nreal user messages")
+    for stamp, text in users:
+        print(f"  {stamp}  {text[:170]}")
+    return 0
+
+
+def cmd_briefs(args) -> int:
+    total = 0
+    for rec in records(args.transcript):
+        for name, call_args in calls(rec):
+            if name not in ("agent", "task"):
+                continue
+            total += 1
+            prompt = redact(str(call_args.get("prompt", "")))
+            print(f"\n--- {total}. {rec.get('timestamp')} type={call_args.get('subagent_type', '?')} "
+                  f"working_dir={'yes' if call_args.get('working_dir') else 'no'} len={len(prompt)}")
+            print(f"    {str(call_args.get('description', ''))[:160]}")
+            limit = args.full and len(prompt) or args.max_chars
+            print("    " + prompt[:limit].replace("\n", "\n    "))
+    print(f"\ntotal delegations: {total}")
+    return 0
+
+
+def cmd_subagents(args) -> int:
+    base = args.dir or os.path.expanduser(f"~/.qwen/projects/{slug(project_root(args.project))}/subagents")
+    if not args.dir and not glob.glob(os.path.join(base, "*")):
+        # Every other command takes a transcript path, so this one usually runs from wherever the retro
+        # skill lives rather than from the project. A session id is unique across stores, so search them
+        # all before reporting none: "0 transcripts" for a run that delegated is a wrong answer, not an
+        # empty one.
+        found = [c for c in sorted(glob.glob(os.path.expanduser("~/.qwen/projects/*/subagents")))
+                 if glob.glob(os.path.join(c, f"*{args.parent}*"))] if args.parent else []
+        if found:
+            base = found[0]
+    files = sorted(glob.glob(os.path.join(base, f"*{args.parent}*", "*.jsonl"))) if args.parent \
+        else sorted(glob.glob(os.path.join(base, "*", "*.jsonl")))
+    rows = []
+    for path in files:
+        counts: collections.Counter = collections.Counter()
+        shells: collections.Counter = collections.Counter()
+        errors: list[str] = []
+        stamps: list[str] = []
+        for rec in records(path):
+            stamps.append(rec.get("timestamp", ""))
+            for name, call_args in calls(rec):
+                counts[name] += 1
+                if name == "run_shell_command":
+                    cmd = str(call_args.get("command", "")).strip()
+                    shells[cmd.split()[0] if cmd else "?"] += 1
+                    for pat in args.watch or []:
+                        if re.search(pat, cmd):
+                            errors.append(f"{pat} -> {redact(cmd)[:150]}")
+        span = [s for s in stamps if s]
+        rows.append((min(span) if span else "?", max(span) if span else "?",
+                     sum(counts.values()), counts.most_common(4), shells.most_common(4), errors))
+    print(f"subagent transcripts: {len(rows)}  store: {base}")
+    total_min = total_calls = 0.0
+    for start, end, n, mix, shells, errors in sorted(rows):
+        dur = minutes(start, end)
+        total_min += dur or 0
+        total_calls += n
+        print(f"\n{start}  {dur:6.1f}min  calls={n}")
+        print(f"  mix: {mix}")
+        if shells:
+            print(f"  shell: {shells}")
+        for line in errors[:args.max_errors]:
+            print(f"  WATCH {line}")
+    print(f"\ntotals: {total_min/60:.1f} agent-hours, {int(total_calls)} subagent calls")
+    return 0
+
+
+def cmd_grep(args) -> int:
+    pat = re.compile(args.pattern, re.I)
+    hits = 0
+    for rec in records(args.transcript):
+        chunks: list[str] = []
+        for name, call_args in calls(rec):
+            if name == "run_shell_command":
+                chunks.append("CMD: " + str(call_args.get("command", "")))
+        for part in rec.get("message", {}).get("parts", []) if isinstance(rec.get("message"), dict) else []:
+            if part.get("text"):
+                chunks.append("TEXT: " + part["text"])
+        tr = rec.get("toolCallResult") or {}
+        if isinstance(tr.get("resultDisplay"), str):
+            chunks.append("RESULT: " + tr["resultDisplay"][:6000])
+        for chunk in chunks:
+            for m in pat.finditer(chunk):
+                seg = redact(chunk[max(0, m.start() - 200): m.start() + 300]).replace("\n", " ")
+                print(f"{rec.get('timestamp')} {chunk.split(':')[0]}: ...{seg}...")
+                hits += 1
+                if hits >= args.max_hits:
+                    return 0
+    print(f"({hits} hits)")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("locate", help="list candidate session transcripts")
+    p.add_argument("--project", help="project root (default: cwd)")
+    p.set_defaults(func=cmd_locate)
+
+    p = sub.add_parser("stats", help="call mix, failures, user messages")
+    p.add_argument("transcript")
+    p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("briefs", help="delegation prompts")
+    p.add_argument("transcript")
+    p.add_argument("--max-chars", type=int, default=1200)
+    p.add_argument("--full", action="store_true")
+    p.set_defaults(func=cmd_briefs)
+
+    p = sub.add_parser("subagents", help="per-subagent cost and watched commands")
+    p.add_argument("parent", nargs="?", help="parent session id (basename prefix)")
+    p.add_argument("--dir", help="subagents root override")
+    p.add_argument("--project", help="project root for the default subagents dir")
+    p.add_argument("--watch", action="append", default=[], help="regex; repeatable")
+    p.add_argument("--max-errors", type=int, default=5)
+    p.set_defaults(func=cmd_subagents)
+
+    p = sub.add_parser("grep", help="redacted fragments matching a pattern")
+    p.add_argument("transcript")
+    p.add_argument("pattern")
+    p.add_argument("--max-hits", type=int, default=40)
+    p.set_defaults(func=cmd_grep)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

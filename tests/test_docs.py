@@ -375,7 +375,8 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
         """The stages left the scripts folder for good. What is there now is this repository's own tooling,
         and a stage script put back there fails this check by name."""
         self.assertEqual(sorted(p.name for p in (ROOT / "scripts").iterdir()),
-                         ["check.sh", "mutation_check.py", "pr-review.sh", "release-check.sh", "secret_scan.py"])
+                         ["check-314.sh", "check.sh", "mutation_check.py", "pr-review.sh", "release-check.sh",
+                          "retro_digest.py", "secret_scan.py", "ticket_check.py"])
 
 
 class TestsCiteOnlyWhatAReaderCanOpen(unittest.TestCase):
