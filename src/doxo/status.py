@@ -423,7 +423,11 @@ def stops_without(command):
     return ()  # a module that declares no name stops for no key
 
 
-def missing_keys(argv):
+# What a stage stops for only where the Review asks for it: the stage, the Review field that asks, and the name.
+CONDITIONAL = {"snowball": ("scholar_cited_by", "serpapi_key")}
+
+
+def missing_keys(argv, review):
     """The credentials the recommended command stops for and nothing sets: the names, never a value.
 
     None where the step is no command at all -- one of the three steps a person does by hand -- because such a step
@@ -435,8 +439,11 @@ def missing_keys(argv):
     """
     if not argv:
         return None
-    return tuple(name for name in stops_without(argv[1])
-                 if credentials.state(name).startswith(credentials.NOT_SET))
+    names = list(stops_without(argv[1]))
+    field, name = CONDITIONAL.get(argv[1], (None, None))
+    if field and getattr(review, field):
+        names.append(name)
+    return tuple(name for name in names if credentials.state(name).startswith(credentials.NOT_SET))
 
 
 def standing(search, review):
@@ -520,7 +527,7 @@ def standing(search, review):
     )
     todo = next(step for step in steps if step.runs and step.owed)
     return Standing(name, tuple(stage for stage, _ in OUTPUT if ran(stage, search, review)), unscreened,
-                    todo.name, todo.next, todo.argv, missing_keys(todo.argv), awaiting)
+                    todo.name, todo.next, todo.argv, missing_keys(todo.argv, review), awaiting)
 
 
 def report(review):

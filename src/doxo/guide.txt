@@ -72,10 +72,17 @@ collection = "My review"                  # the library collection
 ```
 
 `sources` is the one optional field: a list of the Sources `doxo search`
-asks, out of openalex, semanticscholar, core and arxiv. Without it doxo asks
-all four. A Source the Review leaves out is never contacted by `doxo search`,
-key set or not. The other services a run asks (Crossref, Unpaywall, SerpAPI
-and the library) are not Searches' to pick, so they cannot be listed there.
+asks, out of openalex, semanticscholar, core, arxiv and scholar. Without it
+doxo asks the first four. Scholar is Google Scholar through SerpAPI, which is
+paid per page, so it is asked only where you name it. A Source the Review
+leaves out is never contacted by `doxo search`, key set or not. The other
+services a run asks (Crossref, Unpaywall and the library) are not Searches'
+to pick, so they cannot be listed there. Two more optional fields are for
+Scholar: `scholar_pages = 2`, the pages of 20 results one query is asked for,
+and `scholar_cited_by = true`, which lets `doxo snowball` ask Scholar who cites
+a seed. A page is a SerpAPI credit, and `scholar_log.tsv` in the Search keeps
+the account. Give a query family a `scholar = '...'` string, in Scholar's own
+syntax, to have it asked; a family without one is not.
 
 Writing the file by hand is still allowed, and doxo reads whatever is there.
 Every field, in full:
@@ -128,7 +135,7 @@ The names, and the stages that ask each one:
     unpaywall_email             add, access
     semantic_scholar_api_key    expand, versions; optional for search, dedupe, snowball
     crossref_mailto             expand, bibliography
-    serpapi_key                 versions
+    serpapi_key                 versions; optional for search, snowball (Scholar)
     zotero_api_url              sync
     zotero_api_key              sync
     zotero_user_id              sync
@@ -228,8 +235,9 @@ line, for the snowball round after them. A command takes a Search's name,
 never a path, and stops with the Search's names if it has no folder for it.
 
 1. doxo search
-    Ask OpenAlex, Semantic Scholar, CORE and arXiv with the queries of one
-    Search, writing its records.jsonl and hits.tsv. A Source whose key is not
+    Ask OpenAlex, Semantic Scholar, CORE and arXiv, and Google Scholar where
+    the Review names it, with the queries of one Search, writing its
+    records.jsonl and hits.tsv, and records_scholar.jsonl for Scholar. A Source whose key is not
     set is skipped rather than fatal: the run names the variable, sends that
     Source nothing, and records the skip in hits.tsv, so the Sources that need
     no key still answer. This stage truncates records.jsonl, so read the data
@@ -245,7 +253,10 @@ never a path, and stops with the Search's names if it has no folder for it.
 
 3. doxo snowball
     Follow the citations of the Works you included, both directions, one
-    round at a time from a seeds file, writing snowball-<round>.jsonl.
+    round at a time from a seeds file, writing snowball-<round>.jsonl. With
+    scholar_cited_by = true in doxo.toml, Google Scholar is asked who cites
+    each seed too: the seed's cluster ID is on its works row or under
+    [scholar_seeds] in search.toml.
 
     HUMAN: screen what the round found, the same way.
 

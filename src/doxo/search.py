@@ -1,4 +1,4 @@
-"""Seed search (protocol Stage 1) across OpenAlex, Semantic Scholar, CORE and arXiv.
+"""Seed search (protocol Stage 1) across OpenAlex, Semantic Scholar, CORE and arXiv, and Google Scholar where asked.
 
 Usage:
   doxo search <search>
@@ -9,6 +9,14 @@ The queries and years come from the Search's own search.toml. The optional secon
 
 The Review's doxo.toml may name the Sources it searches. A Source it leaves out is never asked, key
 set or not, and naming one on the command line stops rather than silently doing nothing.
+
+Google Scholar, through SerpAPI, is a fifth Source a Review turns on by naming "scholar" in its `sources`:
+it costs a SerpAPI credit per page, so without that it is never asked. It is asked each query family's
+`scholar` string, as written, for `scholar_pages` pages of 20 results (2 unless the Review says), published
+from the Search's from_year; a family with no `scholar` string is not asked of it. Its records go to
+<search>/records_scholar.jsonl, which a run of the whole Search or of a scholar:query pair rewrites for the
+queries it asked, and the pages it spent are appended to <search>/scholar_log.tsv. It stops when serpapi_key
+is missing, as every Source does, and skips it when other Sources remain.
 
 Writes <search>/records.jsonl (one normalised record per hit) and <search>/hits.tsv
 (source, query, http, hits reported, records kept). A run with no source:query truncates both.
@@ -24,7 +32,7 @@ under http, and the run goes on. Its records, if any, are partial.
 """
 import argparse, json, sys
 
-from doxo import credentials, search_definition, search_name, sources
+from doxo import credentials, safe_write, scholar, search_definition, search_name, sources
 from doxo.review import find
 from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
@@ -37,7 +45,8 @@ ASKS_WITH = ()  # it stops for no key: it gives up the one Source whose key is m
 # is one of these and has no key. A source:query rerun asks one Source, so its own key is the only one it
 # needs.
 SKIPS_WITHOUT = {"openalex": ("openalex_api_key", sources.openalex_has_key),
-                 "core": ("core_api_key", sources.core_has_key)}
+                 "core": ("core_api_key", sources.core_has_key),
+                 "scholar": ("serpapi_key", sources.serpapi_has_key)}
 
 
 
@@ -142,7 +151,36 @@ SOURCES = {"openalex": (openalex, "boolean"), "semanticscholar": (s2, "plain"), 
            "arxiv": (arxiv, "arxiv")}
 
 
-def ask(search, only, definition, enabled, skipped):
+def ask_scholar(search, qid, query, from_year, max_pages):
+    """One query family of Google Scholar: (hits row's http, total, Records), the pages spent logged.
+
+    `query` is the family's `scholar` string. The Records are what `scholar.record` gives, in rank order,
+    each tagged with its source, query and rank like the other Sources'.
+    """
+    pages = scholar.search(query, from_year, max_pages)
+    scholar.log(search, "search", qid, query, from_year, pages.counts)
+    recs = [dict(source="scholar", query=qid, rank=rank, **scholar.record(r)) for rank, r in enumerate(pages.results, 1)]
+    return pages.code, pages.total, recs, len(pages.counts)
+
+
+def write_scholar_records(search, only, made, order):
+    """Write records_scholar.jsonl from `made`, the Records of each query this run asked, by query.
+
+    A run of the whole Search holds only what it asked. A scholar:query pair keeps the other queries' rows
+    where they are and replaces that query's, so a rerun gives the same file and no row twice. Rows run in
+    the order of `order`, the Search's query families, then by rank; rows of a family it no longer holds
+    keep their place after them.
+    """
+    path = search / "records_scholar.jsonl"
+    kept = []
+    if only and path.exists():
+        kept = [json.loads(line) for line in path.read_text().splitlines() if line]
+        kept = [r for r in kept if r["query"] not in made]
+    rows = sorted(kept + [r for recs in made.values() for r in recs], key=lambda r: (order.index(r["query"]) if r["query"] in order else len(order), r["rank"]))
+    safe_write.write_jsonl(path, rows)
+
+
+def ask(search, only, definition, enabled, skipped, scholar_pages=2):
     """Ask every source of every query family, and write the Search's records and hits files.
 
     `only` is a "source:query" pair to rerun, or None for the whole Search. `enabled` is the Sources this
@@ -152,12 +190,17 @@ def ask(search, only, definition, enabled, skipped):
     Without `only` both files are opened for writing, so an earlier run's rows go; with it they are
     appended to, and the header line is not written again. A pair that still fails after retries is
     written up under `failed:` and the run goes on, leaving partial records.
+
+    Google Scholar is asked after the other four, each family's `scholar` string for up to `scholar_pages`
+    pages, and its Records go to records_scholar.jsonl: see `ask_scholar` and `write_scholar_records`. A
+    family without a `scholar` string gets a `no_scholar_query` row and is not asked.
     """
     from_year = definition["from_year"]
     # Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar), arXiv
     # search_query. An old block writes them out; a block of one `query` line has them translated.
     queries = search_definition.queries(search, definition)
     mode = "a" if only else "w"
+    made, credits = {}, 0  # Scholar's Records by query, and the SerpAPI pages this run spent
     with open(search / "records.jsonl", mode) as rec_f, open(search / "hits.tsv", mode) as hit_f:
         if not only:
             hit_f.write("source\tquery\thttp\thits_reported\trecords_kept\n")
@@ -179,13 +222,35 @@ def ask(search, only, definition, enabled, skipped):
                     rec_f.write(json.dumps(dict(source=name, query=qid, rank=rank, **rec)) + "\n")
                 hit_f.write(f"{name}\t{qid}\t{code}\t{total}\t{len(recs)}\n")
                 print(name, qid, code, total, len(recs), flush=True)
+            if "scholar" not in enabled or (only and only != f"scholar:{qid}"):
+                continue
+            if strings["scholar"] is None:
+                hit_f.write(f"scholar\t{qid}\tno_scholar_query\tNone\t0\n")
+                continue
+            if "scholar" in skipped:
+                hit_f.write(f"scholar\t{qid}\tskipped:{skipped['scholar']}\tNone\t0\n")
+                continue
+            try:
+                code, total, recs, spent = ask_scholar(search, qid, strings["scholar"], from_year, scholar_pages)
+            except Exception as e:  # an answer that is not Scholar's: record the failure, keep going
+                code, total, recs, spent = f"failed:{e.status if isinstance(e, Failed) else type(e).__name__}", None, [], 0
+            made[qid], credits = recs, credits + spent
+            hit_f.write(f"scholar\t{qid}\t{code}\t{total}\t{len(recs)}\n")
+            print("scholar", qid, code, total, len(recs), f"pages {spent}", flush=True)
+    if made:
+        write_scholar_records(search, only, made, list(queries))
+        print(f"scholar: {credits} SerpAPI credits spent, one per page; see {scholar.LOG}", flush=True)
 
 
 def main(argv):
     """Run the seed search of the Search named, in the Review of the current folder."""
     parser = argparse.ArgumentParser(
         prog="doxo search",
-        description="Run the seed search across OpenAlex, Semantic Scholar, CORE and arXiv. Writes "
+        description="Run the seed search across OpenAlex, Semantic Scholar, CORE and arXiv, and Google "
+                    "Scholar where doxo.toml names scholar in sources: it asks each query family's scholar "
+                    "string, for scholar_pages pages of 20 results (one SerpAPI credit each, logged in "
+                    "<search>/scholar_log.tsv) and writes <search>/records_scholar.jsonl, with the "
+                    "serpapi_key variable. Writes "
                     "<search>/records.jsonl (one normalised record per hit) and <search>/hits.tsv "
                     "(source, query, http, hits reported, records kept); with no source:query it "
                     "truncates both. The queries and years come from the Search's own search.toml. "
@@ -217,4 +282,4 @@ def main(argv):
     for name, var in skipped.items():
         print(f"skipped {name}: no {var} environment variable is set", flush=True)
     ask(search, args.source_query, search_definition.read(search, "from_year", "queries"), review.sources,
-        skipped)
+        skipped, review.scholar_pages)

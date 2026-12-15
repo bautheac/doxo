@@ -1,6 +1,6 @@
 # doxo
 
-doxo runs a literature search you can repeat and audit. You give it one research question, as queries. It searches OpenAlex, Semantic Scholar, CORE and arXiv, merges duplicates, follows citations, finds open-access copies, and writes a BibTeX bibliography. Every step writes plain files that you commit with your project. A reviewer can then see what was found, what you judged, and why each paper is in the final set.
+doxo runs a literature search you can repeat and audit. You give it one research question, as queries. It searches OpenAlex, Semantic Scholar, CORE and arXiv, and Google Scholar if you turn it on, merges duplicates, follows citations, finds open-access copies, and writes a BibTeX bibliography. Every step writes plain files that you commit with your project. A reviewer can then see what was found, what you judged, and why each paper is in the final set.
 
 You do the judging. doxo does the searching, matching, fetching and bookkeeping around your screening decisions.
 
@@ -33,7 +33,7 @@ doxo contacts eight services. All but arXiv want a credential, listed below by t
 | arXiv | none | No | No signup | `search`, `dedupe` |
 | Crossref | `crossref_mailto` | **Yes** | No signup: any email you control, sent as the `mailto` parameter | `expand`, `bibliography` |
 | Unpaywall | `unpaywall_email` | **Yes** | No signup: [unpaywall.org/products/api](https://unpaywall.org/products/api) | `add`, `access` |
-| SerpAPI (Google Scholar) | `serpapi_key` | **Yes** | [serpapi.com](https://serpapi.com) — paid. Without it, skip `doxo versions` and download the PDFs yourself. | `versions` |
+| SerpAPI (Google Scholar) | `serpapi_key` | **Yes** for `versions`; optional for `search` and `snowball` | [serpapi.com](https://serpapi.com) — paid, one credit per page asked. Without it, skip `doxo versions` and download the PDFs yourself. `doxo search` and `doxo snowball` ask Google Scholar only where the **Review**'s `doxo.toml` turns it on: see [Google Scholar](https://github.com/bautheac/doxo/blob/main/docs/reference.md#google-scholar). | `search`, `snowball`, `versions` |
 | Reference library (Zotero) | `zotero_api_url` (optional), `zotero_api_key`, `zotero_user_id` | **Yes** | [zotero.org/settings/keys](https://www.zotero.org/settings/keys) — the key and the library ID from your Zotero settings. Altero, or any other Zotero-compatible server, is reached by setting `zotero_api_url`: [docs/protocol.md](https://github.com/bautheac/doxo/blob/main/docs/protocol.md#credentials) | `sync` |
 
 ## Install
@@ -88,7 +88,7 @@ The run prints the name back rather than the value, replaces whatever that name 
 doxo new-search 'large language model "analyst report" AND moon' 'tide OR "tidal power"'
 ```
 
-The command makes the `search-<date>` folder and writes its `search.toml` -- the `tag` and the search-log path come from that date -- and copies `from_year`, the seeds, any `[topic_rule]` and any `[agreement]` from the **Review**'s latest **Search**. doxo translates each query per **Source**: OpenAlex and CORE are asked it as written, Semantic Scholar and Crossref get its words and phrases, arXiv each term as `all:<term>`. Write the file by hand only to change what is copied; [The Search definition](https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-search-definition) explains every key.
+The command makes the `search-<date>` folder and writes its `search.toml` -- the `tag` and the search-log path come from that date -- and copies `from_year`, the seeds, any `[topic_rule]` and any `[agreement]` from the **Review**'s latest **Search**. doxo translates each query per **Source**: OpenAlex and CORE are asked it as written, Semantic Scholar and Crossref get its words and phrases, arXiv each term as `all:<term>`. Google Scholar, where your `doxo.toml` turns it on, is asked a `scholar = '...'` string you write in a query block, never a translation. Write the file by hand only to change what is copied; [The Search definition](https://github.com/bautheac/doxo/blob/main/docs/reference.md#the-search-definition) explains every key.
 
 **4. Run the stages**, and let doxo say which one is next:
 
@@ -120,9 +120,9 @@ doxo check
 
 `doxo --help` lists the same stages, and `doxo <stage> --help` shows each stage's arguments and the files it writes. Each line ends with the environment variables that stage needs. Run `doxo guide` for the whole workflow in one read, from the setup commands that start a **Review** to the step where you do the screening.
 
-1. **`doxo search <search> [source:query]`** searches all four sources with your queries, skipping OpenAlex when `openalex_api_key` is not set and CORE when `core_api_key` is not set, and uses `semantic_scholar_api_key` if it is set.
+1. **`doxo search <search> [source:query]`** searches all four sources with your queries, skipping OpenAlex when `openalex_api_key` is not set and CORE when `core_api_key` is not set, and uses `semantic_scholar_api_key` if it is set. A **Review** that names `scholar` in `sources` also asks Google Scholar, with `serpapi_key`, skipping it when that is not set.
 2. **`doxo dedupe [--retry-not-held] <search>`** merges the results into one row per paper, each with a permanent ID. Uses `semantic_scholar_api_key` if it is set.
-3. **`doxo snowball [--retry-not-held] <search> <round> <seed file>`** follows the citations of your seed papers. Needs `openalex_api_key`, and uses `semantic_scholar_api_key` if it is set.
+3. **`doxo snowball [--retry-not-held] <search> <round> <seed file>`** follows the citations of your seed papers. Needs `openalex_api_key`, and uses `semantic_scholar_api_key` if it is set. Where `doxo.toml` sets `scholar_cited_by = true` it also asks Google Scholar who cites each seed, and then needs `serpapi_key`.
 4. **`doxo expand [--retry-not-held] <search>`** finds papers the earlier stages missed. Run `doxo add` once first, because this stage reads the shortlist. Needs `semantic_scholar_api_key` and `crossref_mailto`.
 5. **`doxo add <search>`** adds the papers you screened in to the shortlist. Needs `unpaywall_email` and `core_api_key`.
 6. **`doxo access <search>`** finds an open-access route for each shortlisted paper. Needs `unpaywall_email` and `core_api_key`.

@@ -1,0 +1,41 @@
+{
+  "search_metadata": {"id": "fixture", "status": "Success"},
+  "search_parameters": {"engine": "google_scholar", "q": "fixture"},
+  "search_information": {"total_results": 1230, "organic_results_state": "Results for exact spelling"},
+  "organic_results": [
+    {
+      "position": 0,
+      "title": "Large language models and the analyst report",
+      "result_id": "AAAAAAAAAAAA",
+      "link": "https://onlinelibrary.wiley.com/doi/10.1111/JOFI.12345",
+      "snippet": "We ask whether large language models can write the equity research report that analysts write ...",
+      "publication_info": {
+        "summary": "A Lovelace, G Hopper - The Journal of Finance, 2024 - Wiley Online Library",
+        "authors": [
+          {"name": "A Lovelace", "link": "https://scholar.google.com/citations?user=x1", "author_id": "x1"},
+          {"name": "G Hopper", "link": "https://scholar.google.com/citations?user=x2", "author_id": "x2"}
+        ]
+      },
+      "inline_links": {
+        "cited_by": {"total": 42, "link": "https://serpapi.com/x", "cites_id": "11111111111111111"},
+        "versions": {"total": 6, "cluster_id": "11111111111111111"}
+      }
+    },
+    {
+      "position": 1,
+      "title": "Reading earnings calls with machine learning",
+      "result_id": "BBBBBBBBBBBB",
+      "link": "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=4000000",
+      "snippet": "This working paper reads earnings calls ...",
+      "publication_info": {"summary": "A Smith, B Jones… - Working paper, 2023 - papers.ssrn.com"},
+      "inline_links": {"versions": {"total": 3, "cluster_id": "22222222222222222"}}
+    },
+    {
+      "position": 2,
+      "title": "[BOOK] Equity research in the age of AI",
+      "result_id": "CCCCCCCCCCCC",
+      "link": "https://books.example/equity",
+      "publication_info": {"summary": "J Doe - 2021 - books.example"}
+    }
+  ]
+}

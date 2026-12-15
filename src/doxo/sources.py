@@ -7,7 +7,7 @@ passes everything else through. The caller keeps its own path, parameters and es
 import re
 
 from doxo.credentials import credential
-from doxo.source_fetch import fetch
+from doxo.source_fetch import Failed, fetch, require
 from doxo.work_identity import norm_doi, unversioned
 
 
@@ -75,6 +75,25 @@ def openalex_has_key():
     stop the whole Search for a key the researcher never set. A variable set to nothing is a key, the way
     `_required` and every preflight have always read it."""
     return credential("openalex_api_key") is not None
+
+
+def serpapi(params, *, request=require):
+    """Ask SerpAPI's Google Scholar engine for `params` and give the answer as a dict. The serpapi_key
+    variable is sent as `api_key`; unset, it is a KeyError, as every caller has the key checked before it
+    asks. SerpAPI can report a failure inside a 200 answer: that raises Failed, except "no results", which
+    arrives the same way and is an answer with no `organic_results`. Each call is one SerpAPI credit."""
+    key = _required("serpapi_key", credential("serpapi_key"))
+    answer = request("https://serpapi.com/search.json",
+                     params={**params, "engine": "google_scholar", "api_key": key}).json()
+    if answer.get("error") and "returned any results" not in answer["error"]:
+        raise Failed("SerpAPI", "error answer")
+    return answer
+
+
+def serpapi_has_key():
+    """Whether a SerpAPI request will carry a key. `doxo search` asks so it can skip Google Scholar rather
+    than stop the whole Search for a key the researcher never set."""
+    return credential("serpapi_key") is not None
 
 
 def arxiv(params, *, request=fetch):

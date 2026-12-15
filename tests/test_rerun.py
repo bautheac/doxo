@@ -593,5 +593,30 @@ class Bibliography(unittest.TestCase):
         self.assertIn("@misc{W0002,", once)
 
 
+
+class ScholarSnowball(unittest.TestCase):
+    """A snowball round that asks Google Scholar keeps its rows' IDs, and records_scholar.jsonl is rewritten whole."""
+
+    def test_a_rerun_keeps_the_scholar_candidate_s_id_even_when_scholar_gives_another_first(self):
+        import test_scholar as ts
+        definition = ts.DEFINITION + '\n[scholar_seeds]\nW0001 = "99999999999999999"\n'
+        review = ts.snowball_review(self, definition, scholar_cited_by=True)
+        run_doxo(ts.seeds(review), review.root, ts.openalex_unknown_then_scholar([]))
+        first = (review.search(ts.NAME) / "snowball-1.jsonl").read_text()
+
+        other = {"title": "Another sufficiently long title of a paper that also cites the seed", "result_id": "CIT0",
+                 "link": "https://x.example/0"}
+
+        def serve(request):
+            if "serpapi" in request.url:
+                return Response({"organic_results": [other, *ts.CITING["organic_results"]]})
+            return Response({}, 404)
+
+        run_doxo(ts.seeds(review), review.root, serve)
+
+        got = rows(review.search(ts.NAME) / "snowball-1.jsonl")
+        self.assertEqual(got["S1-0001"], json.loads(first.splitlines()[0]))
+        self.assertEqual(got["S1-0002"]["scholar"], "CIT0")
+
 if __name__ == "__main__":
     unittest.main()
