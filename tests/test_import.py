@@ -128,6 +128,26 @@ class Import(unittest.TestCase):
         self.assertIn("no title", printed)
         self.assertEqual(sorted(p.name for p in self.search.iterdir()), ["search.toml"])
 
+    def test_an_entry_missing_its_end_line_stops_the_run(self):
+        bad = self.review.root / "open.ris"
+        bad.write_text("TY  - JOUR\nAU  - Nobody\n\nTY  - JOUR\nTI  - Fine\nER  - \n")
+
+        printed, code = run_doxo(["import", NAME, "scopus", str(bad), "--query", QUERY],
+                                 cwd=self.review.root, serve=offline)
+
+        self.assertEqual(code, 1)
+        self.assertIn("line 1", printed)
+        self.assertEqual(sorted(p.name for p in self.search.iterdir()), ["search.toml"])
+
+    def test_two_entries_with_one_title_and_different_identifiers_are_both_kept(self):
+        twins = self.review.root / "twins.ris"
+        twins.write_text("TY  - JOUR\nTI  - Editorial\nPY  - 2024\nDO  - 10.1/a\nER  - \n"
+                         "TY  - JOUR\nTI  - Editorial\nPY  - 2024\nDO  - 10.1/b\nER  - \n")
+
+        run_doxo(["import", NAME, "scopus", str(twins), "--query", QUERY], cwd=self.review.root, serve=offline)
+
+        self.assertEqual([r["doi"] for r in self.records()], ["10.1/a", "10.1/b"])
+
     def test_a_scopus_csv_row_with_no_title_names_its_line(self):
         bad = self.review.root / "bad.csv"
         bad.write_text("Authors,Title,Year,EID\nA B,Fine,2024,e1\nC D,,2023,e2\n")

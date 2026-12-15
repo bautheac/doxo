@@ -76,6 +76,8 @@ def ris_entries(text):
         line = line.rstrip()
         tagged = RIS_LINE.match(line)
         if tagged and tagged[1] == "TY":
+            if entry:
+                raise Unreadable(f"line {entry[0]}: the entry has no ER line before the next one starts")
             entry, last = (number, {}), None
             entry[1]["TY"] = [tagged[2].strip()]
         elif tagged and tagged[1] == "ER":
@@ -90,7 +92,7 @@ def ris_entries(text):
         elif line.strip() and last:
             last[-1] = f"{last[-1]} {line.strip()}"
     if entry:
-        yield entry
+        raise Unreadable(f"line {entry[0]}: the entry has no ER line to end it")
 
 
 def ris_record(line, tags):
@@ -156,6 +158,8 @@ def read_wos(text):
             continue
         tagged = WOS_LINE.match(line)
         if tagged and tagged[1] == "PT":
+            if entry:
+                raise Unreadable(f"line {entry[0]}: the entry has no ER line before the next one starts")
             entry, last = (number, {}), None
         if not entry:
             continue
@@ -196,8 +200,7 @@ def identities(record):
     keys = [("eid", record["eid"])] if record.get("eid") else []
     keys += [("ut", record["ut"])] if record.get("ut") else []
     keys += [("doi", record["doi"])] if record["doi"] else []
-    keys += [("title", title_key(record["title"]), record["year"])]
-    return keys
+    return keys or [("title", title_key(record["title"]), record["year"])]
 
 
 def merged(held, new, source, query):
