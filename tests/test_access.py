@@ -149,6 +149,21 @@ class Access(Lookup):
         self.assertEqual((self.rows()["W0001"]["access_route"], self.rows()["W0001"]["oa_url"]),
                          ("CORE", "https://core.example/a.pdf"))
 
+    def test_a_title_with_a_colon_or_quote_is_asked_without_them_and_still_matched_in_full(self):
+        titled = 'Analysts: What "They" Miss'
+        write(self.shortlist, [row("W0001", doi=None, title=titled)])
+
+        def serve(request):  # CORE answers 500 to a colon anywhere in q after the field name
+            asked = request.params["q"]
+            if ":" in asked.removeprefix("title:") or asked.count('"') != 2:
+                return Response(status=500)
+            return core({"title": titled, "downloadUrl": "https://core.example/a.pdf"})
+
+        self.look_up(serve)
+
+        self.assertEqual((self.rows()["W0001"]["access_route"], self.rows()["W0001"]["oa_url"]),
+                         ("CORE", "https://core.example/a.pdf"))
+
     def test_only_works_with_no_route_or_none_found_are_looked_up_again(self):
         by_hand = row("W0001", access_route="ACL Anthology", oa_url="https://aclanthology.org/x/")
         settled = row("W0002", access_route="CORE", oa_url="https://core.example/b.pdf", arxiv="2501.00001")

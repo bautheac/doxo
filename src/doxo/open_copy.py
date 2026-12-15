@@ -2,6 +2,8 @@
 
 Shared by the add and access stages.
 """
+import re
+
 from doxo import sources
 from doxo.source_fetch import Failed, in_path
 from doxo.work_identity import arxiv_in_doi, norm, norm_doi
@@ -22,7 +24,10 @@ def look_up(w):
             if "arxiv.org" in (url or ""):
                 route = "arXiv (via Unpaywall)"
     if route == "none found" and w.get("title"):
-        r = sources.core("v3/search/works/", params={"q": f'title:"{w["title"][:200]}"', "limit": 1})
+        # CORE answers 500 to a colon anywhere in the phrase, escaped or not, and a quote would end it.
+        # The hit is still matched on the whole title below.
+        phrase = re.sub(r'[:"]', " ", w["title"][:200])
+        r = sources.core("v3/search/works/", params={"q": f'title:"{phrase}"', "limit": 1})
         if r is None:  # a search with no hits still answers, so this is a fault
             raise Failed("CORE", 404)
         hits = r.json().get("results")
