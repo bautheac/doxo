@@ -373,8 +373,11 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
 
     def test_the_scripts_folder_holds_only_this_repository_s_tooling(self):
         """The stages left the scripts folder for good. What is there now is this repository's own tooling,
-        and a stage script put back there fails this check by name."""
-        self.assertEqual(sorted(p.name for p in (ROOT / "scripts").iterdir()),
+        and a stage script put back there fails this check by name. `__pycache__` is not tooling and not a
+        file: an import of one of these modules by hand leaves that folder behind, and the gate must not
+        fail because somebody ran a test."""
+        tools = sorted(p.name for p in (ROOT / "scripts").iterdir() if p.name != "__pycache__")
+        self.assertEqual(tools,
                          ["check-314.sh", "check.sh", "mutation_check.py", "pr-review.sh", "release-check.sh",
                           "retro_digest.py", "secret_scan.py", "ticket_check.py"])
 

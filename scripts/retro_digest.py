@@ -28,6 +28,11 @@ import re
 import sys
 from datetime import datetime
 
+# A key block goes whole. Replacing only the BEGIN marker would leave the base64 payload, which is the
+# secret, and a truncated record with no END marker consumes to the end of the text instead of escaping.
+PEM = re.compile(
+    r"-----BEGIN [A-Z ]*KEY( BLOCK)?-----(?:.|\n)*?(-----END [A-Z ]*KEY( BLOCK)?-----|\Z)"
+)
 SECRET = re.compile(
     r"(AIza[0-9A-Za-z_-]{8,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Za-z0-9_-]{28,}\.ey[A-Za-z0-9_-]{10,})"
@@ -36,7 +41,7 @@ SECRET = re.compile(
 
 def redact(text: str) -> str:
     """Strip anything shaped like a credential before it reaches stdout."""
-    return SECRET.sub("[REDACTED]", text or "")
+    return SECRET.sub("[REDACTED]", PEM.sub("[REDACTED]", text or ""))
 
 
 def records(path: str):
@@ -105,7 +110,7 @@ def cmd_locate(args) -> int:
             if rec.get("subtype") == "slash_command":
                 cmd = rec.get("systemPayload", {}).get("rawCommand", "")
                 break
-        print(f"{size:7.1f} MB  {stamp}  starts {first}  {os.path.basename(path)[:8]}  {cmd[:60]}")
+        print(f"{size:7.1f} MB  {stamp}  starts {first}  {os.path.basename(path)[:8]}  {redact(cmd)[:60]}")
     return 0
 
 
@@ -180,7 +185,7 @@ def cmd_briefs(args) -> int:
             prompt = redact(str(call_args.get("prompt", "")))
             print(f"\n--- {total}. {rec.get('timestamp')} type={call_args.get('subagent_type', '?')} "
                   f"working_dir={'yes' if call_args.get('working_dir') else 'no'} len={len(prompt)}")
-            print(f"    {str(call_args.get('description', ''))[:160]}")
+            print(f"    {redact(str(call_args.get('description', '')))[:160]}")
             limit = args.full and len(prompt) or args.max_chars
             print("    " + prompt[:limit].replace("\n", "\n    "))
     print(f"\ntotal delegations: {total}")
