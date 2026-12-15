@@ -61,6 +61,9 @@ def describe(g):
     w["doi"] = next((r["doi"] for r in g if r.get("doi") and not arxiv_in_doi(r["doi"])), None)
     # The native IDs of imported entries, written only where a Record has one, so other works keep their bytes.
     w.update({f: pick(f) for f in ("eid", "ut") if pick(f)})
+    for scholar in ("scholar", "scholar_cluster"):  # only a work Scholar found has them; snowball asks the cluster
+        if pick(scholar):
+            w[scholar] = pick(scholar)
     w["abstract"] = max((r.get("abstract") or "" for r in g), key=len)
     w["found_by"] = sorted({f"{r['source']}:{r['query']}" for r in g})
     w["n_records"] = len(g)

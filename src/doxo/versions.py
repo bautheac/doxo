@@ -33,7 +33,7 @@ from doxo import credentials, search_name, shortlist, sources
 from doxo.pdf_identity import mismatch
 from doxo.review import find
 from doxo.safe_write import write_bytes, write_text
-from doxo.source_fetch import Failed, Redirects, TooLarge, fetch, in_path, require
+from doxo.source_fetch import Failed, Redirects, TooLarge, fetch, in_path
 from doxo.work_identity import norm
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) lit-search-client/0.1"
@@ -116,18 +116,9 @@ def s2_urls(w):
     return [pdf] if pdf else []
 
 
-def serp(params):
-    params = {**params, "engine": "google_scholar", "api_key": credentials.credential("serpapi_key")}
-    r = require("https://serpapi.com/search.json", params=params).json()
-    # SerpAPI can report a failure inside a 200 answer; "no results" arrives the same way.
-    if r.get("error") and "returned any results" not in r["error"]:
-        raise Failed("SerpAPI", "error answer")
-    return r
-
-
 def scholar_urls(w, failed):
     """PDF links from the best-matching Scholar result and all its versions."""
-    r = serp({"q": f'"{w["title"]}"', "num": 5})
+    r = sources.serpapi({"q": f'"{w["title"]}"', "num": 5})
     want = words(w["title"])
     best = None
     for res in r.get("organic_results") or []:
@@ -141,7 +132,7 @@ def scholar_urls(w, failed):
     note = f"scholar ok, cluster={'yes' if cluster else 'no'}"
     if cluster:
         try:
-            v = serp({"cluster": cluster, "num": 20})
+            v = sources.serpapi({"cluster": cluster, "num": 20})
         except Failed as e:
             failed.append(str(e))
             v, note = {}, "scholar versions failed"

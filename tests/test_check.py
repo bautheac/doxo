@@ -179,6 +179,12 @@ class SharedKeys(unittest.TestCase):
 
         self.assertNotIn("names different works", printed)
 
+    def test_a_shared_scholar_id_is_refused(self):
+        lines, code = self.check({"id": "W0001", "title": "One", "scholar": "AAAA"},
+                                 {"id": "H-0001", "title": "Another", "scholar": "AAAA"})
+        self.assertEqual(code, 1, lines)
+        self.assertIn("included.jsonl: W0001, H-0001 share scholar AAAA", lines)
+
     def test_a_mark_on_either_row_clears_the_pair(self):
         lines, code = self.check({"id": "W0001", "title": "One", "arxiv": "2601.09142"},
                                  {"id": "E-0001", "title": "Two", "doi": "10.48550/arxiv.2601.09142",

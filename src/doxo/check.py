@@ -95,8 +95,8 @@ def marks(r):
     if doi.startswith("10.48550/arxiv."):
         doi, arxiv = "", arxiv or doi[len("10.48550/arxiv."):]
     found = {("doi", doi), ("arxiv", re.sub(r"v\d+$", "", arxiv)), ("title", letters(r.get("title"))),
-             ("openalex", r.get("openalex")), ("s2", r.get("s2")), ("eid", r.get("eid")),
-             ("ut", r.get("ut"))}
+             ("openalex", r.get("openalex")), ("s2", r.get("s2")), ("scholar", r.get("scholar")),
+             ("eid", r.get("eid")), ("ut", r.get("ut"))}
     return {(kind, value) for kind, value in found if value}
 
 

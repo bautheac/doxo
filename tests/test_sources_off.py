@@ -212,7 +212,7 @@ class ReadTime(unittest.TestCase):
         self.assert_stops_everywhere(
             review,
             f'{review.config} has sources = ["openalex", "google"]: no Source named "google"; '
-            "doxo searches openalex, semanticscholar, core and arxiv")
+            "doxo searches openalex, semanticscholar, core, arxiv and scholar")
 
     def test_every_unknown_source_name_is_named_in_one_line(self):
         review = search_review(self, sources=["google", "bing"])
@@ -220,21 +220,22 @@ class ReadTime(unittest.TestCase):
         self.assert_stops_everywhere(
             review,
             f'{review.config} has sources = ["google", "bing"]: no Source named "google", "bing"; '
-            "doxo searches openalex, semanticscholar, core and arxiv")
+            "doxo searches openalex, semanticscholar, core, arxiv and scholar")
 
     def test_an_empty_list_is_refused_rather_than_searching_nothing(self):
         review = search_review(self, sources=[])
 
         self.assert_stops_everywhere(
             review, f"{review.config} has sources = []: name at least one of openalex, semanticscholar, "
-                    "core and arxiv, or drop the field to search them all")
+                    "core, arxiv and scholar, or drop the field to search openalex, semanticscholar, "
+                    "core and arxiv")
 
     def test_a_sources_value_that_is_not_a_list_is_named(self):
         review = search_review(self, sources="openalex")
 
         self.assert_stops_everywhere(
             review, f'{review.config} has sources = "openalex": doxo reads a list of Source names: '
-                    "openalex, semanticscholar, core and arxiv")
+                    "openalex, semanticscholar, core, arxiv and scholar")
 
     def test_the_services_that_are_not_sources_cannot_be_turned_off_here(self):
         """Unpaywall, SerpAPI, Crossref and the library answer a stage, not a Search."""
@@ -244,7 +245,7 @@ class ReadTime(unittest.TestCase):
             review,
             f'{review.config} has sources = ["unpaywall", "serpapi", "crossref", "altero"]: no Source '
             'named "unpaywall", "serpapi", "crossref", "altero"; doxo searches openalex, '
-            "semanticscholar, core and arxiv")
+            "semanticscholar, core, arxiv and scholar")
 
 
 if __name__ == "__main__":

@@ -114,6 +114,6 @@ A stage missing a variable it needs stops before it opens a data file or asks a 
 | alphaXiv, Lacuna, Ragademic | Account | Already connected as MCPs | — | — |
 | Institutional library | University or library login | For paywalled full text | Your institution | — (browser session) |
 | Zotero (or Altero, self-hosted) | API key and user ID | **Yes** for `doxo sync`. The address is optional: unset, doxo asks Zotero's own server, `https://api.zotero.org`. | [zotero.org/settings/keys](https://www.zotero.org/settings/keys) for a zotero.org library; your own Altero instance, or any other server that speaks the Zotero Web API, by setting `zotero_api_url` | `zotero_api_url`, `zotero_api_key`, `zotero_user_id` |
-| SerpAPI (optional) | Paid API key | Only for Google Scholar coverage | serpapi.com | `serpapi_key` |
+| SerpAPI (optional) | Paid API key, one credit per page | Only for Google Scholar: `doxo versions` stops without it, and `doxo search` and `doxo snowball` ask Scholar only where the Review's `doxo.toml` turns it on | serpapi.com | `serpapi_key` |
 
 Use one dedicated email address for Unpaywall, Crossref, and CORE. Services log it with each request.

@@ -219,6 +219,17 @@ class KeysTheNextCommandWaitsOn(unittest.TestCase):
                          [", ".join(one["missing_keys"])],
                          "the document and the text report name different keys for the same step")
 
+    def test_serpapi_is_listed_for_snowball_only_where_the_review_asks_scholar_who_cites(self):
+        """`doxo snowball` stops for serpapi_key only with scholar_cited_by = true, so status says so then alone."""
+        for asked, expected in ((True, ["serpapi_key"]), (False, [])):
+            review = test_status_keys.search_at(self, "snowball")
+            review.config.write_text(review.config.read_text() + f"scholar_cited_by = {str(asked).lower()}\n")
+
+            with unset("serpapi_key"):
+                one = entry(self, review)
+
+            self.assertEqual((one["todo"], one["missing_keys"]), ("snowball", expected), asked)
+
     def test_no_key_is_listed_when_every_key_the_command_stops_for_is_set(self):
         """The other answer a command can give to the question, and the one a researcher works to reach."""
         review = test_status_keys.search_at(self, "add")
