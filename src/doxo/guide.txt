@@ -245,6 +245,17 @@ never a path, and stops with the Search's names if it has no folder for it.
     one query again -- which is how a skipped Source is settled once its key
     arrives.
 
+    A database doxo cannot ask for you, Scopus or Web of Science through your
+    library, is searched by hand: run the query in the database, export the
+    results, and bring the file in with doxo import <search> <source-name>
+    <file> --query "<the query exactly as you typed it>". The query is
+    recorded as you ran it in hits.tsv, so the search log can report it.
+    Export RIS or the database's own CSV or plain-text format, with abstracts
+    and every other field the export offers. A Source's files add up: import
+    each file of one query in turn, and importing one again changes nothing.
+    It is a setup command, not a stage: run it after doxo search and before
+    doxo dedupe, which then merges these Records with the others.
+
 2. doxo dedupe
     Merge the Records into one row per Work, each with a permanent ID such as
     W0042. A rerun keeps every earlier row, its ID and its values.

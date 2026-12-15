@@ -1,0 +1,27 @@
+FN Clarivate Analytics Web of Science
+VR 1.0
+PT J
+AU Smith, J
+   Doe, AB
+AF Smith, John
+   Doe, Anna B.
+TI Large language models write analyst
+   reports
+SO JOURNAL OF FINANCIAL DATA
+PY 2024
+TC 7
+AB We study whether language models write
+   reports.
+DI 10.1234/JFD.2024.001
+UT WOS:000900000000001
+ER
+
+PT C
+AU Roe, P
+TI Earnings calls as a benchmark
+SO PROCEEDINGS OF FINNLP
+PY 2023
+UT WOS:000900000000002
+ER
+
+EF

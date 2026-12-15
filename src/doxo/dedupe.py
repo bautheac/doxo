@@ -59,6 +59,8 @@ def describe(g):
     w = {f: pick(f) for f in ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract", "cited_by", "retracted")}
     # An arXiv DOI only repeats the arXiv ID; keep the first other DOI instead.
     w["doi"] = next((r["doi"] for r in g if r.get("doi") and not arxiv_in_doi(r["doi"])), None)
+    # The native IDs of imported entries, written only where a Record has one, so other works keep their bytes.
+    w.update({f: pick(f) for f in ("eid", "ut") if pick(f)})
     for scholar in ("scholar", "scholar_cluster"):  # only a work Scholar found has them; snowball asks the cluster
         if pick(scholar):
             w[scholar] = pick(scholar)

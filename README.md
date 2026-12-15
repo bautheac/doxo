@@ -133,11 +133,13 @@ doxo check
 11. **`doxo agreement [--agent] <search>`** reports how far a second screener agrees with the first, or with `--agent` how far your agent **Screener** agrees with you. Needs nothing.
 12. **`doxo check`** checks that your committed data and bibliography agree, and prints a coverage line for each source a search skipped for want of its key. It exits 1 on a problem, so CI can run it. Needs nothing.
 
+A database doxo cannot ask for you, such as Scopus or Web of Science through your library, joins a **Search** by hand: run the query there, export the results, and run `doxo import <search> <source-name> <file> --query "<the query as you typed it>"` before `doxo dedupe`. It reads RIS, a Scopus CSV or a Web of Science plain-text file, asks nothing, needs no key, and records the query and the file's hash in `hits.tsv`. Import a query's files one by one: importing a file again changes nothing.
+
 ## Keep your data safe
 
 - Before a stage rewrites committed data, run it on a scratch copy and read the diff.
 - Paper IDs never change and are never reused. Your screening files and PDF names depend on them.
-- `doxo search` overwrites its own output. `doxo dedupe`, `doxo snowball`, `doxo expand`, `doxo add` and `doxo access` keep the rows already there, with your hand repairs.
+- `doxo import` only adds to its own `records_<source-name>.jsonl`. `doxo search` overwrites its own output. `doxo dedupe`, `doxo snowball`, `doxo expand`, `doxo add` and `doxo access` keep the rows already there, with your hand repairs.
 - Run `doxo sync --dry-run` before `doxo sync`. It lists every change and writes nothing.
 - doxo never uses shadow libraries. Download a paywalled PDF yourself, through your own library login.
 

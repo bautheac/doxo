@@ -163,6 +163,22 @@ class SharedKeys(unittest.TestCase):
         self.assertEqual(code, 1, lines)
         self.assertIn("included.jsonl: W0001, H-0001 share s2 abc", lines)
 
+    def test_a_shared_scopus_eid_is_refused(self):
+        lines, code = self.check({"id": "W0001", "title": "One", "eid": "2-s2.0-1"},
+                                 {"id": "H-0001", "title": "Another", "eid": "2-s2.0-1"})
+        self.assertEqual(code, 1, lines)
+        self.assertIn("included.jsonl: W0001, H-0001 share eid 2-s2.0-1", lines)
+
+    def test_one_id_with_one_eid_and_two_repaired_titles_in_two_searches_passes(self):
+        review = throwaway_review(self, "search-a", "search-b")
+        for name, title in (("search-a", "Repaired one way"), ("search-b", "Quite another repair")):
+            write(review.search(name) / "works.jsonl", [{"id": "W0001", "title": title, "eid": "2-s2.0-1"}])
+        review.bibliography.write_text("")
+
+        printed, code = run_doxo(["check"], review.root, serve=offline)
+
+        self.assertNotIn("names different works", printed)
+
     def test_a_shared_scholar_id_is_refused(self):
         lines, code = self.check({"id": "W0001", "title": "One", "scholar": "AAAA"},
                                  {"id": "H-0001", "title": "Another", "scholar": "AAAA"})
