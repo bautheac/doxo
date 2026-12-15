@@ -71,7 +71,10 @@ def unquoted(body):
     matching, so a body saved with CRLF still closes its blocks. A backtick opener takes no backtick inside its info
     string, so a line that begins with an inline span stays prose rather than opening a block that never closes. An
     indented code block is not recognized, so a dead path indented four spaces reads as a citation: that reports too
-    much, which is the safe direction for a check whose silence is the failure it was written against.
+    much, which is the safe direction for a check whose silence is the failure it was written against. So is the last
+    rule: a block still open at the end of the body means the pair was never a quotation, because a delimiter riding
+    inside a list marker or a blockquote prefix is invisible here, and the whole body is read rather than the tail
+    dropped.
     """
     prose = []
     block = None
@@ -89,6 +92,8 @@ def unquoted(body):
             prose.append(line)
         else:
             block = (delimiter[0], len(delimiter))
+    if block is not None:
+        return [body]
     return ["\n".join(prose)]
 
 

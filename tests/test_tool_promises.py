@@ -162,6 +162,11 @@ class AQuotedPathIsNotACitation(unittest.TestCase):
                          ["#9: docs/agreement-notes.md is not a file on origin/main",
                           "#9: docs/missing.md is not a file on origin/main"])
 
+    def test_a_delimiter_the_scanner_cannot_pair_leaves_everything_checked(self):
+        self.assertEqual(self.stale("- ```\n  quoted docs/agreement-notes.md\n  ```\n\nthen `docs/missing.md`\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main",
+                          "#9: docs/missing.md is not a file on origin/main"])
+
 
 def transcript(lines):
     """A session file holding these records, in the shape the tool reads."""
