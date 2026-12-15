@@ -185,6 +185,24 @@ class Import(unittest.TestCase):
         self.assertEqual(again["id"], first["id"])
         self.assertEqual(again["title"], "A hand-repaired and different title")
 
+    def test_an_unterminated_quote_in_a_csv_stops_the_run_and_writes_nothing(self):
+        self.run_import("scopus.csv")
+        before = {p.name: p.read_bytes() for p in self.search.iterdir()}
+
+        printed, code = self.import_text(
+            "bad.csv", 'Authors,Title,Year,EID\nA B,Fine,2024,e1\nC D,"Broken,2023,e2\nE F,Third,2022,e3\n')
+
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing written", printed)
+        self.assertEqual({p.name: p.read_bytes() for p in self.search.iterdir()}, before)
+
+    def test_a_csv_row_with_too_few_fields_stops_the_run(self):
+        printed, code = self.import_text("short.csv", "Authors,Title,Year,EID\nA B,Fine,2024\n")
+
+        self.assertEqual(code, 1)
+        self.assertIn("line 2", printed)
+        self.assertFalse((self.search / "records_scopus.jsonl").exists())
+
     def test_a_scopus_csv_row_with_no_title_names_its_line(self):
         bad = self.review.root / "bad.csv"
         bad.write_text("Authors,Title,Year,EID\nA B,Fine,2024,e1\nC D,,2023,e2\n")

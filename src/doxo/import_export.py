@@ -114,21 +114,32 @@ def read_ris(text):
 # --- Scopus CSV -----------------------------------------------------------------------------------------
 
 def read_scopus_csv(text):
-    reader = csv.DictReader(io.StringIO(text))
+    """Rows of a Scopus CSV. A row that does not hold the header's fields, or a quote left open, is refused,
+    since the rest of the file would be read as part of that field."""
+    reader = csv.DictReader(io.StringIO(text), strict=True)
     out, before = [], 1
-    for row in reader:
-        line, before = before + 1, reader.line_num
-        names = re.sub(r"\s*\(\d+\)", "", row.get("Author full names") or "")
-        authors = [a.strip() for a in (names or row.get("Authors") or "").split(";") if a.strip()
-                   and a.strip().lower() != "[no author name available]"]
-        abstract = (row.get("Abstract") or "").strip()
-        cited = (row.get("Cited by") or "").strip()
-        out.append(fields(
-            title=need_title(row.get("Title"), line), year=year_of(row.get("Year")), doi=row.get("DOI"),
-            venue=row.get("Source title"), type=(row.get("Document Type") or "").lower(), authors=authors,
-            abstract="" if abstract.startswith("[No abstract") else abstract,
-            cited_by=int(cited) if cited.isdigit() else None, eid=(row.get("EID") or "").strip()))
+    try:
+        for row in reader:
+            line, before = before + 1, reader.line_num
+            if None in row or None in row.values():
+                raise Unreadable(f"line {line}: the row has {'more' if None in row else 'fewer'} fields than the header")
+            out.append(scopus_record(row, line))
+    except csv.Error as e:
+        raise Unreadable(f"line {reader.line_num}: not a readable CSV ({e})") from e
     return out
+
+
+def scopus_record(row, line):
+    names = re.sub(r"\s*\(\d+\)", "", row.get("Author full names") or "")
+    authors = [a.strip() for a in (names or row.get("Authors") or "").split(";") if a.strip()
+               and a.strip().lower() != "[no author name available]"]
+    abstract = (row.get("Abstract") or "").strip()
+    cited = (row.get("Cited by") or "").strip()
+    return fields(
+        title=need_title(row.get("Title"), line), year=year_of(row.get("Year")), doi=row.get("DOI"),
+        venue=row.get("Source title"), type=(row.get("Document Type") or "").lower(), authors=authors,
+        abstract="" if abstract.startswith("[No abstract") else abstract,
+        cited_by=int(cited) if cited.isdigit() else None, eid=(row.get("EID") or "").strip())
 
 
 # --- Web of Science plain text --------------------------------------------------------------------------
