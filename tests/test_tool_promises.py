@@ -5,12 +5,20 @@ claims to name any citation a reader cannot open. Both are pure functions of a s
 are testable without a transcript, a tracker, or the network. The folder name is assembled from parts because
 the docs guard forbids a test writing it out: see the scripts guard in test_docs.
 """
+import argparse
+import contextlib
 import importlib.util
+import io
+import json
 import pathlib
+import shutil
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+WRITTEN = []
+URL = "https://example.invalid/paper"
 
 
 def tool(name):
@@ -83,6 +91,129 @@ class AStaleCitationIsNamed(unittest.TestCase):
                      "the module `src/doxo/add.py` and no `notes/other.md:3`"):
             with self.subTest(body=body):
                 self.assertEqual(self.stale(body), [])
+
+
+def transcript(lines):
+    """A session file holding these records, in the shape the tool reads."""
+    handle = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8")
+    for row in lines:
+        handle.write(json.dumps(row) + "\n")
+    handle.close()
+    WRITTEN.append(handle.name)
+    return handle.name
+
+
+def assistant(parts):
+    return {"type": "assistant", "timestamp": "2026-12-15T10:00:00Z", "message": {"parts": parts}}
+
+
+def run(func, *args, **kwargs):
+    """Call one command and hand back what it printed."""
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        func(*args, **kwargs)
+    return buffer.getvalue()
+
+
+def tearDownModule():
+    for path in WRITTEN:
+        if pathlib.Path(path).is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            pathlib.Path(path).unlink(missing_ok=True)
+
+
+def tempdir():
+    path = pathlib.Path(tempfile.mkdtemp())
+    WRITTEN.append(str(path))
+    return path
+
+
+class ACommandNeverPrintsWhatItWasGiven(unittest.TestCase):
+    """The summaries print the program a command ran, not the words around it.
+
+    A transcript line is `API_KEY=sk-... curl ...`, and the first token of that is the credential. Counting
+    first tokens as command names is what let the secret through, so the bucket skips assignments.
+    """
+
+    SECRET = "sk-" + "R" * 24
+
+    def stats(self):
+        path = transcript([assistant([{"functionCall": {"name": "run_shell_command",
+                                                        "args": {"command": f"API_KEY={self.SECRET} curl -s {URL}"}}}])])
+        args = argparse.Namespace(transcript=path)
+        return run(digest.cmd_stats, args)
+
+    def test_an_inline_assignment_is_not_a_command_name(self):
+        self.assertEqual(digest.command_word(f"API_KEY={self.SECRET} curl -s {URL}"), "curl")
+        self.assertEqual(digest.command_word(f"API_KEY={self.SECRET}=1"), "env")
+        self.assertEqual(digest.command_word(""), "?")
+
+    def test_a_leading_credential_is_replaced_rather_than_counted(self):
+        self.assertEqual(digest.command_word(f"{self.SECRET} -n"), "[REDACTED]")
+
+    def test_the_stats_summary_carries_no_credential(self):
+        out = self.stats()
+        self.assertIn("curl", out)
+        self.assertNotIn(self.SECRET, out)
+
+    def test_the_watched_command_line_is_redacted_too(self):
+        store = tempdir()
+        session = store / "parent-1"
+        session.mkdir()
+        (session / "a.jsonl").write_text(json.dumps(assistant([
+            {"functionCall": {"name": "run_shell_command",
+                              "args": {"command": f"export KEY={self.SECRET} && cat {URL}"}}}])), encoding="utf-8")
+        args = argparse.Namespace(parent="parent-1", dir=str(store), project=None, watch=["cat"], max_errors=5)
+        out = run(digest.cmd_subagents, args)
+        self.assertNotIn(self.SECRET, out)
+        self.assertIn("WATCH", out)
+
+
+class AGrepWindowCannotCutIntoAKey(unittest.TestCase):
+    """Redaction happens before the fragment is cut, not after.
+
+    A key block's body is base64 with no shape the window can respect: cut 200 characters of context before
+    a match and the fragment can start mid-block, where the block pattern no longer sees a BEGIN marker.
+    """
+
+    BODY = "QUJD" * 150  # long enough that a window opened 200 chars back lands inside it
+    KEY = f"-----BEGIN OPENSSH PRIVATE KEY-----\n{BODY}\n-----END OPENSSH PRIVATE KEY-----"
+
+    def test_a_fragment_reaching_back_into_a_block_prints_no_key_material(self):
+        text = f"{self.KEY}\nfiller words here and there and ANCHORWORD keeps its distance"
+        path = transcript([assistant([{"text": text}])])
+        args = argparse.Namespace(transcript=path, pattern="ANCHORWORD", max_hits=5)
+        out = run(digest.cmd_grep, args)
+        self.assertIn("ANCHORWORD", out)
+        self.assertNotIn(self.BODY, out)
+        self.assertNotIn("BEGIN OPENSSH", out)
+
+
+class AStoreIsChosenForTheSessionItHolds(unittest.TestCase):
+    """The fallback looks for the session, not for any session."""
+
+    def store(self, *sessions):
+        root = tempdir()
+        for name in sessions:
+            folder = root / name
+            folder.mkdir()
+            (folder / "one.jsonl").write_text("{}\n", encoding="utf-8")
+        return str(root)
+
+    def test_a_store_without_the_session_does_not_answer_for_it(self):
+        elsewhere = self.store("deadbeef-0000")
+        base = self.store("cafe1234-0000")
+        self.assertEqual(digest.pick_store(base, "deadbeef", [base, elsewhere]), elsewhere)
+
+    def test_the_requested_store_wins_when_it_holds_the_session(self):
+        base = self.store("deadbeef-0000")
+        self.assertEqual(digest.pick_store(base, "deadbeef", [base, self.store("cafe1234-0000")]), base)
+
+    def test_everything_is_listed_when_no_session_is_named(self):
+        base = self.store("deadbeef-0000", "cafe1234-0000")
+        self.assertEqual(len(digest.transcripts_in(base, "")), 2)
+        self.assertEqual(digest.pick_store(base, "", [self.store("other-0000")]), base)
 
 
 if __name__ == "__main__":

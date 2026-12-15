@@ -44,6 +44,19 @@ def redact(text: str) -> str:
     return SECRET.sub("[REDACTED]", PEM.sub("[REDACTED]", text or ""))
 
 
+def command_word(cmd: str) -> str:
+    """The program a shell command runs, never an inline assignment.
+
+    A leading `NAME=value` token is not a command name, and its value is exactly the kind of text a
+    transcript must not repeat, so the summary skips assignments and counts the program they wrap.
+    """
+    words = cmd.split()
+    for word in words:
+        if "=" not in word:
+            return redact(word)
+    return "env" if words else "?"
+
+
 def records(path: str):
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -131,7 +144,7 @@ def cmd_stats(args) -> int:
                 pending[call_args.get("id") or name] = name
                 if name == "run_shell_command":
                     cmd = str(call_args.get("command", "")).strip()
-                    shells[cmd.split()[0] if cmd else "?"] += 1
+                    shells[command_word(cmd)] += 1
         if rec.get("type") == "assistant":
             turns += 1
         elif rec.get("type") == "tool_result":
@@ -192,19 +205,32 @@ def cmd_briefs(args) -> int:
     return 0
 
 
+def transcripts_in(folder: str, parent: str) -> list[str]:
+    """The transcripts a folder holds for that session, or every one of them with no session named."""
+    return sorted(glob.glob(os.path.join(folder, f"*{parent}*" if parent else "*", "*.jsonl")))
+
+
+def pick_store(base: str, parent: str, others: list[str]) -> str:
+    """`base` when it holds this session, else the first of `others` that does.
+
+    Whether the folder holds anything is a different question from whether it holds this session, and
+    answering it instead reports no transcripts for a run that delegated: a session id is unique across
+    stores, so the search has to be for the id.
+    """
+    if parent and not transcripts_in(base, parent):
+        for other in others:
+            if transcripts_in(other, parent):
+                return other
+    return base
+
+
 def cmd_subagents(args) -> int:
     base = args.dir or os.path.expanduser(f"~/.qwen/projects/{slug(project_root(args.project))}/subagents")
-    if not args.dir and not glob.glob(os.path.join(base, "*")):
-        # Every other command takes a transcript path, so this one usually runs from wherever the retro
-        # skill lives rather than from the project. A session id is unique across stores, so search them
-        # all before reporting none: "0 transcripts" for a run that delegated is a wrong answer, not an
-        # empty one.
-        found = [c for c in sorted(glob.glob(os.path.expanduser("~/.qwen/projects/*/subagents")))
-                 if glob.glob(os.path.join(c, f"*{args.parent}*"))] if args.parent else []
-        if found:
-            base = found[0]
-    files = sorted(glob.glob(os.path.join(base, f"*{args.parent}*", "*.jsonl"))) if args.parent \
-        else sorted(glob.glob(os.path.join(base, "*", "*.jsonl")))
+    # Every other command takes a transcript path, so this one usually runs from wherever the retro skill
+    # lives rather than from the project: with no --dir, let a store that actually holds the session answer.
+    others = [] if args.dir else sorted(glob.glob(os.path.expanduser("~/.qwen/projects/*/subagents")))
+    base = pick_store(base, args.parent, others)
+    files = transcripts_in(base, args.parent)
     rows = []
     for path in files:
         counts: collections.Counter = collections.Counter()
@@ -217,7 +243,7 @@ def cmd_subagents(args) -> int:
                 counts[name] += 1
                 if name == "run_shell_command":
                     cmd = str(call_args.get("command", "")).strip()
-                    shells[cmd.split()[0] if cmd else "?"] += 1
+                    shells[command_word(cmd)] += 1
                     for pat in args.watch or []:
                         if re.search(pat, cmd):
                             errors.append(f"{pat} -> {redact(cmd)[:150]}")
@@ -253,10 +279,16 @@ def cmd_grep(args) -> int:
                 chunks.append("TEXT: " + part["text"])
         tr = rec.get("toolCallResult") or {}
         if isinstance(tr.get("resultDisplay"), str):
-            chunks.append("RESULT: " + tr["resultDisplay"][:6000])
+            chunks.append("RESULT: " + tr["resultDisplay"])
         for chunk in chunks:
+            # Redaction runs on the whole chunk before any window is cut from it. A block pattern needs the
+            # BEGIN marker to recognise a key, so a match deep inside one would otherwise print the body the
+            # marker belongs to. The length cap comes after redaction for the same reason: cut first and a
+            # credential can straddle the edge. A secret that only the search pattern itself could match is
+            # therefore never echoed, which is what this command promises.
+            chunk = redact(chunk)[:6000]
             for m in pat.finditer(chunk):
-                seg = redact(chunk[max(0, m.start() - 200): m.start() + 300]).replace("\n", " ")
+                seg = chunk[max(0, m.start() - 200): m.start() + 300].replace("\n", " ")
                 print(f"{rec.get('timestamp')} {chunk.split(':')[0]}: ...{seg}...")
                 hits += 1
                 if hits >= args.max_hits:
