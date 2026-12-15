@@ -10,6 +10,7 @@ nothing else: no abstract and, mostly, no DOI. `record` keeps what a result give
 does not, so a Record never holds a value Scholar did not say.
 """
 import datetime
+import json
 import os
 import re
 from typing import NamedTuple
@@ -20,7 +21,7 @@ from doxo.work_identity import norm_doi
 
 PER_PAGE = 20  # the most SerpAPI gives a Scholar page
 LOG = "scholar_log.tsv"
-LOG_HEADER = "date\tkind\tquery\tpage\tstart\tresults\n"
+LOG_HEADER = "date\tkind\tquery\tasked\tfrom_year\tpage\tstart\tresults\n"
 # A DOI only where the link says it is one: a doi.org link, or the /doi/ path of a publisher's site.
 DOI_IN_LINK = re.compile(r"(?:doi\.org/|/doi/(?:(?:abs|full|pdf|epdf)/)?)(10\.\d{4,9}/[^\s?#]+)", re.I)
 YEAR = re.compile(r"\b(?:19|20)\d\d\b")
@@ -63,9 +64,10 @@ def cited_by(cluster, from_year, max_pages):
     return ask({"cites": cluster, "as_ylo": from_year}, max_pages)
 
 
-def log(search_dir, kind, query, counts):
-    """Append one row per page asked to the Search's `scholar_log.tsv`: the date, what was asked and how many
-    results came back. The file only grows, so the credits a Search has spent can be added up from it."""
+def log(search_dir, kind, query, asked, from_year, counts):
+    """Append one row per page asked to the Search's `scholar_log.tsv`: the date, the query family or seed, what
+    was actually sent (the `scholar` string, or the cluster ID asked with `cites=`) and the year floor, and how
+    many results came back. The sent text is written as JSON so a tab or line break in it cannot split a row. The file only grows, so the credits a Search has spent can be added up from it."""
     path = os.path.join(search_dir, LOG)
     fresh = not os.path.exists(path)
     today = datetime.date.today().isoformat()
@@ -73,7 +75,7 @@ def log(search_dir, kind, query, counts):
         if fresh:
             f.write(LOG_HEADER)
         for page, n in enumerate(counts):
-            f.write(f"{today}\t{kind}\t{query}\t{page + 1}\t{page * PER_PAGE}\t{n}\n")
+            f.write(f"{today}\t{kind}\t{query}\t{json.dumps(asked)}\t{from_year}\t{page + 1}\t{page * PER_PAGE}\t{n}\n")
 
 
 def record(result):

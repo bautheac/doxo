@@ -158,7 +158,7 @@ def ask_scholar(search, qid, query, from_year, max_pages):
     each tagged with its source, query and rank like the other Sources'.
     """
     pages = scholar.search(query, from_year, max_pages)
-    scholar.log(search, "search", qid, pages.counts)
+    scholar.log(search, "search", qid, query, from_year, pages.counts)
     recs = [dict(source="scholar", query=qid, rank=rank, **scholar.record(r)) for rank, r in enumerate(pages.results, 1)]
     return pages.code, pages.total, recs, len(pages.counts)
 

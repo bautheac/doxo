@@ -113,9 +113,19 @@ class SearchAsksScholar(unittest.TestCase):
         self.assertEqual([p.get("start") for p in sent], [None, "20"])
         self.assertIn("scholar Q1_alpha 200 999 40 pages 2", printed)
         log = (review.search(NAME) / "scholar_log.tsv").read_text().splitlines()
-        self.assertEqual(log[0], "date\tkind\tquery\tpage\tstart\tresults")
+        self.assertEqual(log[0], "date\tkind\tquery\tasked\tfrom_year\tpage\tstart\tresults")
         self.assertEqual([line.split("\t")[1:] for line in log[1:]],
-                         [["search", "Q1_alpha", "1", "0", "20"], ["search", "Q1_alpha", "2", "20", "20"]])
+                         [["search", "Q1_alpha", '"\\"alpha\\" OR intitle:beta"', "2018", "1", "0", "20"],
+                          ["search", "Q1_alpha", '"\\"alpha\\" OR intitle:beta"', "2018", "2", "20", "20"]])
+
+    def test_a_changed_scholar_string_is_told_apart_in_the_log(self):
+        review = review_with(self, **ON)
+        run_doxo(["search", NAME], review.root, serpapi([PAGE])[1])
+        (review.search(NAME) / "search.toml").write_text(DEFINITION.replace("intitle:beta", "intitle:gamma"))
+        run_doxo(["search", NAME], review.root, serpapi([PAGE])[1])
+
+        asked = [line.split("\t")[3] for line in (review.search(NAME) / "scholar_log.tsv").read_text().splitlines()[1:]]
+        self.assertEqual(asked, ['"\\"alpha\\" OR intitle:beta"', '"\\"alpha\\" OR intitle:gamma"'])
 
     def test_the_default_depth_is_two_pages_and_a_short_page_ends_it_early(self):
         review = review_with(self, **ON)
@@ -302,7 +312,7 @@ class SnowballForwardThroughScholar(unittest.TestCase):
             "link": "https://papers.ssrn.com/x", "scholar": "CIT1", "scholar_cluster": "99999999999999999",
             "cited_by": 2, "via": ["fwd-scholar:W0001"], "passes_rule": "none", "id": "S1-0001"}])
         self.assertIn("scholar cited by: 1 SerpAPI credits spent", printed)
-        self.assertIn("\tcited_by\tW0001\t1\t0\t1", (review.search(NAME) / "scholar_log.tsv").read_text())
+        self.assertIn('\tcited_by\tW0001\t"99999999999999999"\t2018\t1\t0\t1', (review.search(NAME) / "scholar_log.tsv").read_text())
 
     def test_a_candidate_both_sources_give_keeps_the_cluster_for_the_next_round(self):
         definition = DEFINITION + '\n[scholar_seeds]\nW0001 = "99999999999999999"\n'

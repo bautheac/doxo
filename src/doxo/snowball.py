@@ -152,7 +152,7 @@ def main(argv):
             no_cluster.append(sid)
             continue
         pages = scholar.cited_by(cluster, from_year, review.scholar_pages)
-        scholar.log(D, "cited_by", sid, pages.counts)
+        scholar.log(D, "cited_by", sid, cluster, from_year, pages.counts)
         credits += len(pages.counts)
         if pages.code != 200:
             sys.exit(f"SerpAPI {pages.code} on the works citing {sid}; {D}/snowball-{ROUND}.jsonl not written")
