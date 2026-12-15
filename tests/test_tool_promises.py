@@ -100,7 +100,9 @@ class AQualifiedCitationResolvesWhereItSays(unittest.TestCase):
     older revision holds, which is what lets these cases tell the two trees apart.
     """
 
-    REVISIONS = {"27b5c09": {"docs/agreement-notes.md": ["# Agreement notes", "One row per work."]}}
+    REVISIONS = {"27b5c09": {"docs/agreement-notes.md": ["# Agreement notes", "One row per work."]},
+                 "27b5c09^{commit}": {"docs/agreement-notes.md": ["# One line only"]},
+                 "HEAD@{1}": {"docs/agreement-notes.md": ["# One line only"]}}
 
     def stale(self, body):
         def at(revision, path):
@@ -112,6 +114,13 @@ class AQualifiedCitationResolvesWhereItSays(unittest.TestCase):
 
     def test_a_dead_path_the_cited_revision_holds_is_left_alone(self):
         self.assertEqual(self.stale("read `git show 27b5c09:docs/agreement-notes.md`"), [])
+
+    def test_a_peeled_revision_stays_one_token_and_reads_its_own_blob(self):
+        self.assertEqual(self.stale("`27b5c09^{commit}:docs/agreement-notes.md:9` is past it"),
+                         ["#9: 27b5c09^{commit}:docs/agreement-notes.md:9 is past the end of 1 lines"])
+
+    def test_a_reflog_expression_stays_one_token_too(self):
+        self.assertEqual(self.stale("read `git show HEAD@{1}:docs/agreement-notes.md`"), [])
 
     def test_a_line_number_is_measured_against_the_cited_revision(self):
         self.assertEqual(self.stale("`27b5c09:docs/agreement-notes.md:9` is past it"),

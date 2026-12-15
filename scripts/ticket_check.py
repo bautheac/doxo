@@ -28,7 +28,7 @@ import subprocess
 import sys
 
 CITED = re.compile(r"(?<![\w/.-])((?:src|tests|docs|scripts)/[\w./-]+?\.(?:py|md|sh|toml|txt))(?::(\d+))?")
-QUALIFIED = re.compile(r"([\w][\w.^~/@-]*):$")
+QUALIFIED = re.compile(r"([\w@][\w.^~/@{}-]*):$")
 QUOTE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*quote[ \t]*$")
 FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 UNRESOLVED = object()
