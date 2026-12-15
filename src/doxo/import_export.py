@@ -195,24 +195,46 @@ def format_of(path, text):
 
 # --- the Search's files ---------------------------------------------------------------------------------
 
+IDS = ("eid", "ut", "doi")
+
+
 def identities(record):
-    """The keys that say two entries are one: the native ID, then the DOI, then the title with its year."""
-    keys = [("eid", record["eid"])] if record.get("eid") else []
-    keys += [("ut", record["ut"])] if record.get("ut") else []
-    keys += [("doi", record["doi"])] if record["doi"] else []
-    return keys or [("title", title_key(record["title"]), record["year"])]
+    """The keys that say two entries are one: the native IDs and the DOI."""
+    return [(k, record[k]) for k in IDS if record.get(k)]
+
+
+def same_work(a, b):
+    """Whether two entries of one title and year can be one work: no kind of ID is held by both with two values."""
+    return not any(a.get(k) and b.get(k) and a[k] != b[k] for k in IDS)
 
 
 def merged(held, new, source, query):
-    """`held` then the entries of `new` it does not hold, ranked within their file; (rows, added)."""
-    seen = {k for r in held for k in identities(r)}
-    rows, added = list(held), 0
+    """`held` then the entries of `new` it does not hold, ranked within their file; (rows, added).
+
+    An entry is held when a row shares its EID, UT or DOI, or shares its title and year without any ID of the
+    two differing. A held row gains the IDs the entry supplies and it lacked, so the order of two files does
+    not change what is kept.
+    """
+    rows, by_id, by_title, added = list(held), {}, {}, 0
+    for row in rows:
+        for key in identities(row):
+            by_id.setdefault(key, row)
+        by_title.setdefault((title_key(row["title"]), row["year"]), []).append(row)
     for rank, record in enumerate(new, 1):
-        keys = identities(record)
-        if any(k in seen for k in keys):
+        title = (title_key(record["title"]), record["year"])
+        twin = next((by_id[k] for k in identities(record) if k in by_id), None) \
+            or next((r for r in by_title.get(title, []) if same_work(r, record)), None)
+        if twin:
+            for k in IDS:
+                if record.get(k) and not twin.get(k):
+                    twin[k] = record[k]
+                    by_id.setdefault((k, record[k]), twin)
             continue
-        seen.update(keys)
-        rows.append({"source": source, "query": query, "rank": rank, **record})
+        row = {"source": source, "query": query, "rank": rank, **record}
+        rows.append(row)
+        by_title.setdefault(title, []).append(row)
+        for key in identities(row):
+            by_id.setdefault(key, row)
         added += 1
     return rows, added
 

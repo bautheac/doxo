@@ -3,7 +3,7 @@
 Each test runs the command on a throwaway Review, with the network faked to answer nothing, against the small
 golden exports in tests/fixtures/exports.
 """
-import json, pathlib, unittest
+import json, pathlib, shutil, unittest
 
 from fake_network import offline, run_doxo, throwaway_review
 
@@ -147,6 +147,23 @@ class Import(unittest.TestCase):
         run_doxo(["import", NAME, "scopus", str(twins), "--query", QUERY], cwd=self.review.root, serve=offline)
 
         self.assertEqual([r["doi"] for r in self.records()], ["10.1/a", "10.1/b"])
+
+    def import_text(self, name, text):
+        path = self.review.root / name
+        path.write_text(text)
+        return run_doxo(["import", NAME, "scopus", str(path), "--query", QUERY], cwd=self.review.root, serve=offline)
+
+    def test_an_entry_with_no_id_meets_its_twin_with_one_in_either_order(self):
+        bare = "TY  - JOUR\nTI  - Editorial\nPY  - 2024\nER  - \n"
+        named = "TY  - JOUR\nTI  - Editorial\nPY  - 2024\nDO  - 10.1/a\nUR  - https://x/?eid=e1&y=2\nER  - \n"
+        for first, second in ((bare, named), (named, bare)):
+            shutil.rmtree(self.search); self.search.mkdir()
+            self.import_text("one.ris", first)
+            self.import_text("two.ris", second)
+
+            rows = self.records()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual((rows[0]["doi"], rows[0]["eid"]), ("10.1/a", "e1"))
 
     def test_a_scopus_csv_row_with_no_title_names_its_line(self):
         bad = self.review.root / "bad.csv"
