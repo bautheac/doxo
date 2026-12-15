@@ -349,6 +349,27 @@ class ACostIsMeasuredWhereTheModelPaidIt(unittest.TestCase):
                           answered(display="T" * 5000, response="body text")])
         self.assertIn("read_file", out.split("bytes per tool")[1])
 
+    def test_a_wide_payload_is_counted_in_bytes_not_in_characters(self):
+        """Ten thousand CJK characters are thirty thousand bytes of UTF-8, and rank above 20,000 ASCII ones.
+
+        Counting code points put the wide answer below the narrow one, which is the size of nothing: the
+        transcript is written in bytes, and so is the conversation.
+        """
+        out = self.stats([called("read_file", {"file_path": "wide"}),
+                          answered(display="漢" * 4, response="漢" * 10000),
+                          called("grep_search", {"pattern": "x"}),
+                          answered(display="a" * 4, response="a" * 20000)])
+        table = out.split("largest tool results")[1]
+        self.assertLess(table.index("read_file"), table.index("grep_search"))
+
+    def test_both_sides_count_the_same_bytes_for_the_same_text(self):
+        """A structured display and a text response of one string agree on its size, because one rule measures both."""
+        wide = "漢" * 400000
+        out = self.stats([called("edit"), answered(display={"output": wide}, response=wide)])
+        line = next((line for line in out.splitlines() if line.startswith("bytes per tool")), "")
+        self.assertIn("1.20 MB shown", line)
+        self.assertIn("1.20 MB held", line)
+
 
 class AGrepWindowCannotCutIntoAKey(unittest.TestCase):
     """Redaction happens before the fragment is cut, not after.

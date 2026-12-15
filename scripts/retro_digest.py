@@ -109,6 +109,19 @@ def visible(rec) -> str:
     return "\n".join(chunks)
 
 
+def measure(value) -> int:
+    """Encoded bytes of a result body, which is what the record holds and what the model was shown.
+
+    `len` on a str counts code points, so a payload of non-ASCII text would rank below half the ASCII text
+    weighing the same on disk, and the totals would understate it. Both sides are serialized the same way here
+    for the same reason: escaping non-ASCII text turns one character into six and measures a policy rather
+    than a size.
+    """
+    text = value if isinstance(value, str) else json.dumps(value if value is not None else "",
+                                                           ensure_ascii=False)
+    return len(text.encode("utf-8"))
+
+
 def minutes(start: str, end: str) -> float:
     try:
         a = datetime.fromisoformat(start.replace("Z", "+00:00"))
@@ -185,8 +198,8 @@ def cmd_stats(args) -> int:
                 name = "unresolved"
                 untraced += 1
             disp = tr.get("resultDisplay")
-            shown_bytes = len(visible(rec))
-            stored_bytes = len(disp) if isinstance(disp, str) else len(json.dumps(disp or ""))
+            shown_bytes = measure(visible(rec))
+            stored_bytes = measure(disp)
             shown[name] += shown_bytes
             stored[name] += stored_bytes
             biggest.append((shown_bytes, name))
