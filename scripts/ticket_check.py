@@ -11,9 +11,9 @@ check over a truncated backlog prints no verdict, because the ticket it never re
 
 Two shapes are read as written rather than as broken. A path qualified with a revision, which is the form
 CODING_STANDARDS.md recommends, is resolved at that revision instead of at `--rev`, so a citation to a file this
-repository deleted stays true and a wrong one still gets named. A path inside a fenced code block is a quotation
-and not a claim, because a ticket about citation rot has to print the dead path it is about. Inline code spans stay
-citations: a check that skipped them would read almost nothing. A path held by another repository must carry that
+repository deleted stays true and a wrong one still gets named. A path inside a fence the author marked `quote` is a
+quotation and not a claim, because a ticket about citation rot has to print the dead path it is about; marking is the
+author's call, never inferred from the delimiters alone. A path held by another repository must carry that
 repository's name, since a bare path is read against this tree and this repository has deleted files another
 project still holds.
 
@@ -29,7 +29,7 @@ import sys
 
 CITED = re.compile(r"(?<![\w/.-])((?:src|tests|docs|scripts)/[\w./-]+?\.(?:py|md|sh|toml|txt))(?::(\d+))?")
 QUALIFIED = re.compile(r"([\w][\w.^~/@-]*):$")
-FENCE_OPEN = re.compile(r"^(`{3,}|~{3,})[ \t]*(\S[^\n]*)?$")
+QUOTE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*quote[ \t]*$")
 FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 UNRESOLVED = object()
 
@@ -62,31 +62,28 @@ def read_tree(rev, paths):
 
 
 def unquoted(body):
-    """The prose of a ticket body, with every fenced block cut out.
+    """The prose of a ticket body, with every block its author marked as a quotation cut out.
 
-    A quotation is what lets a ticket about citation rot print the dead path it discusses, so this is the one place
-    the tool reads Markdown, and it reads a single construct: a run of three or more backticks or tildes, alone at
-    column zero, opens a block, and a run of the same character, at least as long, with nothing but spaces after it
-    and up to three before, closes it. Trailing whitespace belongs to the fence. An info string names a language and
-    carries no backtick, which is also why a line that begins with an inline span opens nothing. Line endings are
-    dropped before matching, so a body saved with CRLF still closes its blocks.
+    A block is a quotation only when the line opening it carries the word `quote`, as in a fence written ```quote,
+    and the next run of the same character that is at least as long, with nothing else on its line, closes it. The
+    author says so; the tool does not infer it. Six rounds of review on the version that did infer fences from
+    delimiter runs found that any rule about which end may be indented, or may carry a list marker, relocates the
+    failure instead of removing it: an opener this scanner does not see can make a later delimiter look like one, and
+    the prose between them is dropped under a verdict of clean.
 
-    Suppression needs both halves of that pair, and everything else is prose by construction. A delimiter behind a
-    list marker or a quote arrow opens no block, so two containers cannot pair across the text between them, and a
-    block still open at the end of the body hands back the whole body rather than the tail it swallowed. What is left
-    is an opener indented by one to three spaces, which CommonMark takes and this does not: such a quotation is read
-    as prose, so the tool can report a path that was only quoted and cannot hide a path that was claimed. Silence
-    about a citation it never read is the failure this script exists to prevent.
+    So an unmarked fence is prose, and the paths inside it are still checked. A block that never closes hands back the
+    whole body rather than losing its tail. Every mistake this makes is a path reported that was only quoted, and no
+    arrangement hides a path that was claimed, which is the failure this script exists to prevent.
     """
     prose = []
     block = None
     for line in body.splitlines():
         if block is None:
-            opened = FENCE_OPEN.match(line)
-            if opened is None or (opened.group(1)[0] == "`" and "`" in (opened.group(2) or "")):
-                prose.append(line)
-            else:
+            opened = QUOTE_OPEN.match(line)
+            if opened:
                 block = (opened.group(1)[0], len(opened.group(1)))
+            else:
+                prose.append(line)
         else:
             closed = FENCE_CLOSE.match(line)
             if closed and closed.group(1)[0] == block[0] and len(closed.group(1)) >= block[1]:

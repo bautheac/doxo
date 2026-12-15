@@ -127,53 +127,44 @@ class AQualifiedCitationResolvesWhereItSays(unittest.TestCase):
 
 
 class AQuotedPathIsNotACitation(unittest.TestCase):
-    """A ticket about citation rot has to print the dead path it is about, so a fence is a quotation."""
+    """A ticket prints the dead path it discusses only where its author marks the block as a quotation.
+
+    The word `quote` on the opening fence is the whole rule. Six review rounds on the version that inferred fences
+    from delimiter runs found no arrangement of indent, list markers and info strings that could not be made to
+    swallow prose, so the tool asks instead of guessing.
+    """
 
     def stale(self, body):
         return tickets.stale_citations([(9, body)], HELD, CONTENT, "origin/main")
 
-    def test_this_tool_own_output_line_inside_a_fence_is_not_read_as_a_claim(self):
-        self.assertEqual(self.stale("it reports:\n\n```\n#1: docs/agreement-notes.md is gone\n```\n"), [])
+    def test_this_tool_own_output_line_in_a_marked_block_is_not_read_as_a_claim(self):
+        self.assertEqual(self.stale("it reports:\n\n```quote\n#1: docs/agreement-notes.md is gone\n```\n"), [])
 
-    def test_the_same_path_outside_the_fence_is_still_named(self):
-        self.assertEqual(self.stale("```\ndocs/agreement-notes.md\n```\nand `docs/agreement-notes.md` again"),
+    def test_an_unmarked_fence_is_read_as_prose(self):
+        self.assertEqual(self.stale("```\ndocs/agreement-notes.md\n```\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
+
+    def test_a_citation_after_the_closing_run_is_read(self):
+        self.assertEqual(self.stale("```quote\ndocs/agreement-notes.md\n```\nand `docs/missing.md` follows\n"),
+                         ["#9: docs/missing.md is not a file on origin/main"])
+
+    def test_a_block_left_open_hands_back_the_whole_body(self):
+        self.assertEqual(self.stale("```quote\ndocs/agreement-notes.md\n\nand `docs/missing.md` follows\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main",
+                          "#9: docs/missing.md is not a file on origin/main"])
+
+    def test_a_closing_run_of_the_other_character_keeps_the_block_open(self):
+        self.assertEqual(self.stale("~~~quote\ndocs/agreement-notes.md\n```\nand `docs/missing.md`\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main",
+                          "#9: docs/missing.md is not a file on origin/main"])
+
+    def test_a_marker_behind_a_list_marker_opens_no_block_and_reports_its_path(self):
+        self.assertEqual(self.stale("- ```quote\n  docs/agreement-notes.md\n  ```\n"),
                          ["#9: docs/agreement-notes.md is not a file on origin/main"])
 
     def test_an_inline_code_span_stays_a_citation(self):
         self.assertEqual(self.stale("the file `docs/agreement-notes.md` is gone"),
                          ["#9: docs/agreement-notes.md is not a file on origin/main"])
-
-    def test_prose_after_a_fence_that_quotes_a_fence_is_still_checked(self):
-        self.assertEqual(self.stale("````\nquoted: ```python lives here\n````\ncites `docs/agreement-notes.md`\n"),
-                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
-
-    def test_a_tilde_fence_is_a_quotation_too(self):
-        self.assertEqual(self.stale("~~~\ndocs/agreement-notes.md inside\n~~~\n"), [])
-
-    def test_a_closer_carrying_trailing_space_still_closes_the_block(self):
-        self.assertEqual(self.stale("```\ndocs/agreement-notes.md quoted\n```   \nthen `docs/agreement-notes.md`\n"),
-                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
-
-    def test_a_body_saved_with_crlf_endings_still_closes_its_fences(self):
-        self.assertEqual(self.stale("```\r\ndocs/agreement-notes.md quoted\r\n```\r\n"), [])
-
-    def test_a_line_beginning_with_an_inline_span_opens_no_block(self):
-        self.assertEqual(self.stale("```docs/agreement-notes.md```\nand `docs/missing.md` follows\n"),
-                         ["#9: docs/agreement-notes.md is not a file on origin/main",
-                          "#9: docs/missing.md is not a file on origin/main"])
-
-    def test_a_delimiter_the_scanner_cannot_pair_leaves_everything_checked(self):
-        self.assertEqual(self.stale("- ```\n  quoted docs/agreement-notes.md\n  ```\n\nthen `docs/missing.md`\n"),
-                         ["#9: docs/agreement-notes.md is not a file on origin/main",
-                          "#9: docs/missing.md is not a file on origin/main"])
-
-    def test_two_container_fences_cannot_pair_across_the_prose_between_them(self):
-        self.assertEqual(self.stale("- ```\n  one\n  ```\n\nthen `docs/missing.md`\n\n- ```\n  two\n  ```\n"),
-                         ["#9: docs/missing.md is not a file on origin/main"])
-
-    def test_an_indented_closer_ends_the_block_it_closes(self):
-        self.assertEqual(self.stale("```\none\n  ```\n\nsee `docs/missing.md`\n\n```\ntwo\n  ```\n"),
-                         ["#9: docs/missing.md is not a file on origin/main"])
 
 
 def transcript(lines):
