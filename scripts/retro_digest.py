@@ -283,10 +283,11 @@ def cmd_grep(args) -> int:
         for chunk in chunks:
             # Redaction runs on the whole chunk before any window is cut from it. A block pattern needs the
             # BEGIN marker to recognise a key, so a match deep inside one would otherwise print the body the
-            # marker belongs to. The length cap comes after redaction for the same reason: cut first and a
-            # credential can straddle the edge. A secret that only the search pattern itself could match is
-            # therefore never echoed, which is what this command promises.
-            chunk = redact(chunk)[:6000]
+            # marker belongs to. Nothing else is cut first: bounding the text before the search would drop an
+            # incident in a long record and print "0 hits" as if the transcript were clean, which is the same
+            # wrong answer as a green gate whose last step never ran. Output stays bounded by the window size
+            # and --max-hits. A secret the pattern itself was meant to match is therefore never echoed.
+            chunk = redact(chunk)
             for m in pat.finditer(chunk):
                 seg = chunk[max(0, m.start() - 200): m.start() + 300].replace("\n", " ")
                 print(f"{rec.get('timestamp')} {chunk.split(':')[0]}: ...{seg}...")

@@ -189,6 +189,13 @@ class AGrepWindowCannotCutIntoAKey(unittest.TestCase):
         self.assertNotIn(self.BODY, out)
         self.assertNotIn("BEGIN OPENSSH", out)
 
+    def test_an_incident_past_the_length_this_once_capped_at_is_still_found(self):
+        text = "filler " * 1200 + "LATEANCHOR"
+        self.assertGreater(len(text), 6000)
+        path = transcript([assistant([{"text": text}])])
+        args = argparse.Namespace(transcript=path, pattern="LATEANCHOR", max_hits=5)
+        self.assertIn("LATEANCHOR", run(digest.cmd_grep, args))
+
 
 class AStoreIsChosenForTheSessionItHolds(unittest.TestCase):
     """The fallback looks for the session, not for any session."""
