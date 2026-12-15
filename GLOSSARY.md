@@ -20,6 +20,14 @@ _Avoid_: database, provider, API
 One **Source**'s description of a paper. Several records can describe the same **Work**.
 _Avoid_: hit, result
 
+**Export file**:
+The file a database writes when you export the results of a search you ran by hand, such as RIS from Scopus or plain text from Web of Science. `doxo import` reads one and keeps its entries as **Records** of the **Source** you name.
+_Avoid_: dump, download
+
+**Import**:
+Bringing an **Export file** into a **Search** with `doxo import`, which logs the query as you ran it and the file's hash in `hits.tsv`. Importing a file again changes nothing.
+_Avoid_: upload, load
+
 **Work**:
 One paper, with a permanent ID, however it was found.
 _Avoid_: paper entry, item

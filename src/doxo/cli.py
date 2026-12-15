@@ -65,6 +65,7 @@ SETUP = (
     ("status", "status", "report where each Search of the Review stands: which stages wrote their output, what awaits screening, how many agent lines await acceptance, the one step to run next, and the credentials that step waits on"),
     ("keys", "keys", "report which credentials are set and where each is read from, with --check for a setup "
                      "script, and keep one you give on standard input in your own credentials file"),
+    ("import", "import_export", "bring a search you ran by hand in Scopus, Web of Science or another database into one Search from its export file, as the Records of a Source you name, logging the query as you ran it"),
     ("screen", "screen", "accept an agent's screening decisions into the Search's own screening file, for each work that file has no line on yet"),
 )
 

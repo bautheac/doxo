@@ -1,0 +1,4 @@
+Authors,Author full names,Title,Year,Source title,Cited by,DOI,Link,Abstract,Document Type,EID
+"Smith J.; Doe A.B.","Smith, John (123); Doe, Anna B. (456)","Large language models write analyst reports",2024,"Journal of Financial Data",7,10.1234/JFD.2024.001,https://www.scopus.com/inward/record.uri?eid=2-s2.0-85000000001,"We study whether
+language models write reports.",Article,2-s2.0-85000000001
+"Roe P.","Roe, Paul (789)","Earnings calls as a benchmark",2023,"Proceedings of FinNLP",,,https://www.scopus.com/inward/record.uri?eid=2-s2.0-85000000002,[No abstract available],Conference paper,2-s2.0-85000000002
