@@ -167,6 +167,10 @@ class AQuotedPathIsNotACitation(unittest.TestCase):
                          ["#9: docs/agreement-notes.md is not a file on origin/main",
                           "#9: docs/missing.md is not a file on origin/main"])
 
+    def test_two_container_fences_cannot_pair_across_the_prose_between_them(self):
+        self.assertEqual(self.stale("- ```\n  one\n  ```\n\nthen `docs/missing.md`\n\n- ```\n  two\n  ```\n"),
+                         ["#9: docs/missing.md is not a file on origin/main"])
+
 
 def transcript(lines):
     """A session file holding these records, in the shape the tool reads."""

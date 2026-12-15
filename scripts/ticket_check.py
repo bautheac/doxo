@@ -29,7 +29,7 @@ import sys
 
 CITED = re.compile(r"(?<![\w/.-])((?:src|tests|docs|scripts)/[\w./-]+?\.(?:py|md|sh|toml|txt))(?::(\d+))?")
 QUALIFIED = re.compile(r"([\w][\w.^~/@-]*):$")
-FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*(\S[^\n]*)?$")
+FENCE_LINE = re.compile(r"^(`{3,}|~{3,})[ \t]*(\S[^\n]*)?$")
 UNRESOLVED = object()
 
 
@@ -63,18 +63,17 @@ def read_tree(rev, paths):
 def unquoted(body):
     """The prose of a ticket body, with every fenced block cut out.
 
-    Delimiters are read line by line rather than counted: a run of three or more backticks or tildes opens a block
-    that only a run of the same character, at least as long and carrying no info string, closes. A ticket quoting
-    Markdown that itself contains a fence is the reason. Counting occurrences instead leaves prose after the closing
-    fence unchecked, and a citation the tool never read is the defect this script exists to name. Space or a tab
-    after a delimiter belongs to the fence rather than to an info string, and line endings are dropped before
-    matching, so a body saved with CRLF still closes its blocks. A backtick opener takes no backtick inside its info
-    string, so a line that begins with an inline span stays prose rather than opening a block that never closes. An
-    indented code block is not recognized, so a dead path indented four spaces reads as a citation: that reports too
-    much, which is the safe direction for a check whose silence is the failure it was written against. So is the last
-    rule: a block still open at the end of the body means the pair was never a quotation, because a delimiter riding
-    inside a list marker or a blockquote prefix is invisible here, and the whole body is read rather than the tail
-    dropped.
+    A quotation is what lets a ticket about citation rot print the dead path it discusses, so this is the one place
+    the tool reads Markdown, and it reads the narrowest kind: a run of three or more backticks or tildes at column
+    zero opens a block, and only a run of the same character, at least as long, with nothing but spaces or a tab
+    after it, closes. Trailing whitespace belongs to the fence. An info string names a language and carries no
+    backtick. Line endings are dropped before matching, so a body saved with CRLF still closes its blocks.
+
+    Anything that shape does not reach is prose, deliberately. A block still open at the end of the body is returned
+    with the body rather than dropped, and a delimiter behind a list marker, a quote arrow or an indent is treated as
+    no delimiter at all, because two of those would otherwise pair across the text between them and hide a citation.
+    Every one of these choices risks reporting a path that was only quoted, and none of them can hide a path that
+    was claimed. Silence about a citation the tool did not read is the failure this script exists to prevent.
     """
     prose = []
     block = None
