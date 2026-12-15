@@ -439,6 +439,31 @@ class SnowballForwardThroughScholar(unittest.TestCase):
             self.assertEqual(sorted((r.get("openalex", ""), r.get("scholar", "")) for r in rows),
                              [("", "S1"), ("W5", ""), ("W6", "")])
 
+    def test_a_rerun_with_other_results_does_not_merge_rows_that_hold_different_scholar_ids(self):
+        definition = DEFINITION + '\n[scholar_seeds]\nW0001 = "99999999999999999"\n'
+        review = snowball_review(self, definition, seed={**SEED, "openalex": "WSEED"}, scholar_cited_by=True)
+        title = "A sufficiently long title shared by a stored row and a new result"
+        found = [{"id": "https://openalex.org/W5", "title": title}]
+
+        def serve(results):
+            def answer(request):
+                if "serpapi" in request.url:
+                    return Response({"organic_results": results})
+                if request.url.endswith("/works/WSEED"):
+                    return Response({"referenced_works": []})
+                if request.params.get("filter", "").startswith("cites:"):
+                    return Response({"results": found, "meta": {}})
+                return Response({"results": found})
+            return answer
+
+        run_doxo(seeds(review), review.root, serve([{"title": title, "result_id": "S0", "link": "https://x.example/0"}]))
+        run_doxo(seeds(review), review.root, serve([{"title": title, "result_id": "S1", "link": "https://x.example/1"}]))
+
+        rows = [json.loads(line) for line in (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines()]
+        self.assertEqual(sorted((r.get("openalex", ""), r.get("scholar", "")) for r in rows),
+                         [("", "S1"), ("W5", "S0")])
+        self.assertFalse(any("merged_into" in r for r in rows))
+
     def test_the_cluster_of_the_works_row_is_enough(self):
         review = snowball_review(self, seed={**SEED, "scholar_cluster": "99999999999999999"}, scholar_cited_by=True)
         sent = []
