@@ -3,6 +3,26 @@
 # Usage: bash scripts/check.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# One gate per working tree, before anything that writes. The mutation step below rewrites a file under src/
+# and restores it, so two gates sharing a checkout are two processes editing the sources the other is
+# judging, and both can print the clean verdict while neither measured the tree it names. That happened: a
+# run measured three interpreters by starting three gates in one tree, and the only trustworthy numbers were
+# the rerun in three separate worktrees (bautheac/doxo#259). The lock lives in the tree's own git directory
+# so parallel worktrees and CI's parallel jobs keep running side by side, and the exported tree the
+# pre-commit hook uses has no git directory to hold one, so it falls back to a name derived from its own path.
+if git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null); then
+    lock="$git_dir/doxo-check.lock"
+else
+    lock="${TMPDIR:-/tmp}/doxo-check-$(printf %s "$PWD" | cksum | tr -d ' ')"
+fi
+if ! mkdir "$lock" 2>/dev/null; then
+    echo "check.sh: a gate is already running for this tree ($lock)." >&2
+    echo "Wait for it, or run this one in a worktree of its own; a tree two gates share answers neither." >&2
+    echo "If no gate is running, the lock is left over from one that died: rmdir '$lock'" >&2
+    exit 1
+fi
+trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+trap 'exit 130' INT TERM
 
 # Before the tests, since `uv run` installs what uv.lock resolved: with a stale lock, a green suite is
 # green for packages the declaration does not name, and the installed version is not the declared one,
