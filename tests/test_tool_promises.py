@@ -157,6 +157,11 @@ class AQuotedPathIsNotACitation(unittest.TestCase):
     def test_a_body_saved_with_crlf_endings_still_closes_its_fences(self):
         self.assertEqual(self.stale("```\r\ndocs/agreement-notes.md quoted\r\n```\r\n"), [])
 
+    def test_a_line_beginning_with_an_inline_span_opens_no_block(self):
+        self.assertEqual(self.stale("```docs/agreement-notes.md```\nand `docs/missing.md` follows\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main",
+                          "#9: docs/missing.md is not a file on origin/main"])
+
 
 def transcript(lines):
     """A session file holding these records, in the shape the tool reads."""

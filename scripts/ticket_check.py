@@ -68,19 +68,27 @@ def unquoted(body):
     Markdown that itself contains a fence is the reason. Counting occurrences instead leaves prose after the closing
     fence unchecked, and a citation the tool never read is the defect this script exists to name. Space or a tab
     after a delimiter belongs to the fence rather than to an info string, and line endings are dropped before
-    matching, so a body saved with CRLF still closes its blocks.
+    matching, so a body saved with CRLF still closes its blocks. A backtick opener takes no backtick inside its info
+    string, so a line that begins with an inline span stays prose rather than opening a block that never closes. An
+    indented code block is not recognized, so a dead path indented four spaces reads as a citation: that reports too
+    much, which is the safe direction for a check whose silence is the failure it was written against.
     """
     prose = []
     block = None
     for line in body.splitlines():
         mark = FENCE_LINE.match(line)
-        if block is None:
-            if mark:
-                block = (mark.group(1)[0], len(mark.group(1)))
-            else:
+        if mark is None:
+            if block is None:
                 prose.append(line)
-        elif mark and mark.group(2) is None and mark.group(1)[0] == block[0] and len(mark.group(1)) >= block[1]:
-            block = None
+            continue
+        delimiter, info = mark.group(1), mark.group(2)
+        if block is not None:
+            if info is None and delimiter[0] == block[0] and len(delimiter) >= block[1]:
+                block = None
+        elif delimiter[0] == "`" and info is not None and "`" in info:
+            prose.append(line)
+        else:
+            block = (delimiter[0], len(delimiter))
     return ["\n".join(prose)]
 
 
