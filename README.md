@@ -17,7 +17,7 @@ You do the judging. doxo does the searching, matching, fetching and bookkeeping 
 
 ## What you need
 
-- Python 3.11 or later. [uv](https://docs.astral.sh/uv/) is the easiest way to install and pin doxo.
+- Python 3.11 or later. CI runs doxo's whole gate on each of 3.11, 3.12, 3.13 and 3.14, so the range named here is the range tested. [uv](https://docs.astral.sh/uv/) is the easiest way to install and pin doxo.
 - A key or an email address for the **Sources** you use. [The Sources table](https://github.com/bautheac/doxo/blob/main/README.md#the-sources-table) below is the whole list: one row per service, with the variable doxo reads it under, whether a stage stops without it or only sends it when it is set, where to get it, and which stages ask it. Each line of [The stages](https://github.com/bautheac/doxo/blob/main/README.md#the-stages) names the variables for one stage alone, so a sign-up can wait for the stage that wants it.
 - Nothing else before the first run: `doxo search` runs without `openalex_api_key` or `core_api_key` by skipping the **Source** whose key is missing and asking the rest, and sends `semantic_scholar_api_key` only where it is set. The seed search asks Semantic Scholar without it, too. A stage that cannot do its job without a variable stops and names it, as the table below says.
 
