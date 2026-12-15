@@ -197,6 +197,39 @@ class AGrepWindowCannotCutIntoAKey(unittest.TestCase):
         self.assertIn("LATEANCHOR", run(digest.cmd_grep, args))
 
 
+class AGrepSeesEveryResultShape(unittest.TestCase):
+    """A tool result is usually structured, and reading only the text case hides most of the transcript.
+
+    Counted in this session's own file: 293 of 400 sampled results were dicts, 107 were strings. The dict
+    shapes are the ones carrying `exitCode`, `error` and `output`, which is exactly what a retrospective is
+    chasing, so a search that skips them answers "no hits" about a failure it never looked at.
+    """
+
+    def search(self, result, pattern="ONLYINRESULT"):
+        path = transcript([{"type": "tool_result", "timestamp": "2026-12-15T10:00:00Z",
+                            "toolCallResult": result}])
+        return run(digest.cmd_grep, argparse.Namespace(transcript=path, pattern=pattern, max_hits=5))
+
+    def test_a_marker_inside_a_dict_result_is_found(self):
+        out = self.search({"resultDisplay": {"output": "command failed at ONLYINRESULT", "exitCode": 2,
+                                             "directory": "/tmp"}, "status": "error"})
+        self.assertIn("ONLYINRESULT", out)
+
+    def test_a_marker_inside_an_artifact_is_found(self):
+        out = self.search({"resultDisplay": "nothing to see",
+                           "artifacts": [{"path": "/tmp/ONLYINRESULT.csv"}]})
+        self.assertIn("ONLYINRESULT", out)
+
+    def test_a_marker_inside_the_error_field_is_found(self):
+        out = self.search({"resultDisplay": {"response": {"output": "nothing here"}},
+                           "error": "timed out waiting for ONLYINRESULT", "errorType": "Timeout",
+                           "status": "error", "executionStatus": "completed"})
+        self.assertIn("ONLYINRESULT", out)
+
+    def test_the_text_result_it_already_read_still_works(self):
+        self.assertIn("ONLYINRESULT", self.search({"resultDisplay": "plain text ONLYINRESULT"}))
+
+
 class AStoreIsChosenForTheSessionItHolds(unittest.TestCase):
     """The fallback looks for the session, not for any session."""
 

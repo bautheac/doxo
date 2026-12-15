@@ -278,8 +278,20 @@ def cmd_grep(args) -> int:
             if part.get("text"):
                 chunks.append("TEXT: " + part["text"])
         tr = rec.get("toolCallResult") or {}
-        if isinstance(tr.get("resultDisplay"), str):
-            chunks.append("RESULT: " + tr["resultDisplay"])
+        display = tr.get("resultDisplay")
+        if isinstance(display, str):
+            chunks.append("RESULT: " + display)
+        elif display is not None:
+            # Most results are structured rather than text. In this session's own transcript, 293 of 400
+            # sampled results were dicts (output, exitCode, directory, fileDiff) and only 107 were strings,
+            # so reading the string case alone skipped the bulk of what a retrospective goes looking for.
+            chunks.append("RESULT: " + json.dumps(display, ensure_ascii=False))
+        for field in ("error", "errorType", "status", "executionStatus", "artifacts"):
+            value = tr.get(field)
+            if value in (None, "", {}, []):
+                continue
+            chunks.append(f"RESULT_{field}: " + (value if isinstance(value, str)
+                                                 else json.dumps(value, ensure_ascii=False)))
         for chunk in chunks:
             # Redaction runs on the whole chunk before any window is cut from it. A block pattern needs the
             # BEGIN marker to recognise a key, so a match deep inside one would otherwise print the body the
