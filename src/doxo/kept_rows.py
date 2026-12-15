@@ -32,7 +32,7 @@ from doxo.work_ids import WorkIds
 
 # What a work brings with it from another search. Counts and provenance are this run's own.
 FROM_ELSEWHERE = ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract",
-                  "retracted")
+                  "retracted", "scholar_cluster")
 # Where one work has several shortlist rows or screens, the status of the highest rank speaks.
 RANK = {"inc": 2, "unres": 1, "exc": 0}
 
@@ -51,7 +51,7 @@ def doi_keys(r):
 
 def source_ids(r):
     """The IDs the sources give. They still find a row whose title or DOI was repaired."""
-    return [f"{name}:{r[name]}" for name in ("openalex", "s2") if r.get(name)]
+    return [f"{name}:{r[name]}" for name in ("openalex", "s2", "scholar") if r.get(name)]
 
 
 def sure_keys(r):

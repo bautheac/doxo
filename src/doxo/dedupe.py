@@ -59,6 +59,8 @@ def describe(g):
     w = {f: pick(f) for f in ("title", "year", "doi", "arxiv", "openalex", "s2", "venue", "type", "authors", "abstract", "cited_by", "retracted")}
     # An arXiv DOI only repeats the arXiv ID; keep the first other DOI instead.
     w["doi"] = next((r["doi"] for r in g if r.get("doi") and not arxiv_in_doi(r["doi"])), None)
+    if pick("scholar_cluster"):  # only a work Scholar found has one, and `doxo snowball` asks it who cites
+        w["scholar_cluster"] = pick("scholar_cluster")
     w["abstract"] = max((r.get("abstract") or "" for r in g), key=len)
     w["found_by"] = sorted({f"{r['source']}:{r['query']}" for r in g})
     w["n_records"] = len(g)

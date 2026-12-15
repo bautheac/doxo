@@ -28,28 +28,34 @@ def read(search, *needed):
 
 
 def queries(search, definition):
-    """Each query family's three strings, under `boolean`, `plain` and `arxiv`, from [queries].
+    """Each query family's three strings, under `boolean`, `plain` and `arxiv`, from [queries], and its
+    `scholar` string for Google Scholar, which is None where the family has none.
 
     A block holds either one `query` line, which doxo translates for every source, or the three
     strings to send as written. Beside a `query` line, any of the three keys is sent as written in
     place of the translation, to the sources of that form alone; the other sources keep theirs. A
     block holding neither stops the run naming itself, and every block is settled before the caller
-    opens a file or asks a source anything.
+    opens a file or asks a source anything. The `scholar` string is sent as written, in Scholar's own syntax,
+    and is never translated from the other forms; a family without one is not asked of Scholar.
     """
     path = os.path.join(search, "search.toml")
     strings = {}
     for qid, block in definition["queries"].items():
+        scholar = block.get("scholar")
+        if scholar is not None and (not isinstance(scholar, str) or not scholar.strip()):
+            sys.exit(f"{path}: [queries.{qid}] has scholar = {scholar!r}: write the Google Scholar query as text")
         if "query" not in block:
             missing = [form for form in query_translation.FORMS if form not in block]
             if missing:
                 sys.exit(f"{path}: [queries.{qid}] has no query, and lacks {', '.join(missing)}")
-            strings[qid] = {form: block[form] for form in query_translation.FORMS}
+            strings[qid] = {form: block[form] for form in query_translation.FORMS} | {"scholar": scholar}
             continue
         try:
             translated = query_translation.forms(block["query"])
         except query_translation.QueryError as e:
             sys.exit(f"{path}: [queries.{qid}]: {e}")
-        strings[qid] = {form: block.get(form, translated[form]) for form in query_translation.FORMS}
+        strings[qid] = {form: block.get(form, translated[form]) for form in query_translation.FORMS} | {
+            "scholar": scholar}
     return strings
 
 

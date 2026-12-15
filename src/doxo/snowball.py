@@ -15,10 +15,17 @@ A rerun of a round keeps every earlier row, its ID and its stored values, as src
 describes, and prints where OpenAlex differs from them.
 Asks OpenAlex with the openalex_api_key variable, never prints a key, and stops before any request
 when it is missing.
+A Review that sets scholar_cited_by = true in its doxo.toml also asks Google Scholar, through SerpAPI,
+which works cite each seed (`cites=<cluster id>`), for up to scholar_pages pages of 20 results a seed,
+one SerpAPI credit a page, logged in <search>/scholar_log.tsv. A seed's cluster ID is the
+`scholar_cluster` of its works row, or the one the Search's search.toml names for it under [scholar_seeds];
+a seed with neither is not asked, and the run says so. It then asks with the serpapi_key variable too and
+stops before any request when it is missing. Scholar's candidates join the round's file as rows with a
+`scholar` ID, no OpenAlex ID and `via` of `fwd-scholar:<seed>`.
 """
 import argparse, os, sys
 
-from doxo import credentials, other_key, search_definition, search_name, sources
+from doxo import credentials, other_key, scholar, search_definition, search_name, sources
 from doxo.kept_rows import Kept, sure_keys, title_keys
 from doxo.review import find
 from doxo.search_files import work_rows
@@ -50,7 +57,12 @@ def main(argv):
                     "Semantic Scholar for the one it lacks, and the semantic_scholar_api_key variable is "
                     "sent too where it is set. Each lookup answer is added to lookups.jsonl as it comes, "
                     "even if a later request then stops the run, and a key answered is not asked again; "
-                    "a key Semantic Scholar did not hold is asked again only with --retry-not-held.",
+                    "a key Semantic Scholar did not hold is asked again only with --retry-not-held. "
+                    "Where doxo.toml sets scholar_cited_by = true it also asks Google Scholar who cites "
+                    "each seed, with the serpapi_key variable (one SerpAPI credit per page, up to "
+                    "scholar_pages pages of 20 a seed, logged in <search>/scholar_log.tsv), for the seeds "
+                    "whose cluster ID is on their works row or under [scholar_seeds] in search.toml; "
+                    "it stops before any request when serpapi_key is missing.",
     )
     search_name.add_argument(parser)
     other_key.add_argument(parser)
@@ -62,8 +74,11 @@ def main(argv):
                              "seeds-2.txt, taken from works.jsonl or an earlier round's snowball file; "
                              "blank lines and lines starting with # are ignored")
     args = parser.parse_args(argv)
-    D = find().search(args.search)  # find() first: a bad format or name stops before any read
+    review = find()  # find() first: a bad format or name stops before any read
+    D = review.search(args.search)
     credentials.stop_if_missing(*ASKS_WITH)
+    if review.scholar_cited_by:
+        credentials.stop_if_missing("serpapi_key")
     ROUND, SEEDS = args.round, args.seed_file
     rule = search_definition.topic_rule(D)  # None when this search has no [topic_rule]
 
@@ -105,27 +120,47 @@ def main(argv):
                 return j["results"][0]["id"].rsplit("/", 1)[-1]
         return None
 
+    from_year = search_definition.read(D, "from_year")["from_year"] if review.scholar_cited_by else None
     known_oa = {w.get("openalex") for w in known.values()} - {None}
     known_doi = {norm_doi(w.get("doi")) for w in known.values()} - {None}
     known_t = {title_key(w.get("title")) for w in known.values()}
 
     cand = {}  # openalex id -> set of (direction, seed)
     unresolved = []
+    from_scholar, credits = {}, 0  # Scholar's candidates by title or result, and the SerpAPI pages spent
+    named = search_definition.read(D).get("scholar_seeds", {}) if review.scholar_cited_by else {}
+    no_cluster = []
     work_ids = WorkIds.of(D)
     for sid in seed_ids:
         w = known.get(work_ids.first(sid)) or known[sid]
         oid = resolve(w)
         if not oid:
             unresolved.append(sid)
+        else:
+            for ref in oa(f"works/{oid}", select="referenced_works").get("referenced_works") or []:
+                cand.setdefault(ref.rsplit("/", 1)[-1], set()).add(f"back:{sid}")
+            cursor = "*"
+            while cursor:
+                j = oa("works", filter=f"cites:{oid}", select="id", **{"per-page": 200, "cursor": cursor})
+                for c in j["results"]:
+                    cand.setdefault(c["id"].rsplit("/", 1)[-1], set()).add(f"fwd:{sid}")
+                cursor = j.get("meta", {}).get("next_cursor") if j["results"] else None
+        if not review.scholar_cited_by:
             continue
-        for ref in oa(f"works/{oid}", select="referenced_works").get("referenced_works") or []:
-            cand.setdefault(ref.rsplit("/", 1)[-1], set()).add(f"back:{sid}")
-        cursor = "*"
-        while cursor:
-            j = oa("works", filter=f"cites:{oid}", select="id", **{"per-page": 200, "cursor": cursor})
-            for c in j["results"]:
-                cand.setdefault(c["id"].rsplit("/", 1)[-1], set()).add(f"fwd:{sid}")
-            cursor = j.get("meta", {}).get("next_cursor") if j["results"] else None
+        cluster = named.get(sid) or w.get("scholar_cluster")
+        if not cluster:
+            no_cluster.append(sid)
+            continue
+        pages = scholar.cited_by(cluster, from_year, review.scholar_pages)
+        scholar.log(D, "cited_by", sid, pages.counts)
+        credits += len(pages.counts)
+        if pages.code != 200:
+            sys.exit(f"SerpAPI {pages.code} on the works citing {sid}; {D}/snowball-{ROUND}.jsonl not written")
+        for result in pages.results:
+            c = scholar.record(result)
+            key = title_key(c.get("title")) or c.get("scholar")
+            c = from_scholar.setdefault(key, {**c, "via": set()})
+            c["via"].add(f"fwd-scholar:{sid}")
 
     # Every earlier candidate of this round stays, under its ID: screening files, seed lists,
     # PDFs and Zotero items refer to it.
@@ -156,6 +191,16 @@ def main(argv):
                 passes_rule=passes(text),
             ))
 
+    # Scholar's candidates: one that OpenAlex gave under the same title only adds its seed to that row's `via`.
+    openalex_by_title = {title_key(c["title"]): c for c in out if title_key(c["title"])}
+    for c in from_scholar.values():
+        via = sorted(c.pop("via"))
+        twin = openalex_by_title.get(title_key(c.get("title")))
+        if twin:
+            twin["via"] = sorted({*twin["via"], *via})
+        else:
+            out.append({**c, "via": via, "passes_rule": passes(f"{c.get('title', '')} {c.get('snippet', '')}")})
+
     # A candidate is an earlier row if it has that row's OpenAlex ID or DOI. Those are
     # matched first, so that a title alone cannot take a row from its own candidate.
     taken, unmatched, new = set(), [], []
@@ -175,7 +220,7 @@ def main(argv):
         row = round_rows.by_title(title_keys(c), [c], taken)
         if row:
             put(row, c)
-        elif not ((c["doi"] and c["doi"] in known_doi) or title_key(c["title"]) in known_t):
+        elif not ((c.get("doi") and c["doi"] in known_doi) or title_key(c.get("title")) in known_t):
             new.append(c)
     for c in sorted(new, key=lambda w: (not w["passes_rule"], -len(w["via"]))):
         round_rows.new(c)
@@ -190,3 +235,5 @@ def main(argv):
     verdict = f"pass topic rule {sum(w['passes_rule'] is True for w in works)}" if rule else f"topic rule: {NO_RULE}"
     print(f"seeds {len(seed_ids)} (unresolved in OpenAlex: {unresolved}); "
           f"candidates {len(works)}, new {sum(c in works for c in new)}; {verdict}")
+    if review.scholar_cited_by:
+        print(f"scholar cited by: {credits} SerpAPI credits spent, one per page; no cluster ID for {no_cluster}")

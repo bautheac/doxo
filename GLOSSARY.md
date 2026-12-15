@@ -13,7 +13,7 @@ One dated run of the search protocol. All **Searches** in a **Review** share one
 _Avoid_: run, round (a round is one snowball pass inside a **Search**)
 
 **Source**:
-An outside service doxo searches or asks about papers, such as OpenAlex or arXiv. A **Review** can turn sources off.
+An outside service doxo searches or asks about papers, such as OpenAlex or arXiv. A **Review** can turn sources off. Google Scholar, through SerpAPI, is a source only where a **Review** turns it on, because it is paid.
 _Avoid_: database, provider, API
 
 **Record**:
