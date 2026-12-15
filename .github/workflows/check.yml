@@ -15,3 +15,24 @@ jobs:
       # has to change when doxo moves.
       - uses: astral-sh/setup-uv@v6
       - run: bash scripts/check.sh
+  # bautheac/doxo#247: `pyproject.toml` promises every minor from its `requires-python` floor up, and a promise
+  # nothing exercises is what an installer reads as a guarantee. This job runs the same gate on each minor the
+  # metadata names, so the declared range is the tested range. tests/test_support_matrix.py reads both this file
+  # and pyproject.toml and fails if the two lists drift apart in either direction.
+  support:
+    runs-on: ubuntu-latest
+    strategy:
+      # Every verdict is wanted. Failing fast cancels the sibling jobs, which is exactly how a version that also
+      # broke stays unseen; one red minor tells a reader what the promise costs without hiding the others.
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    env:
+      # The override is this job's only. The `check` job above stays unpinned-by-hand so it resolves the
+      # repository's `.python-version`, keeping a contributor's `uv run`, the hook and that job on one
+      # interpreter (bautheac/doxo#192); this job asks uv for each minor by name instead.
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: bash scripts/check.sh
