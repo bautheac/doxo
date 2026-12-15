@@ -321,6 +321,35 @@ class AFailureNamesTheToolThatFailed(unittest.TestCase):
         self.assertIn("failures: 2", out)
 
 
+class ACostIsMeasuredWhereTheModelPaidIt(unittest.TestCase):
+    """The size tables rank what reached the model, and name what only the record is holding.
+
+    An edit's client rendering is the whole diff of the file it touched. Ranking that reported a session's
+    largest costs as its 290 edits, which spent 137 bytes each in front of the model, and hid the one shell
+    call that spent 27 KB. Both numbers are worth having, so both are printed, each labelled.
+    """
+
+    def stats(self, lines):
+        return run(digest.cmd_stats, argparse.Namespace(transcript=transcript(lines)))
+
+    def test_a_result_only_the_record_holds_does_not_outrank_a_shown_one(self):
+        out = self.stats([called("edit"), answered(display="D" * 40000, response="ok"),
+                          called("run_shell_command", {"command": "ls"}), answered(response="E" * 30000)])
+        table = out.split("largest tool results")[1]
+        self.assertLess(table.index("run_shell_command"), table.index("edit"))
+
+    def test_the_totals_line_separates_what_was_shown_from_what_was_stored(self):
+        out = self.stats([called("edit"), answered(display="D" * 40000, response="ok")])
+        line = next((line for line in out.splitlines() if line.startswith("bytes per tool")), "")
+        self.assertIn("0.04 MB held", line)
+        self.assertIn("0.00 MB shown", line)
+
+    def test_a_text_result_is_measured_as_well_as_a_structured_one(self):
+        out = self.stats([called("read_file", {"file_path": "a"}),
+                          answered(display="T" * 5000, response="body text")])
+        self.assertIn("read_file", out.split("bytes per tool")[1])
+
+
 class AGrepWindowCannotCutIntoAKey(unittest.TestCase):
     """Redaction happens before the fragment is cut, not after.
 

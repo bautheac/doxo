@@ -91,6 +91,24 @@ def calls(rec) -> list[tuple[str, dict, str]]:
     return out
 
 
+def visible(rec) -> str:
+    """What a tool result showed the model, which is not what it showed the client.
+
+    A result carries two bodies. `resultDisplay` is the client's rendering, and for an edit that is the whole
+    file diff of a large file: measured on one session, 290 edits put 5.14 MB of display text in the record
+    and 0.05 MB in front of the model. Ranking the display therefore names the transcript's heaviest lines
+    as if they were the run's heaviest costs, so both are counted and each table says which one it is.
+    """
+    message = rec.get("message")
+    parts = message.get("parts") if isinstance(message, dict) else None
+    chunks = []
+    for part in parts or []:
+        response = part.get("functionResponse") if isinstance(part, dict) else None
+        if isinstance(response, dict):
+            chunks.append(json.dumps(response.get("response", ""), ensure_ascii=False))
+    return "\n".join(chunks)
+
+
 def minutes(start: str, end: str) -> float:
     try:
         a = datetime.fromisoformat(start.replace("Z", "+00:00"))
@@ -137,6 +155,8 @@ def cmd_stats(args) -> int:
     fails: collections.Counter = collections.Counter()
     shells: collections.Counter = collections.Counter()
     exits: collections.Counter = collections.Counter()
+    shown: collections.Counter = collections.Counter()
+    stored: collections.Counter = collections.Counter()
     results = 0
     untraced = 0
     biggest: list[tuple[int, str]] = []
@@ -165,8 +185,11 @@ def cmd_stats(args) -> int:
                 name = "unresolved"
                 untraced += 1
             disp = tr.get("resultDisplay")
-            size = len(disp) if isinstance(disp, str) else len(json.dumps(disp or ""))
-            biggest.append((size, name))
+            shown_bytes = len(visible(rec))
+            stored_bytes = len(disp) if isinstance(disp, str) else len(json.dumps(disp or ""))
+            shown[name] += shown_bytes
+            stored[name] += stored_bytes
+            biggest.append((shown_bytes, name))
             results += 1
             if tr.get("status") not in ("success", None):
                 fails[name] += 1
@@ -198,7 +221,11 @@ def cmd_stats(args) -> int:
     print("\nshell first tokens")
     for name, n in shells.most_common(15):
         print(f"  {n:5d}  {name}")
-    print("\nlargest tool results (bytes)")
+    print(f"\nbytes per tool: {sum(shown.values())/1e6:.2f} MB shown to the model, "
+          f"{sum(stored.values())/1e6:.2f} MB held in the record")
+    for name, n in shown.most_common(12):
+        print(f"  {name:20s} {n/1e6:7.2f} MB shown   {stored[name]/1e6:7.2f} MB held")
+    print("\nlargest tool results (bytes shown to the model)")
     for size, name in sorted(biggest, reverse=True)[:10]:
         print(f"  {size:9d}  {name}")
     print("\nreal user messages")
