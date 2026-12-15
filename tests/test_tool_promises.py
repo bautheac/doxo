@@ -93,6 +93,57 @@ class AStaleCitationIsNamed(unittest.TestCase):
                 self.assertEqual(self.stale(body), [])
 
 
+class AQualifiedCitationResolvesWhereItSays(unittest.TestCase):
+    """`git show <rev>:<path>` is the form CODING_STANDARDS.md recommends, so it reads at that revision.
+
+    HELD and CONTENT above are the `--rev` tree, where `docs/agreement-notes.md` is gone. REVISIONS is a blob one
+    older revision holds, which is what lets these cases tell the two trees apart.
+    """
+
+    REVISIONS = {"27b5c09": {"docs/agreement-notes.md": ["# Agreement notes", "One row per work."]}}
+
+    def stale(self, body):
+        def at(revision, path):
+            if revision not in self.REVISIONS:
+                return tickets.UNRESOLVED
+            return self.REVISIONS[revision].get(path)
+
+        return tickets.stale_citations([(9, body)], HELD, CONTENT, "origin/main", at)
+
+    def test_a_dead_path_the_cited_revision_holds_is_left_alone(self):
+        self.assertEqual(self.stale("read `git show 27b5c09:docs/agreement-notes.md`"), [])
+
+    def test_a_line_number_is_measured_against_the_cited_revision(self):
+        self.assertEqual(self.stale("`27b5c09:docs/agreement-notes.md:9` is past it"),
+                         ["#9: 27b5c09:docs/agreement-notes.md:9 is past the end of 2 lines"])
+
+    def test_a_path_the_cited_revision_does_not_hold_is_named_with_its_revision(self):
+        self.assertEqual(self.stale("`27b5c09:src/doxo/add.py` was elsewhere"),
+                         ["#9: 27b5c09:src/doxo/add.py is not a file at 27b5c09"])
+
+    def test_a_colon_that_names_no_revision_leaves_the_citation_on_the_checked_tree(self):
+        self.assertEqual(self.stale("see note:src/doxo/gone.py"),
+                         ["#9: src/doxo/gone.py is not a file on origin/main"])
+
+
+class AQuotedPathIsNotACitation(unittest.TestCase):
+    """A ticket about citation rot has to print the dead path it is about, so a fence is a quotation."""
+
+    def stale(self, body):
+        return tickets.stale_citations([(9, body)], HELD, CONTENT, "origin/main")
+
+    def test_this_tool_own_output_line_inside_a_fence_is_not_read_as_a_claim(self):
+        self.assertEqual(self.stale("it reports:\n\n```\n#1: docs/agreement-notes.md is gone\n```\n"), [])
+
+    def test_the_same_path_outside_the_fence_is_still_named(self):
+        self.assertEqual(self.stale("```\ndocs/agreement-notes.md\n```\nand `docs/agreement-notes.md` again"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
+
+    def test_an_inline_code_span_stays_a_citation(self):
+        self.assertEqual(self.stale("the file `docs/agreement-notes.md` is gone"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
+
+
 def transcript(lines):
     """A session file holding these records, in the shape the tool reads."""
     handle = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8")

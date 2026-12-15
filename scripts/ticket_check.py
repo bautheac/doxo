@@ -5,9 +5,17 @@ Usage:
   python3 scripts/ticket_check.py [--state open] [--rev origin/main] [--limit 300]
       asks GitHub for the ticket bodies, so it stays out of scripts/check.sh: docs/development.md keeps
       every offline check free of the network. Run it after a merge wave, and before filing a new ticket.
-Exits 1 when a citation names a path the revision does not hold, a line past a file's end, or a blank line,
+Exits 1 when a citation names a path its revision does not hold, a line past a file's end, or a blank line,
 2 when the tracker or the tree could not be read, which includes a list that came back at `--limit`: a
 check over a truncated backlog prints no verdict, because the ticket it never read may be the stale one.
+
+Two shapes are read as written rather than as broken. A path qualified with a revision, which is the form
+CODING_STANDARDS.md recommends, is resolved at that revision instead of at `--rev`, so a citation to a file this
+repository deleted stays true and a wrong one still gets named. A path inside a fenced code block is a quotation
+and not a claim, because a ticket about citation rot has to print the dead path it is about. Inline code spans stay
+citations: a check that skipped them would read almost nothing. A path held by another repository must carry that
+repository's name, since a bare path is read against this tree and this repository has deleted files another
+project still holds.
 
 A merge wave moves lines, so a ticket filed in the morning can cite a blank line by the afternoon. The rule
 in CODING_STANDARDS.md is to cite a symbol rather than a bare line; this finds the ones already filed by
@@ -20,6 +28,8 @@ import subprocess
 import sys
 
 CITED = re.compile(r"(?<![\w/.-])((?:src|tests|docs|scripts)/[\w./-]+?\.(?:py|md|sh|toml|txt))(?::(\d+))?")
+QUALIFIED = re.compile(r"([\w][\w.^~/@-]*):$")
+UNRESOLVED = object()
 
 
 def run(*args):
@@ -49,22 +59,75 @@ def read_tree(rev, paths):
     return held, content
 
 
-def stale_citations(rows, held, content, rev):
-    """One line per citation that a reader cannot open on that revision."""
-    found = []
+def unquoted(body):
+    """The parts of a ticket body that make claims, which is everything outside a fenced code block."""
+    return body.split("```")[0::2]
+
+
+def revision_before(segment, start):
+    """The revision a `git show <rev>:<path>` citation names, or None when the path stands alone."""
+    named = QUALIFIED.search(segment[:start])
+    return named.group(1) if named else None
+
+
+def rev_reader():
+    """A reader for revision-qualified citations, asking git once per revision and once per path.
+
+    It answers UNRESOLVED for a token that names no commit here, which sends the citation back to `--rev`. The
+    lookbehind in CITED lets any colon through, so `note:src/x.py` is prose about a path, not a claim about a
+    revision, and treating a stray colon as a revision would invent findings the reader cannot act on.
+    """
+    commits = {}
+    content = {}
+
+    def at(revision, path):
+        if revision not in commits:
+            checked = run("git", "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}")
+            commits[revision] = not checked.returncode
+        if not commits[revision]:
+            return UNRESOLVED
+        if (revision, path) not in content:
+            shown = run("git", "show", f"{revision}:{path}")
+            content[(revision, path)] = shown.stdout.splitlines() if not shown.returncode else None
+        return content[(revision, path)]
+
+    return at
+
+
+def citations(rows):
+    """Every citation in those bodies as (number, the unquoted segment it sits in, the match)."""
     for number, body in rows:
-        for match in CITED.finditer(body):
-            path, line = match.group(1), match.group(2)
+        for segment in unquoted(body):
+            for match in CITED.finditer(segment):
+                yield number, segment, match
+
+
+def stale_citations(rows, held, content, rev, at=None):
+    """One line per citation that a reader cannot open at the revision it names."""
+    found = []
+    for number, segment, match in citations(rows):
+        path, line = match.group(1), match.group(2)
+        revision = revision_before(segment, match.start())
+        lines = at(revision, path) if revision and at else UNRESOLVED
+        if lines is UNRESOLVED:
+            where, shown = rev, path
             if path not in held:
                 found.append(f"#{number}: {path} is not a file on {rev}")
-            elif line is None:
                 continue
-            elif content.get(path) is None:
-                found.append(f"#{number}: {path} is listed on {rev} but unreadable there")
-            elif int(line) > len(content[path]):
-                found.append(f"#{number}: {path}:{line} is past the end of {len(content[path])} lines")
-            elif not content[path][int(line) - 1].strip():
-                found.append(f"#{number}: {path}:{line} is a blank line on {rev}")
+            lines = content.get(path)
+        else:
+            where, shown = revision, f"{revision}:{path}"
+            if lines is None:
+                found.append(f"#{number}: {shown} is not a file at {revision}")
+                continue
+        if line is None:
+            continue
+        if lines is None:
+            found.append(f"#{number}: {shown} is listed on {where} but unreadable there")
+        elif int(line) > len(lines):
+            found.append(f"#{number}: {shown}:{line} is past the end of {len(lines)} lines")
+        elif not lines[int(line) - 1].strip():
+            found.append(f"#{number}: {shown}:{line} is a blank line on {where}")
     return found
 
 
@@ -81,9 +144,10 @@ def main():
               f"Raise --limit, because a ticket the list dropped may be the stale one.")
         sys.exit(2)
 
-    held, content = read_tree(args.rev, {m.group(1) for _, body in rows for m in CITED.finditer(body)})
-    stale = stale_citations(rows, held, content, args.rev)
-    cited = sum(len(CITED.findall(body)) for _, body in rows)
+    claims = list(citations(rows))
+    held, content = read_tree(args.rev, {match.group(1) for _, _, match in claims})
+    stale = stale_citations(rows, held, content, args.rev, rev_reader())
+    cited = len(claims)
 
     for line_out in stale:
         print(line_out)
