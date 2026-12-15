@@ -208,7 +208,7 @@ def main(argv):
                 titled.count(title_keys(c)[0]) == 1) and not (
                 twin.get("doi") and c.get("doi") and twin["doi"] != c["doi"]):
             twin["via"] = sorted({*twin["via"], *via})
-            for field in ("scholar", "scholar_cluster"):  # the IDs Scholar gave, which a later round asks with
+            for field in ("scholar", "scholar_cluster", "doi"):  # what Scholar gave that OpenAlex lacks
                 if c.get(field) and not twin.get(field):
                     twin[field] = c[field]
         else:

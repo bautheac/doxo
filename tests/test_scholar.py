@@ -486,6 +486,27 @@ class SnowballForwardThroughScholar(unittest.TestCase):
         rows = [json.loads(line) for line in (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines()]
         self.assertEqual([(r["id"], r["openalex"], r.get("scholar")) for r in rows], [("S1-0001", "W5", "S0")])
 
+    def test_scholar_s_doi_fills_an_openalex_candidate_that_has_none(self):
+        definition = DEFINITION + '\n[scholar_seeds]\nW0001 = "99999999999999999"\n'
+        review = snowball_review(self, definition, seed={**SEED, "openalex": "WSEED"}, scholar_cited_by=True)
+        title = "A sufficiently long title OpenAlex gives without a DOI"
+        found = [{"id": "https://openalex.org/W5", "title": title}]
+        answer = {"organic_results": [{"title": title, "result_id": "S0", "link": "https://doi.org/10.1234/Found"}]}
+
+        def serve(request):
+            if "serpapi" in request.url:
+                return Response(answer)
+            if request.url.endswith("/works/WSEED"):
+                return Response({"referenced_works": []})
+            if request.params.get("filter", "").startswith("cites:"):
+                return Response({"results": found, "meta": {}})
+            return Response({"results": found})
+
+        run_doxo(seeds(review), review.root, serve)
+
+        rows = [json.loads(line) for line in (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["openalex"], r["doi"]) for r in rows], [("W5", "10.1234/found")])
+
     def test_the_cluster_of_the_works_row_is_enough(self):
         review = snowball_review(self, seed={**SEED, "scholar_cluster": "99999999999999999"}, scholar_cited_by=True)
         sent = []
