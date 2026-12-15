@@ -33,7 +33,7 @@ from doxo.review import find
 from doxo.work_identity import norm_doi, title_key
 
 # The Sources doxo asks itself: an import under one of their names would mix two kinds of Record.
-OWN_SOURCES = ("openalex", "semanticscholar", "core", "arxiv")
+OWN_SOURCES = ("openalex", "semanticscholar", "core", "arxiv", "scholar")  # each owns its records file
 HITS_HEADER = ["source", "query", "http", "hits_reported", "records_kept", "date", "sha256"]
 SOURCE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 

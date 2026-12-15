@@ -230,6 +230,13 @@ class Import(unittest.TestCase):
         self.assertIn("openalex", printed)
         self.assertFalse((self.search / "records_openalex.jsonl").exists())
 
+    def test_scholar_is_refused_as_doxo_search_writes_its_records_file(self):
+        printed, code = self.run_import("scopus.ris", source="scholar")
+
+        self.assertEqual(code, 1)
+        self.assertIn("scholar", printed)
+        self.assertFalse((self.search / "records_scholar.jsonl").exists())
+
     def test_dedupe_merges_the_imported_records(self):
         self.run_import("scopus.ris")
         self.run_import("wos.ris", source="wos")
