@@ -93,6 +93,89 @@ class AStaleCitationIsNamed(unittest.TestCase):
                 self.assertEqual(self.stale(body), [])
 
 
+class AQualifiedCitationResolvesWhereItSays(unittest.TestCase):
+    """`git show <rev>:<path>` is the form CODING_STANDARDS.md recommends, so it reads at that revision.
+
+    HELD and CONTENT above are the `--rev` tree, where `docs/agreement-notes.md` is gone. REVISIONS is a blob one
+    older revision holds, which is what lets these cases tell the two trees apart.
+    """
+
+    REVISIONS = {"27b5c09": {"docs/agreement-notes.md": ["# Agreement notes", "One row per work."]},
+                 "27b5c09^{commit}": {"docs/agreement-notes.md": ["# One line only"]},
+                 "HEAD@{1}": {"docs/agreement-notes.md": ["# One line only"]}}
+
+    def stale(self, body):
+        def at(revision, path):
+            if revision not in self.REVISIONS:
+                return tickets.UNRESOLVED
+            return self.REVISIONS[revision].get(path)
+
+        return tickets.stale_citations([(9, body)], HELD, CONTENT, "origin/main", at)
+
+    def test_a_dead_path_the_cited_revision_holds_is_left_alone(self):
+        self.assertEqual(self.stale("read `git show 27b5c09:docs/agreement-notes.md`"), [])
+
+    def test_a_peeled_revision_stays_one_token_and_reads_its_own_blob(self):
+        self.assertEqual(self.stale("`27b5c09^{commit}:docs/agreement-notes.md:9` is past it"),
+                         ["#9: 27b5c09^{commit}:docs/agreement-notes.md:9 is past the end of 1 lines"])
+
+    def test_a_reflog_expression_stays_one_token_too(self):
+        self.assertEqual(self.stale("read `git show HEAD@{1}:docs/agreement-notes.md`"), [])
+
+    def test_a_line_number_is_measured_against_the_cited_revision(self):
+        self.assertEqual(self.stale("`27b5c09:docs/agreement-notes.md:9` is past it"),
+                         ["#9: 27b5c09:docs/agreement-notes.md:9 is past the end of 2 lines"])
+
+    def test_a_path_the_cited_revision_does_not_hold_is_named_with_its_revision(self):
+        self.assertEqual(self.stale("`27b5c09:src/doxo/add.py` was elsewhere"),
+                         ["#9: 27b5c09:src/doxo/add.py is not a file at 27b5c09"])
+
+    def test_a_colon_that_names_no_revision_leaves_the_citation_on_the_checked_tree(self):
+        self.assertEqual(self.stale("see note:src/doxo/gone.py"),
+                         ["#9: src/doxo/gone.py is not a file on origin/main"])
+
+
+class AQuotedPathIsNotACitation(unittest.TestCase):
+    """A ticket prints the dead path it discusses only where its author marks the block as a quotation.
+
+    The word `quote` on the opening fence is the whole rule. Six review rounds on the version that inferred fences
+    from delimiter runs found no arrangement of indent, list markers and info strings that could not be made to
+    swallow prose, so the tool asks instead of guessing.
+    """
+
+    def stale(self, body):
+        return tickets.stale_citations([(9, body)], HELD, CONTENT, "origin/main")
+
+    def test_this_tool_own_output_line_in_a_marked_block_is_not_read_as_a_claim(self):
+        self.assertEqual(self.stale("it reports:\n\n```quote\n#1: docs/agreement-notes.md is gone\n```\n"), [])
+
+    def test_an_unmarked_fence_is_read_as_prose(self):
+        self.assertEqual(self.stale("```\ndocs/agreement-notes.md\n```\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
+
+    def test_a_citation_after_the_closing_run_is_read(self):
+        self.assertEqual(self.stale("```quote\ndocs/agreement-notes.md\n```\nand `docs/missing.md` follows\n"),
+                         ["#9: docs/missing.md is not a file on origin/main"])
+
+    def test_a_block_left_open_hands_back_the_whole_body(self):
+        self.assertEqual(self.stale("```quote\ndocs/agreement-notes.md\n\nand `docs/missing.md` follows\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main",
+                          "#9: docs/missing.md is not a file on origin/main"])
+
+    def test_a_closing_run_of_the_other_character_keeps_the_block_open(self):
+        self.assertEqual(self.stale("~~~quote\ndocs/agreement-notes.md\n```\nand `docs/missing.md`\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main",
+                          "#9: docs/missing.md is not a file on origin/main"])
+
+    def test_a_marker_behind_a_list_marker_opens_no_block_and_reports_its_path(self):
+        self.assertEqual(self.stale("- ```quote\n  docs/agreement-notes.md\n  ```\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
+
+    def test_an_inline_code_span_stays_a_citation(self):
+        self.assertEqual(self.stale("the file `docs/agreement-notes.md` is gone"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
+
+
 def transcript(lines):
     """A session file holding these records, in the shape the tool reads."""
     handle = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8")
