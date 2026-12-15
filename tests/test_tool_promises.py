@@ -171,6 +171,10 @@ class AQuotedPathIsNotACitation(unittest.TestCase):
         self.assertEqual(self.stale("- ```\n  one\n  ```\n\nthen `docs/missing.md`\n\n- ```\n  two\n  ```\n"),
                          ["#9: docs/missing.md is not a file on origin/main"])
 
+    def test_an_indented_closer_ends_the_block_it_closes(self):
+        self.assertEqual(self.stale("```\none\n  ```\n\nsee `docs/missing.md`\n\n```\ntwo\n  ```\n"),
+                         ["#9: docs/missing.md is not a file on origin/main"])
+
 
 def transcript(lines):
     """A session file holding these records, in the shape the tool reads."""

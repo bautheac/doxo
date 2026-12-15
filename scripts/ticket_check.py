@@ -29,7 +29,8 @@ import sys
 
 CITED = re.compile(r"(?<![\w/.-])((?:src|tests|docs|scripts)/[\w./-]+?\.(?:py|md|sh|toml|txt))(?::(\d+))?")
 QUALIFIED = re.compile(r"([\w][\w.^~/@-]*):$")
-FENCE_LINE = re.compile(r"^(`{3,}|~{3,})[ \t]*(\S[^\n]*)?$")
+FENCE_OPEN = re.compile(r"^(`{3,}|~{3,})[ \t]*(\S[^\n]*)?$")
+FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 UNRESOLVED = object()
 
 
@@ -64,36 +65,33 @@ def unquoted(body):
     """The prose of a ticket body, with every fenced block cut out.
 
     A quotation is what lets a ticket about citation rot print the dead path it discusses, so this is the one place
-    the tool reads Markdown, and it reads the narrowest kind: a run of three or more backticks or tildes at column
-    zero opens a block, and only a run of the same character, at least as long, with nothing but spaces or a tab
-    after it, closes. Trailing whitespace belongs to the fence. An info string names a language and carries no
-    backtick. Line endings are dropped before matching, so a body saved with CRLF still closes its blocks.
+    the tool reads Markdown, and it reads a single construct: a run of three or more backticks or tildes, alone at
+    column zero, opens a block, and a run of the same character, at least as long, with nothing but spaces after it
+    and up to three before, closes it. Trailing whitespace belongs to the fence. An info string names a language and
+    carries no backtick, which is also why a line that begins with an inline span opens nothing. Line endings are
+    dropped before matching, so a body saved with CRLF still closes its blocks.
 
-    Anything that shape does not reach is prose, deliberately. A block still open at the end of the body is returned
-    with the body rather than dropped, and a delimiter behind a list marker, a quote arrow or an indent is treated as
-    no delimiter at all, because two of those would otherwise pair across the text between them and hide a citation.
-    Every one of these choices risks reporting a path that was only quoted, and none of them can hide a path that
-    was claimed. Silence about a citation the tool did not read is the failure this script exists to prevent.
+    Suppression needs both halves of that pair, and everything else is prose by construction. A delimiter behind a
+    list marker or a quote arrow opens no block, so two containers cannot pair across the text between them, and a
+    block still open at the end of the body hands back the whole body rather than the tail it swallowed. What is left
+    is an opener indented by one to three spaces, which CommonMark takes and this does not: such a quotation is read
+    as prose, so the tool can report a path that was only quoted and cannot hide a path that was claimed. Silence
+    about a citation it never read is the failure this script exists to prevent.
     """
     prose = []
     block = None
     for line in body.splitlines():
-        mark = FENCE_LINE.match(line)
-        if mark is None:
-            if block is None:
+        if block is None:
+            opened = FENCE_OPEN.match(line)
+            if opened is None or (opened.group(1)[0] == "`" and "`" in (opened.group(2) or "")):
                 prose.append(line)
-            continue
-        delimiter, info = mark.group(1), mark.group(2)
-        if block is not None:
-            if info is None and delimiter[0] == block[0] and len(delimiter) >= block[1]:
-                block = None
-        elif delimiter[0] == "`" and info is not None and "`" in info:
-            prose.append(line)
+            else:
+                block = (opened.group(1)[0], len(opened.group(1)))
         else:
-            block = (delimiter[0], len(delimiter))
-    if block is not None:
-        return [body]
-    return ["\n".join(prose)]
+            closed = FENCE_CLOSE.match(line)
+            if closed and closed.group(1)[0] == block[0] and len(closed.group(1)) >= block[1]:
+                block = None
+    return [body] if block is not None else ["\n".join(prose)]
 
 
 def revision_before(segment, start):
