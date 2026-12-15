@@ -195,13 +195,17 @@ def main(argv):
     held = [title_keys(c)[0] for c in out if title_keys(c)]
     openalex_by_title = {title_keys(c)[0]: c for c in out if title_keys(c) and held.count(title_keys(c)[0]) == 1}
     titled = [title_keys(c)[0] for c in from_scholar.values() if title_keys(c)]
-    stored = {title_keys(r)[0] for r in round_rows.rows if title_keys(r)}  # a title the file holds is `Kept`'s to judge
+    named_before = {}  # a title -> the Scholar IDs the file already holds for it: a different one is `Kept`'s to judge
+    for r in round_rows.rows:
+        if title_keys(r) and r.get("scholar"):
+            named_before.setdefault(title_keys(r)[0], set()).add(r["scholar"])
     for c in from_scholar.values():
         via = sorted(c.pop("via"))
         twin = openalex_by_title.get(title_keys(c)[0]) if title_keys(c) else None
         # Only a title no other Scholar result holds, on an OpenAlex row Scholar has not named already, and with
         # no DOI of the two that differs: anything else stays its own candidate, for `Kept` to judge.
-        if twin and title_keys(c)[0] not in stored and titled.count(title_keys(c)[0]) == 1 and not (
+        if twin and named_before.get(title_keys(c)[0], {c.get("scholar")}) == {c.get("scholar")} and (
+                titled.count(title_keys(c)[0]) == 1) and not (
                 twin.get("doi") and c.get("doi") and twin["doi"] != c["doi"]):
             twin["via"] = sorted({*twin["via"], *via})
             for field in ("scholar", "scholar_cluster"):  # the IDs Scholar gave, which a later round asks with
