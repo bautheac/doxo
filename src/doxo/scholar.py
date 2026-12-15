@@ -87,7 +87,8 @@ def record(result):
     info = result.get("publication_info") or {}
     head, _, rest = (info.get("summary") or "").partition(" - ")
     named = [a["name"] for a in info.get("authors") or [] if a.get("name")]
-    authors = named or [n for n in (x.strip(" …") for x in head.split(",")) if n]
+    listed = [n for n in (x.strip(" …") for x in head.split(",")) if n]
+    authors = listed + [n for n in named if n not in listed]  # the linked authors are only some of them
     middle = rest.partition(" - ")[0]
     years = YEAR.findall(middle)
     venue = re.sub(r",?\s*(?:19|20)\d\d\s*$", "", middle).strip(" ,…") if years else middle.strip(" ,…")

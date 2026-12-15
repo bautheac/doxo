@@ -247,6 +247,18 @@ class PartialRerunAfterAnEdit(unittest.TestCase):
         self.assertEqual([r["query"] for r in rows], ["Q1_alpha"] * 3 + ["Q3_more"])
 
 
+class RecordAuthors(unittest.TestCase):
+    def test_the_linked_authors_do_not_replace_the_ones_named_in_the_summary(self):
+        review = review_with(self, **ON)
+        page = {"organic_results": [{"title": "T", "publication_info": {
+            "summary": "A Smith, B Jones, C Lee - Journal, 2024 - publisher", "authors": [{"name": "A Smith"}]}}]}
+
+        run_doxo(["search", NAME], review.root, serpapi([page])[1])
+
+        row = json.loads((review.search(NAME) / "records_scholar.jsonl").read_text())
+        self.assertEqual(row["authors"], ["A Smith", "B Jones", "C Lee"])
+
+
 class ReviewConfig(unittest.TestCase):
     def test_depth_must_be_a_whole_number_of_pages(self):
         for bad in ("0", "-1", "true", '"2"'):
@@ -379,6 +391,28 @@ class SnowballForwardThroughScholar(unittest.TestCase):
 
         self.assertEqual(sorted(first), ["S1", "S2"])
         self.assertEqual(again, first)
+
+    def test_two_scholar_results_of_a_title_openalex_also_gave_stay_distinct(self):
+        definition = DEFINITION + '\n[scholar_seeds]\nW0001 = "99999999999999999"\n'
+        review = snowball_review(self, definition, seed={**SEED, "openalex": "WSEED"}, scholar_cited_by=True)
+        title = "A sufficiently long title shared by three different results"
+        found = [{"id": "https://openalex.org/W5", "title": title}]
+        answer = {"organic_results": [{"title": title, "result_id": "S1", "link": "https://x.example/1"},
+                                      {"title": title, "result_id": "S2", "link": "https://x.example/2"}]}
+
+        def serve(request):
+            if "serpapi" in request.url:
+                return Response(answer)
+            if request.url.endswith("/works/WSEED"):
+                return Response({"referenced_works": []})
+            if request.params.get("filter", "").startswith("cites:"):
+                return Response({"results": found, "meta": {}})
+            return Response({"results": found})
+
+        run_doxo(seeds(review), review.root, serve)
+
+        rows = [json.loads(line) for line in (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines()]
+        self.assertEqual(sorted(r.get("scholar", "") for r in rows), ["", "S1", "S2"])
 
     def test_the_cluster_of_the_works_row_is_enough(self):
         review = snowball_review(self, seed={**SEED, "scholar_cluster": "99999999999999999"}, scholar_cited_by=True)

@@ -193,10 +193,14 @@ def main(argv):
 
     # Scholar's candidates: one that OpenAlex gave under the same title only adds its seed to that row's `via`.
     openalex_by_title = {title_keys(c)[0]: c for c in out if title_keys(c)}
+    titled = [title_keys(c)[0] for c in from_scholar.values() if title_keys(c)]
     for c in from_scholar.values():
         via = sorted(c.pop("via"))
         twin = openalex_by_title.get(title_keys(c)[0]) if title_keys(c) else None
-        if twin and not (twin.get("doi") and c.get("doi") and twin["doi"] != c["doi"]):
+        # Only a title no other Scholar result holds, on an OpenAlex row Scholar has not named already, and with
+        # no DOI of the two that differs: anything else stays its own candidate, for `Kept` to judge.
+        if twin and titled.count(title_keys(c)[0]) == 1 and not twin.get("scholar") and not (
+                twin.get("doi") and c.get("doi") and twin["doi"] != c["doi"]):
             twin["via"] = sorted({*twin["via"], *via})
             for field in ("scholar", "scholar_cluster"):  # the IDs Scholar gave, which a later round asks with
                 if c.get(field) and not twin.get(field):
