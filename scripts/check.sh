@@ -27,3 +27,8 @@ fi
 # this one's to lint.
 uvx ruff@0.17.7 check --no-cache --isolated --select E9,F src tests scripts
 shellcheck scripts/*.sh .githooks/*
+# The verdict is this script's own line, printed after every gate. Each tool above prints a success string of
+# its own, and ruff's `All checks passed!` sits two gates from the end: a run in a container missing the last
+# tool prints it and exits 127, so a log read for a familiar string looks green on a gate that never ran.
+# Judge a run by this line and the exit code.
+echo "check.sh clean: lock, tests, mutations, renames, lint, shellcheck"

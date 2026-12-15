@@ -11,3 +11,11 @@ Review rules for what `scripts/check.sh` cannot decide. When a check can enforce
 - A downloaded PDF is filed only when `doxo.pdf_identity.mismatch` accepts it.
 - A change to a value that stages select on (`status`, `code`, `access_route`) updates every stage that reads it.
 - Full text comes from legal copies. Shadow libraries and re-hosted publisher copies are blocked.
+
+## Prose that outlives the turn
+
+A PR body, an issue body and a comment are read long after they are written, usually by someone deciding
+whether a change is safe.
+
+- Every count, revision, issue title and file citation in one is read from the tracker or the tree in the same turn that writes it. A number carried from notes is a snapshot: this repository's test count and tip move with every merge, and the record cannot be repaired once a reader has acted on it.
+- A citation names a symbol, or a revision with `git show <rev>:<path>`, rather than a bare line number, because a merge wave moves lines and leaves the citation pointing at a blank line. `python3 scripts/ticket_check.py` finds the ones already filed by number.

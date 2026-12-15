@@ -17,3 +17,9 @@ Before running or changing a stage, read `docs/reference.md`: it lists the stage
 ## Pull requests
 
 After opening or pushing to a pull request, run `bash scripts/pr-review.sh <number>` in the background to get the reviewer bot's verdict on that head.
+
+The bot reads text and runs nothing: its reviews carry the line `static inspection; repository scripts and tests were not executed`, so its pass says nothing about whether `scripts/check.sh` agrees. Ask once per head. That script exits 1 when no review arrives, which is an absent verdict and not a clean head.
+
+## Session records
+
+A retrospective mines the run's transcript with `python3 scripts/retro_digest.py` rather than reading that file whole. After a merge wave, `python3 scripts/ticket_check.py` says which ticket citations no longer resolve. `docs/development.md` describes both, and everything else under `scripts/`.
