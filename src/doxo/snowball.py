@@ -158,7 +158,7 @@ def main(argv):
             sys.exit(f"SerpAPI {pages.code} on the works citing {sid}; {D}/snowball-{ROUND}.jsonl not written")
         for result in pages.results:
             c = scholar.record(result)
-            key = ((title_keys(c) or [c.get("scholar")])[0], c.get("doi"))  # a short title tells no two works apart
+            key = c.get("scholar") or c.get("link")  # a result keeps its own ID: `Kept` decides what is one work
             c = from_scholar.setdefault(key, {**c, "via": set()})
             c["via"].add(f"fwd-scholar:{sid}")
 

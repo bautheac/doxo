@@ -352,6 +352,24 @@ class SnowballForwardThroughScholar(unittest.TestCase):
         self.assertEqual(sorted(((r.get("openalex") or ""), (r.get("scholar") or "")) for r in rows),
                          [("", "S1"), ("", "S2"), ("", "S3"), ("W1", ""), ("W2", "")])
 
+    def test_two_results_of_one_title_keep_their_own_ids_whatever_order_a_rerun_gives_them(self):
+        definition = DEFINITION + '\n[scholar_seeds]\nW0001 = "99999999999999999"\n'
+        review = snowball_review(self, definition, scholar_cited_by=True)
+        title = "A sufficiently long title shared by two different results"
+        one = {"title": title, "result_id": "S1", "link": "https://x.example/1"}
+        two = {"title": title, "result_id": "S2", "link": "https://x.example/2"}
+
+        def serve(results):
+            return lambda request: Response({"organic_results": results}) if "serpapi" in request.url else Response({}, 404)
+
+        run_doxo(seeds(review), review.root, serve([one, two]))
+        first = {r["scholar"]: r["id"] for r in map(json.loads, (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines())}
+        run_doxo(seeds(review), review.root, serve([two, one]))
+        again = {r["scholar"]: r["id"] for r in map(json.loads, (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines())}
+
+        self.assertEqual(sorted(first), ["S1", "S2"])
+        self.assertEqual(again, first)
+
     def test_the_cluster_of_the_works_row_is_enough(self):
         review = snowball_review(self, seed={**SEED, "scholar_cluster": "99999999999999999"}, scholar_cited_by=True)
         sent = []
