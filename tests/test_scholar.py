@@ -224,6 +224,19 @@ class TitleRepairRerun(unittest.TestCase):
         self.assertEqual([w["id"] for w in again], [w["id"] for w in works])
 
 
+class PartialRerunAfterAnEdit(unittest.TestCase):
+    def test_a_query_the_definition_no_longer_holds_keeps_its_rows_when_another_is_rerun(self):
+        review = review_with(self, DEFINITION + "\n[queries.Q3_more]\nquery = 'delta'\nscholar = 'delta'\n", **ON)
+        run_doxo(["search", NAME], review.root, serpapi([PAGE, {"organic_results": [PAGE["organic_results"][2]]}])[1])
+        (review.search(NAME) / "search.toml").write_text(DEFINITION)
+
+        printed, code = run_doxo(["search", NAME, "scholar:Q1_alpha"], review.root, serpapi([PAGE])[1])
+
+        self.assertEqual(code, 0, printed)
+        rows = [json.loads(line) for line in (review.search(NAME) / "records_scholar.jsonl").read_text().splitlines()]
+        self.assertEqual([r["query"] for r in rows], ["Q1_alpha"] * 3 + ["Q3_more"])
+
+
 class ReviewConfig(unittest.TestCase):
     def test_depth_must_be_a_whole_number_of_pages(self):
         for bad in ("0", "-1", "true", '"2"'):
@@ -311,6 +324,33 @@ class SnowballForwardThroughScholar(unittest.TestCase):
         rows = [json.loads(line) for line in (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines()]
         self.assertEqual([(r["openalex"], r["scholar_cluster"], r["via"]) for r in rows],
                          [("W77", "99999999999999999", ["fwd-scholar:W0001", "fwd:W0001"])])
+
+    def test_equal_short_titles_and_conflicting_dois_stay_distinct_works(self):
+        definition = DEFINITION + '\n[scholar_seeds]\nW0001 = "99999999999999999"\n'
+        review = snowball_review(self, definition, seed={**SEED, "openalex": "WSEED"}, scholar_cited_by=True)
+        same = "A sufficiently long title shared by two different works"
+        found = [{"id": "https://openalex.org/W1", "title": "Editorial", "doi": "https://doi.org/10.1234/a"},
+                 {"id": "https://openalex.org/W2", "title": same, "doi": "https://doi.org/10.1234/a"}]
+        scholar_answer = {"organic_results": [
+            {"title": "Editorial", "result_id": "S1", "link": "https://x.example/1"},
+            {"title": "Editorial", "result_id": "S2", "link": "https://x.example/2"},
+            {"title": same, "result_id": "S3", "link": "https://doi.org/10.1234/b"}]}
+
+        def serve(request):
+            if "serpapi" in request.url:
+                return Response(scholar_answer)
+            if request.url.endswith("/works/WSEED"):
+                return Response({"referenced_works": []})
+            if request.params.get("filter", "").startswith("cites:"):
+                return Response({"results": found, "meta": {}})
+            return Response({"results": found})
+
+        printed, code = run_doxo(seeds(review), review.root, serve)
+
+        self.assertEqual(code, 0, printed)
+        rows = [json.loads(line) for line in (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines()]
+        self.assertEqual(sorted(((r.get("openalex") or ""), (r.get("scholar") or "")) for r in rows),
+                         [("", "S1"), ("", "S2"), ("", "S3"), ("W1", ""), ("W2", "")])
 
     def test_the_cluster_of_the_works_row_is_enough(self):
         review = snowball_review(self, seed={**SEED, "scholar_cluster": "99999999999999999"}, scholar_cited_by=True)

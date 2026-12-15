@@ -158,7 +158,7 @@ def main(argv):
             sys.exit(f"SerpAPI {pages.code} on the works citing {sid}; {D}/snowball-{ROUND}.jsonl not written")
         for result in pages.results:
             c = scholar.record(result)
-            key = title_key(c.get("title")) or c.get("scholar")
+            key = ((title_keys(c) or [c.get("scholar")])[0], c.get("doi"))  # a short title tells no two works apart
             c = from_scholar.setdefault(key, {**c, "via": set()})
             c["via"].add(f"fwd-scholar:{sid}")
 
@@ -192,11 +192,11 @@ def main(argv):
             ))
 
     # Scholar's candidates: one that OpenAlex gave under the same title only adds its seed to that row's `via`.
-    openalex_by_title = {title_key(c["title"]): c for c in out if title_key(c["title"])}
+    openalex_by_title = {title_keys(c)[0]: c for c in out if title_keys(c)}
     for c in from_scholar.values():
         via = sorted(c.pop("via"))
-        twin = openalex_by_title.get(title_key(c.get("title")))
-        if twin:
+        twin = openalex_by_title.get(title_keys(c)[0]) if title_keys(c) else None
+        if twin and not (twin.get("doi") and c.get("doi") and twin["doi"] != c["doi"]):
             twin["via"] = sorted({*twin["via"], *via})
             for field in ("scholar", "scholar_cluster"):  # the IDs Scholar gave, which a later round asks with
                 if c.get(field) and not twin.get(field):

@@ -168,14 +168,15 @@ def write_scholar_records(search, only, made, order):
 
     A run of the whole Search holds only what it asked. A scholar:query pair keeps the other queries' rows
     where they are and replaces that query's, so a rerun gives the same file and no row twice. Rows run in
-    the order of `order`, the Search's query families, then by rank.
+    the order of `order`, the Search's query families, then by rank; rows of a family it no longer holds
+    keep their place after them.
     """
     path = search / "records_scholar.jsonl"
     kept = []
     if only and path.exists():
         kept = [json.loads(line) for line in path.read_text().splitlines() if line]
         kept = [r for r in kept if r["query"] not in made]
-    rows = sorted(kept + [r for recs in made.values() for r in recs], key=lambda r: (order.index(r["query"]), r["rank"]))
+    rows = sorted(kept + [r for recs in made.values() for r in recs], key=lambda r: (order.index(r["query"]) if r["query"] in order else len(order), r["rank"]))
     safe_write.write_jsonl(path, rows)
 
 
