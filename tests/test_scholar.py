@@ -414,6 +414,31 @@ class SnowballForwardThroughScholar(unittest.TestCase):
         rows = [json.loads(line) for line in (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines()]
         self.assertEqual(sorted(r.get("scholar", "") for r in rows), ["", "S1", "S2"])
 
+    def test_a_title_two_openalex_candidates_share_takes_no_scholar_id(self):
+        definition = DEFINITION + '\n[scholar_seeds]\nW0001 = "99999999999999999"\n'
+        title = "A sufficiently long title shared by two OpenAlex works"
+        for found in ([{"id": "https://openalex.org/W5", "title": title, "doi": "https://doi.org/10.1234/a"},
+                       {"id": "https://openalex.org/W6", "title": title, "doi": "https://doi.org/10.1234/b"}],
+                      [{"id": "https://openalex.org/W6", "title": title, "doi": "https://doi.org/10.1234/b"},
+                       {"id": "https://openalex.org/W5", "title": title, "doi": "https://doi.org/10.1234/a"}]):
+            review = snowball_review(self, definition, seed={**SEED, "openalex": "WSEED"}, scholar_cited_by=True)
+            answer = {"organic_results": [{"title": title, "result_id": "S1", "link": "https://x.example/1"}]}
+
+            def serve(request):
+                if "serpapi" in request.url:
+                    return Response(answer)
+                if request.url.endswith("/works/WSEED"):
+                    return Response({"referenced_works": []})
+                if request.params.get("filter", "").startswith("cites:"):
+                    return Response({"results": found, "meta": {}})
+                return Response({"results": found})
+
+            run_doxo(seeds(review), review.root, serve)
+
+            rows = [json.loads(line) for line in (review.search(NAME) / "snowball-1.jsonl").read_text().splitlines()]
+            self.assertEqual(sorted((r.get("openalex", ""), r.get("scholar", "")) for r in rows),
+                             [("", "S1"), ("W5", ""), ("W6", "")])
+
     def test_the_cluster_of_the_works_row_is_enough(self):
         review = snowball_review(self, seed={**SEED, "scholar_cluster": "99999999999999999"}, scholar_cited_by=True)
         sent = []

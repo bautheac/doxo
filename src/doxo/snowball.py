@@ -192,7 +192,8 @@ def main(argv):
             ))
 
     # Scholar's candidates: one that OpenAlex gave under the same title only adds its seed to that row's `via`.
-    openalex_by_title = {title_keys(c)[0]: c for c in out if title_keys(c)}
+    held = [title_keys(c)[0] for c in out if title_keys(c)]
+    openalex_by_title = {title_keys(c)[0]: c for c in out if title_keys(c) and held.count(title_keys(c)[0]) == 1}
     titled = [title_keys(c)[0] for c in from_scholar.values() if title_keys(c)]
     for c in from_scholar.values():
         via = sorted(c.pop("via"))
