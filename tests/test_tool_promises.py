@@ -190,6 +190,26 @@ def assistant(parts):
     return {"type": "assistant", "timestamp": "2026-12-15T10:00:00Z", "message": {"parts": parts}}
 
 
+def called(name, args=None, call_id="call_1"):
+    """An assistant record asking one tool, written the way a live transcript writes it.
+
+    The id sits beside the arguments, not inside them, which is the distinction that made the join below
+    miss every call for a whole session.
+    """
+    return assistant([{"functionCall": {"name": name, "args": args or {}, "id": call_id}}])
+
+
+def answered(call_id="call_1", status="success", display="", response="", names=None):
+    """The result of `called`, on its own record, naming no tool but by that id."""
+    line = {"type": "tool_result", "timestamp": "2026-12-15T10:00:01Z",
+            "toolCallResult": {"callId": call_id, "status": status, "resultDisplay": display},
+            "message": {"parts": [{"functionResponse": {"response": response}}]}}
+    if names is not None:
+        line["toolCallResult"]["name"] = names
+        del line["toolCallResult"]["callId"]
+    return line
+
+
 def run(func, *args, **kwargs):
     """Call one command and hand back what it printed."""
     buffer = io.StringIO()
@@ -251,6 +271,54 @@ class ACommandNeverPrintsWhatItWasGiven(unittest.TestCase):
         out = run(digest.cmd_subagents, args)
         self.assertNotIn(self.SECRET, out)
         self.assertIn("WATCH", out)
+
+
+class AFailureNamesTheToolThatFailed(unittest.TestCase):
+    """`stats` ties every result back to the call that produced it, or says how many it could not.
+
+    The tie was made on a key no call carried. The tool handed its callers the arguments and left the id
+    beside them, so each lookup missed and one session's 59 failures printed as a single anonymous bucket,
+    which is how a retrospective ends up unable to say which tool it was told to watch. The report names the
+    blind spot rather than going quiet over it, which is the same direction #253 chose for a citation it
+    cannot open.
+    """
+
+    def stats(self, lines):
+        return run(digest.cmd_stats, argparse.Namespace(transcript=transcript(lines)))
+
+    def failures(self, out):
+        return next((line for line in out.splitlines() if "failures by tool" in line), "")
+
+    def test_a_failing_result_is_counted_against_the_tool_it_answers(self):
+        out = self.stats([called("run_shell_command", {"command": "false"}),
+                          answered(status="error", response="exit 1")])
+        self.assertIn("run_shell_command", self.failures(out))
+        self.assertNotIn("unresolved", out)
+
+    def test_a_deferred_call_is_attributed_under_the_tool_it_wraps(self):
+        out = self.stats([called("tool_call", {"name": "web_fetch", "arguments": {"url": URL}}),
+                          answered(status="error")])
+        self.assertIn("web_fetch", self.failures(out))
+
+    def test_a_result_answering_to_no_call_is_reported_as_untraceable(self):
+        out = self.stats([answered(call_id="call_absent", status="error")])
+        self.assertIn("unresolved", self.failures(out))
+        self.assertIn("name no tool", out)
+        self.assertIn("floor", out)
+
+    def test_a_transcript_that_ties_completely_says_so_rather_than_silently(self):
+        out = self.stats([called("edit"), answered()])
+        self.assertIn("every result traces", out)
+        self.assertNotIn("floor", out)
+
+    def test_a_result_named_without_an_id_is_still_attributed(self):
+        out = self.stats([answered(names="read_file", status="error")])
+        self.assertIn("read_file", self.failures(out))
+        self.assertNotIn("floor", out)
+
+    def test_an_untraceable_result_does_not_change_the_number_of_failures(self):
+        out = self.stats([called("edit"), answered(status="error"), answered(call_id="gone", status="error")])
+        self.assertIn("failures: 2", out)
 
 
 class AGrepWindowCannotCutIntoAKey(unittest.TestCase):
