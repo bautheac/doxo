@@ -143,6 +143,13 @@ class AQuotedPathIsNotACitation(unittest.TestCase):
         self.assertEqual(self.stale("the file `docs/agreement-notes.md` is gone"),
                          ["#9: docs/agreement-notes.md is not a file on origin/main"])
 
+    def test_prose_after_a_fence_that_quotes_a_fence_is_still_checked(self):
+        self.assertEqual(self.stale("````\nquoted: ```python lives here\n````\ncites `docs/agreement-notes.md`\n"),
+                         ["#9: docs/agreement-notes.md is not a file on origin/main"])
+
+    def test_a_tilde_fence_is_a_quotation_too(self):
+        self.assertEqual(self.stale("~~~\ndocs/agreement-notes.md inside\n~~~\n"), [])
+
 
 def transcript(lines):
     """A session file holding these records, in the shape the tool reads."""

@@ -29,6 +29,7 @@ import sys
 
 CITED = re.compile(r"(?<![\w/.-])((?:src|tests|docs|scripts)/[\w./-]+?\.(?:py|md|sh|toml|txt))(?::(\d+))?")
 QUALIFIED = re.compile(r"([\w][\w.^~/@-]*):$")
+FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([ \t]*\S[^\n]*)?$")
 UNRESOLVED = object()
 
 
@@ -60,8 +61,25 @@ def read_tree(rev, paths):
 
 
 def unquoted(body):
-    """The parts of a ticket body that make claims, which is everything outside a fenced code block."""
-    return body.split("```")[0::2]
+    """The prose of a ticket body, with every fenced block cut out.
+
+    Delimiters are read line by line rather than counted: a run of three or more backticks or tildes opens a block
+    that only a run of the same character, at least as long and carrying no info string, closes. A ticket quoting
+    Markdown that itself contains a fence is the reason. Counting occurrences instead leaves prose after the closing
+    fence in a discarded segment, and a citation the tool never read is the defect this script exists to name.
+    """
+    prose = []
+    block = None
+    for line in body.splitlines(keepends=True):
+        mark = FENCE_LINE.match(line)
+        if block is None:
+            if mark:
+                block = (mark.group(1)[0], len(mark.group(1)))
+            else:
+                prose.append(line)
+        elif mark and mark.group(2) is None and mark.group(1)[0] == block[0] and len(mark.group(1)) >= block[1]:
+            block = None
+    return ["".join(prose)]
 
 
 def revision_before(segment, start):
