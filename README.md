@@ -53,10 +53,10 @@ In a research project, pin an exact version in `pyproject.toml`, then run `uv sy
 
 ```
 [project]
-dependencies = ["doxo==0.5.0"]
+dependencies = ["doxo==0.5.1"]
 ```
 
-Pin an exact version, and commit `uv.lock` with your data. The version records which doxo produced your data, so the search stays reproducible. Each version is also a git tag, so `doxo @ git+https://github.com/bautheac/doxo.git@v0.5.0` pins the same code.
+Pin an exact version, and commit `uv.lock` with your data. The version records which doxo produced your data, so the search stays reproducible. Each version is also a git tag, so `doxo @ git+https://github.com/bautheac/doxo.git@v0.5.1` pins the same code.
 
 ## Quick start
 
