@@ -18,4 +18,4 @@ A PR body, an issue body and a comment are read long after they are written, usu
 whether a change is safe.
 
 - Every count, revision, issue title and file citation in one is read from the tracker or the tree in the same turn that writes it. A number carried from notes is a snapshot: this repository's test count and tip move with every merge, and the record cannot be repaired once a reader has acted on it.
-- A citation names a symbol, or a revision with `git show <rev>:<path>`, rather than a bare line number, because a merge wave moves lines and leaves the citation pointing at a blank line. `python3 scripts/ticket_check.py` reads the citations in the open tickets back against the tree, and names the ones a merge stranded.
+- A citation names a symbol, or a revision with `git show <rev>:<path>`, rather than a bare line number, because a merge wave moves lines and leaves the citation pointing at a blank line. `python3 scripts/ticket_check.py` finds the ones already filed by number.

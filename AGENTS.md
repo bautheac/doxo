@@ -22,6 +22,4 @@ The bot reads text and runs nothing: its reviews carry the line `static inspecti
 
 ## Session records
 
-To review how a run went, mine its transcript with `python3 scripts/retro_digest.py` rather than reading the file: a two-day session is tens of megabytes, mostly telemetry. `docs/development.md` lists what it prints.
-
-After a merge wave, `python3 scripts/ticket_check.py` reads the open tickets' file citations back against the tree and names the ones that no longer resolve.
+A retrospective mines the run's transcript with `python3 scripts/retro_digest.py` rather than reading that file whole. After a merge wave, `python3 scripts/ticket_check.py` says which ticket citations no longer resolve. `docs/development.md` describes both, and everything else under `scripts/`.
