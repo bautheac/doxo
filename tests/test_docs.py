@@ -109,6 +109,37 @@ def refused_imports(source):
     return why
 
 
+HANDLES_LEFT_OPEN = ("os", "OPENER", "_opener")  # os.open answers a descriptor closed by os.close, the rest a response
+
+
+def unclosed_opens(source):
+    """The lines of this source that open a file or response outside a `with`, read from the syntax tree.
+
+    `bautheac/doxo#186` closed five reads written `open(p).read()`, where the handle lived only until the
+    garbage collector noticed. The fixes are invisible to `check.sh`, because a warning raised inside
+    `__del__` is printed and dropped rather than failing a test, and because the gate runs with
+    `-W ignore::ResourceWarning` besides. So the shape is what is refused here: a file opened outside a `with`
+    is refused whether or not anything ever complains about it at runtime.
+    """
+    tree = ast.parse(source)
+    guarded = {id(call) for node in ast.walk(tree) if isinstance(node, ast.With)
+               for item in node.items for call in ast.walk(item.context_expr) if isinstance(call, ast.Call)}
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or id(node) in guarded:
+            continue
+        fn = node.func
+        if isinstance(fn, ast.Name) and fn.id == "open":
+            lines.append(node.lineno)
+        elif isinstance(fn, ast.Attribute) and fn.attr == "open":
+            base = fn.value
+            while isinstance(base, ast.Attribute):
+                base = base.value
+            if not (isinstance(base, ast.Name) and base.id in HANDLES_LEFT_OPEN):
+                lines.append(node.lineno)
+    return sorted(lines)
+
+
 def sentences(text):
     """The text, cut into its sentences. Docs and docstrings wrap, so a sentence is read back flat.
 
@@ -335,6 +366,33 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
             lines = [f"{path.name}:{n}" for n in reaches_scripts(text)]
             self.assertFalse(lines, f"{path.relative_to(ROOT)} names the scripts folder at {lines}")
             self.assertEqual(names_stage_script(text), [], f"{path.name} names a stage script as a stage")
+
+    def test_no_stage_opens_a_file_it_does_not_close(self):
+        """Every read in `src/doxo` is opened inside a `with`, so a handle cannot outlive the expression (bautheac/doxo#186).
+
+        `open(p).read()` and `pathlib.Path(p).read_text()` look the same to a reader and cost the same bytes;
+        only the first leaves a handle for the collector to close, and that shows up as a printed warning no
+        gate sees. `doxo dedupe` is the case where the two are NOT interchangeable -- it iterates the file on
+        purpose so a blank line in a records file still raises -- so the rule is written over the shape of the
+        code rather than over which helper was chosen.
+        """
+        for path in sorted((ROOT / "src" / "doxo").glob("*.py")):
+            lines = unclosed_opens(path.read_text())
+            self.assertEqual(lines, [], f"{path.name} opens a file outside a with at {lines}")
+
+    def test_the_open_guard_refuses_a_leaked_handle(self):
+        refused = ("data = open(p).read()", "rows = [json.loads(l) for l in open(p)]",
+                   "body = pathlib.Path(p).open().read()", "def f():\n    return open(path, 'rb').read()")
+        allowed = ("with open(p) as f:\n    return f.read()",
+                   "with open(a) as x, open(b) as y:\n    pass",
+                   "def f():\n    handle = os.open(part, os.O_WRONLY)\n    os.close(handle)",
+                   "with OPENER.open(req, timeout=60) as r:\n    return r.read()",
+                   "with (opener or _opener).open(url, timeout=90) as r:\n    return r.read()",
+                   "with path.open('rb') as opened:\n    return opened.read()")
+        for source in refused:
+            self.assertTrue(unclosed_opens(source), f"the guard missed {source!r}")
+        for source in allowed:
+            self.assertEqual(unclosed_opens(source), [], f"the guard refused {source!r}")
 
     def test_no_test_calls_inside_a_stage_module(self):
         """The seam is the `doxo` command: no test imports a stage module to call its functions.

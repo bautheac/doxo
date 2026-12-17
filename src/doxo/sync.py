@@ -415,7 +415,9 @@ def send(library, todo, name):
             library.update_item(item, data)
             fixed += 1
         except urllib.error.HTTPError as e:
-            print(f"sync failed {lid}: {e.code} {e.read()[:200]!r}")
+            code, body = e.code, e.read()[:200]
+            e.close()  # the error holds its own fp, and the loop drops the object on the next item
+            print(f"sync failed {lid}: {code} {body!r}")
     print("items synced", fixed)
     say_kept(todo, "kept")
 
