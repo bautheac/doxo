@@ -258,6 +258,23 @@ class TitleLimits(unittest.TestCase):
         self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst", "the exclusion is left out")
         self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:(analyst NOT junior)")
 
+    def test_a_comma_in_a_title_filter_is_asked_as_a_space(self):
+        """OpenAlex reads a comma inside a filter value as the next filter, so the title filter carries none."""
+        asked, pages, printed = self.ask("title:cancer, title:has_fulltext:true")
+
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:cancer has_fulltext:true")
+        self.assertEqual(asked["api.core.ac.uk"]["q"],
+                         "(title:cancer, title:has_fulltext:true) AND yearPublished>=2030",
+                         "CORE is asked the comma: its own parameter, where a comma is inert")
+
+    def test_a_comma_inside_a_limited_phrase_is_asked_as_a_space_too(self):
+        """A quoted comma is the one case that cannot split, and it is normalised with the rest: it asked
+        for the same works either way, so one rule over the whole filter value is the simpler contract."""
+        asked, pages, printed = self.ask('title:"cancer, biology"')
+
+        self.assertEqual(pages[0]["filter"], 'from_publication_date:2030-01-01,title.search:"cancer biology"')
+        self.assertEqual(asked["api.core.ac.uk"]["q"], '(title:"cancer, biology") AND yearPublished>=2030')
+
     def test_a_title_prefix_with_nothing_after_it_is_refused_before_any_request(self):
         (self.dir / "search.toml").write_text(HEAD + "\n[queries.Q1_titles]\nquery = 'title: report'\n")
 

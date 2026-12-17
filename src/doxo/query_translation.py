@@ -2,7 +2,8 @@
 
 A `[queries.<name>]` block of search.toml may hold a single `query` line, and doxo translates it
 into the three strings the sources take: `boolean` for OpenAlex and CORE, `plain` for Semantic
-Scholar and Crossref, `arxiv` for arXiv. search_definition asks for them, and `search` asks `title_scope` how far a `title:` reaches; nothing here reads a
+Scholar and Crossref, `arxiv` for arXiv. search_definition asks for them, and asks `openalex_request` how far
+a `title:` reaches: that is where OpenAlex's question is settled, and not at the request. Nothing here reads a
 file, makes a request or prints.
 
 The line is a Boolean query: words, `"quoted phrases"`, `AND`, `OR` and `NOT` in upper case alone,
@@ -59,11 +60,22 @@ def openalex_request(boolean, hand_written):
     A translated string says what it limits through `title_scope`. A string a researcher wrote by hand is read
     as it always was, and only by OpenAlex: one starting with `title:` is a title search of the rest of it
     verbatim, whether or not doxo can read it, and no other is touched, so a `title:` inside it is CORE's field.
+
+    A translated string asked as a title filter gives up its commas: that text is a filter *value*, and
+    OpenAlex reads a comma in one as the start of another filter, so `title:a, title:b:c` would silently add
+    `b:c` to the question or fail the request outright. Measured on the live API, a comma costs a title search
+    nothing -- `"new york, ny"` and `"new york ny"` answer 2565 works each, `new york, ny` and `new york ny`
+    2852 each -- so it is asked as a space, which is what it already meant. The words, and everything CORE is
+    sent, are untouched.
     """
     if hand_written:
         return ("all", boolean[len(TITLE):]) if boolean.startswith(TITLE) else ("none", boolean)
     scope, bare = title_scope(boolean)
-    return scope, boolean if scope == "none" else bare
+    if scope == "none":
+        return scope, boolean
+    if scope == "all":
+        bare = bare.replace(", ", " ").replace(",", " ")
+    return scope, bare
 
 
 def _parse(line):
