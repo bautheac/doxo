@@ -28,7 +28,8 @@ def read(search, *needed):
 
 
 def queries(search, definition):
-    """Each query family's three strings, under `boolean`, `plain` and `arxiv`, from [queries], and its
+    """Each query family's three strings, under `boolean`, `plain` and `arxiv`, from [queries], the `openalex`
+    string, which is `boolean` except that a hand-written one reads a leading `title:` as it always did, and its
     `scholar` string for Google Scholar, which is None where the family has none.
 
     A block holds either one `query` line, which doxo translates for every source, or the three
@@ -49,7 +50,7 @@ def queries(search, definition):
             if missing:
                 sys.exit(f"{path}: [queries.{qid}] has no query, and lacks {', '.join(missing)}")
             strings[qid] = {form: block[form] for form in query_translation.FORMS} | {"scholar": scholar}
-            strings[qid]["boolean"] = query_translation.hand_written(strings[qid]["boolean"])
+            strings[qid]["openalex"] = query_translation.hand_written(block["boolean"])
             continue
         try:
             translated = query_translation.forms(block["query"])
@@ -57,8 +58,8 @@ def queries(search, definition):
             sys.exit(f"{path}: [queries.{qid}]: {e}")
         strings[qid] = {form: block.get(form, translated[form]) for form in query_translation.FORMS} | {
             "scholar": scholar}
-        if "boolean" in block:
-            strings[qid]["boolean"] = query_translation.hand_written(block["boolean"])
+        strings[qid]["openalex"] = (query_translation.hand_written(block["boolean"]) if "boolean" in block
+                                    else translated["boolean"])
     return strings
 
 

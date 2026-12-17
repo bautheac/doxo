@@ -74,6 +74,8 @@ def openalex(q, from_year):
     flt = f"from_publication_date:{from_year}-01-01"
     params = {"per-page": PER_QUERY}
     scope, bare = query_translation.title_scope(q)
+    if scope == "none" and q.startswith("title:"):  # only a hand-written string doxo cannot read gets here
+        scope, bare = "all", q[len("title:"):]
     if scope == "all":
         # A title filter has no relevance ranking, so keep every hit (up to 400).
         params.update({"filter": f"{flt},title.search:{bare}", "per-page": 200})
@@ -150,7 +152,7 @@ def arxiv(q, from_year):
     return 200, sources.arxiv_total(feed), recs
 
 
-SOURCES = {"openalex": (openalex, "boolean"), "semanticscholar": (s2, "plain"), "core": (core, "boolean"),
+SOURCES = {"openalex": (openalex, "openalex"), "semanticscholar": (s2, "plain"), "core": (core, "boolean"),
            "arxiv": (arxiv, "arxiv")}
 
 

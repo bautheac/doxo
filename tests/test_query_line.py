@@ -267,5 +267,50 @@ class TitleLimits(unittest.TestCase):
         self.assertIn('"title:" at character 1 must be followed at once by a word', printed)
 
 
+class HandWrittenTitle(unittest.TestCase):
+    """A `boolean` written by hand keeps reading a leading `title:` as a title search of the whole string."""
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+
+    def ask(self, block):
+        (self.dir / "search.toml").write_text(HEAD + "\n[queries.Q1_titles]\n" + block)
+        asked, pages = {}, []
+
+        def serve(request):
+            asked[request.url.split("/")[2]] = request.params
+            if "openalex" in request.url:
+                pages.append(request.params)
+            if "arxiv" in request.url:
+                return Response(EMPTY_FEED)
+            return Response({"results": [], "meta": {"count": 0}, "total": 0})
+
+        printed, code = run_doxo(["search", NAME], self.review.root, serve)
+        self.assertEqual(code, 0, printed)
+        return asked, pages
+
+    OLD = "plain = 'x'\narxiv = 'all:x'\n"
+
+    def test_openalex_limits_every_term_and_core_is_sent_the_string_as_written(self):
+        asked, pages = self.ask("boolean = 'title:(a OR b) AND (c OR d)'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["filter"],
+                         "from_publication_date:2030-01-01,title.search:((a OR b) AND (c OR d))")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "(title:(a OR b) AND (c OR d)) AND yearPublished>=2030")
+
+    def test_a_string_doxo_cannot_read_is_still_a_title_filter_for_openalex(self):
+        asked, pages = self.ask("boolean = 'title: \"equity research\"'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["filter"], 'from_publication_date:2030-01-01,title.search: "equity research"')
+
+    def test_a_boolean_beside_a_query_line_is_read_the_same_way(self):
+        asked, pages = self.ask("query = 'a b'\nboolean = 'title:(a OR b) AND (c OR d)'\n")
+
+        self.assertEqual(pages[0]["filter"],
+                         "from_publication_date:2030-01-01,title.search:((a OR b) AND (c OR d))")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b")
+
+
 if __name__ == "__main__":
     unittest.main()

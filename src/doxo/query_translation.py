@@ -58,7 +58,8 @@ def hand_written(boolean):
 
     Before `title:` was part of the language, a `boolean` starting with it meant the whole string was a title
     search: `title:(a OR b) AND (c OR d)` limited `c` and `d` to titles as well. That string now limits only
-    its first group, so it is rewritten to say what it always asked, with every term limited.
+    its first group, so OpenAlex, the one Source that ever read it that way, is asked the string rewritten to say
+    what it always asked, with every term limited.
     """
     scope, bare = title_scope(boolean)
     return f"title:({bare})" if scope == "some" and boolean.startswith(TITLE) else boolean
