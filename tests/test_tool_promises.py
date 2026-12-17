@@ -190,6 +190,26 @@ def assistant(parts):
     return {"type": "assistant", "timestamp": "2026-12-15T10:00:00Z", "message": {"parts": parts}}
 
 
+def called(name, args=None, call_id="call_1"):
+    """An assistant record asking one tool, written the way a live transcript writes it.
+
+    The id sits beside the arguments, not inside them, which is the distinction that made the join below
+    miss every call for a whole session.
+    """
+    return assistant([{"functionCall": {"name": name, "args": args or {}, "id": call_id}}])
+
+
+def answered(call_id="call_1", status="success", display="", response="", names=None):
+    """The result of `called`, on its own record, naming no tool but by that id."""
+    line = {"type": "tool_result", "timestamp": "2026-12-15T10:00:01Z",
+            "toolCallResult": {"callId": call_id, "status": status, "resultDisplay": display},
+            "message": {"parts": [{"functionResponse": {"response": response}}]}}
+    if names is not None:
+        line["toolCallResult"]["name"] = names
+        del line["toolCallResult"]["callId"]
+    return line
+
+
 def run(func, *args, **kwargs):
     """Call one command and hand back what it printed."""
     buffer = io.StringIO()
@@ -251,6 +271,104 @@ class ACommandNeverPrintsWhatItWasGiven(unittest.TestCase):
         out = run(digest.cmd_subagents, args)
         self.assertNotIn(self.SECRET, out)
         self.assertIn("WATCH", out)
+
+
+class AFailureNamesTheToolThatFailed(unittest.TestCase):
+    """`stats` ties every result back to the call that produced it, or says how many it could not.
+
+    The tie was made on a key no call carried. The tool handed its callers the arguments and left the id
+    beside them, so each lookup missed and one session's 59 failures printed as a single anonymous bucket,
+    which is how a retrospective ends up unable to say which tool it was told to watch. The report names the
+    blind spot rather than going quiet over it, which is the same direction #253 chose for a citation it
+    cannot open.
+    """
+
+    def stats(self, lines):
+        return run(digest.cmd_stats, argparse.Namespace(transcript=transcript(lines)))
+
+    def failures(self, out):
+        return next((line for line in out.splitlines() if "failures by tool" in line), "")
+
+    def test_a_failing_result_is_counted_against_the_tool_it_answers(self):
+        out = self.stats([called("run_shell_command", {"command": "false"}),
+                          answered(status="error", response="exit 1")])
+        self.assertIn("run_shell_command", self.failures(out))
+        self.assertNotIn("unresolved", out)
+
+    def test_a_deferred_call_is_attributed_under_the_tool_it_wraps(self):
+        out = self.stats([called("tool_call", {"name": "web_fetch", "arguments": {"url": URL}}),
+                          answered(status="error")])
+        self.assertIn("web_fetch", self.failures(out))
+
+    def test_a_result_answering_to_no_call_is_reported_as_untraceable(self):
+        out = self.stats([answered(call_id="call_absent", status="error")])
+        self.assertIn("unresolved", self.failures(out))
+        self.assertIn("name no tool", out)
+        self.assertIn("floor", out)
+
+    def test_a_transcript_that_ties_completely_says_so_rather_than_silently(self):
+        out = self.stats([called("edit"), answered()])
+        self.assertIn("every result traces", out)
+        self.assertNotIn("floor", out)
+
+    def test_a_result_named_without_an_id_is_still_attributed(self):
+        out = self.stats([answered(names="read_file", status="error")])
+        self.assertIn("read_file", self.failures(out))
+        self.assertNotIn("floor", out)
+
+    def test_an_untraceable_result_does_not_change_the_number_of_failures(self):
+        out = self.stats([called("edit"), answered(status="error"), answered(call_id="gone", status="error")])
+        self.assertIn("failures: 2", out)
+
+
+class ACostIsMeasuredWhereTheModelPaidIt(unittest.TestCase):
+    """The size tables rank what reached the model, and name what only the record is holding.
+
+    An edit's client rendering is the whole diff of the file it touched. Ranking that reported a session's
+    largest costs as its 290 edits, which spent 137 bytes each in front of the model, and hid the one shell
+    call that spent 27 KB. Both numbers are worth having, so both are printed, each labelled.
+    """
+
+    def stats(self, lines):
+        return run(digest.cmd_stats, argparse.Namespace(transcript=transcript(lines)))
+
+    def test_a_result_only_the_record_holds_does_not_outrank_a_shown_one(self):
+        out = self.stats([called("edit"), answered(display="D" * 40000, response="ok"),
+                          called("run_shell_command", {"command": "ls"}), answered(response="E" * 30000)])
+        table = out.split("largest tool results")[1]
+        self.assertLess(table.index("run_shell_command"), table.index("edit"))
+
+    def test_the_totals_line_separates_what_was_shown_from_what_was_stored(self):
+        out = self.stats([called("edit"), answered(display="D" * 40000, response="ok")])
+        line = next((line for line in out.splitlines() if line.startswith("bytes per tool")), "")
+        self.assertIn("0.04 MB held", line)
+        self.assertIn("0.00 MB shown", line)
+
+    def test_a_text_result_is_measured_as_well_as_a_structured_one(self):
+        out = self.stats([called("read_file", {"file_path": "a"}),
+                          answered(display="T" * 5000, response="body text")])
+        self.assertIn("read_file", out.split("bytes per tool")[1])
+
+    def test_a_wide_payload_is_counted_in_bytes_not_in_characters(self):
+        """Ten thousand CJK characters are thirty thousand bytes of UTF-8, and rank above 20,000 ASCII ones.
+
+        Counting code points put the wide answer below the narrow one, which is the size of nothing: the
+        transcript is written in bytes, and so is the conversation.
+        """
+        out = self.stats([called("read_file", {"file_path": "wide"}),
+                          answered(display="漢" * 4, response="漢" * 10000),
+                          called("grep_search", {"pattern": "x"}),
+                          answered(display="a" * 4, response="a" * 20000)])
+        table = out.split("largest tool results")[1]
+        self.assertLess(table.index("read_file"), table.index("grep_search"))
+
+    def test_both_sides_count_the_same_bytes_for_the_same_text(self):
+        """A structured display and a text response of one string agree on its size, because one rule measures both."""
+        wide = "漢" * 400000
+        out = self.stats([called("edit"), answered(display={"output": wide}, response=wide)])
+        line = next((line for line in out.splitlines() if line.startswith("bytes per tool")), "")
+        self.assertIn("1.20 MB shown", line)
+        self.assertIn("1.20 MB held", line)
 
 
 class AGrepWindowCannotCutIntoAKey(unittest.TestCase):

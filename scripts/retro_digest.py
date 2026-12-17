@@ -71,8 +71,13 @@ def records(path: str):
             yield rec
 
 
-def calls(rec) -> list[tuple[str, dict]]:
-    """Every tool call in a record, unwrapping deferred tools."""
+def calls(rec) -> list[tuple[str, dict, str]]:
+    """Every tool call in a record, with the id its result answers to, unwrapping deferred tools.
+
+    The id is what makes a failure attributable. A result arrives on a record of its own naming no tool, so
+    dropping it here leaves the caller with nothing to match, and every failure prints as one anonymous
+    bucket instead of the mix a retrospective is for.
+    """
     if rec.get("type") != "assistant":
         return []
     out = []
@@ -80,10 +85,41 @@ def calls(rec) -> list[tuple[str, dict]]:
         fc = part.get("functionCall") or {}
         args = fc.get("args") or {}
         if fc.get("name") == "tool_call":
-            out.append((args.get("name", "?"), args.get("arguments") or {}))
+            out.append((args.get("name", "?"), args.get("arguments") or {}, fc.get("id") or ""))
         elif fc.get("name"):
-            out.append((fc["name"], args))
+            out.append((fc["name"], args, fc.get("id") or ""))
     return out
+
+
+def visible(rec) -> str:
+    """What a tool result showed the model, which is not what it showed the client.
+
+    A result carries two bodies. `resultDisplay` is the client's rendering, and for an edit that is the whole
+    file diff of a large file: measured on one session, 290 edits put 5.14 MB of display text in the record
+    and 0.05 MB in front of the model. Ranking the display therefore names the transcript's heaviest lines
+    as if they were the run's heaviest costs, so both are counted and each table says which one it is.
+    """
+    message = rec.get("message")
+    parts = message.get("parts") if isinstance(message, dict) else None
+    chunks = []
+    for part in parts or []:
+        response = part.get("functionResponse") if isinstance(part, dict) else None
+        if isinstance(response, dict):
+            chunks.append(json.dumps(response.get("response", ""), ensure_ascii=False))
+    return "\n".join(chunks)
+
+
+def measure(value) -> int:
+    """Encoded bytes of a result body, which is what the record holds and what the model was shown.
+
+    `len` on a str counts code points, so a payload of non-ASCII text would rank below half the ASCII text
+    weighing the same on disk, and the totals would understate it. Both sides are serialized the same way here
+    for the same reason: escaping non-ASCII text turns one character into six and measures a policy rather
+    than a size.
+    """
+    text = value if isinstance(value, str) else json.dumps(value if value is not None else "",
+                                                           ensure_ascii=False)
+    return len(text.encode("utf-8"))
 
 
 def minutes(start: str, end: str) -> float:
@@ -132,16 +168,19 @@ def cmd_stats(args) -> int:
     fails: collections.Counter = collections.Counter()
     shells: collections.Counter = collections.Counter()
     exits: collections.Counter = collections.Counter()
+    shown: collections.Counter = collections.Counter()
+    stored: collections.Counter = collections.Counter()
     results = 0
+    untraced = 0
     biggest: list[tuple[int, str]] = []
     users: list[tuple[str, str]] = []
     pending: dict[str, str] = {}
     turns = 0
     for rec in records(args.transcript):
-        for name, call_args in calls(rec):
+        for name, call_args, call_id in calls(rec):
             if rec.get("type") == "assistant":
                 counts[name] += 1
-                pending[call_args.get("id") or name] = name
+                pending[call_id or name] = name
                 if name == "run_shell_command":
                     cmd = str(call_args.get("command", "")).strip()
                     shells[command_word(cmd)] += 1
@@ -149,12 +188,21 @@ def cmd_stats(args) -> int:
             turns += 1
         elif rec.get("type") == "tool_result":
             tr = rec.get("toolCallResult", {})
-            # An errored result carries neither callId nor name, so it cannot be traced back to the call
-            # that produced it. Key it somewhere the report prints, or the failures vanish from view.
-            name = pending.get(tr.get("callId")) or tr.get("name") or "unresolved"
+            # A result carries its call's id, and that id is the only thing tying it to a tool. Measured on
+            # a live 86 MB session: every result, the errored ones included, had a callId answering to a call
+            # in the same file. A name on the result is the fallback for a build that writes one, and a
+            # result neither ties nor names is counted and reported below rather than folded into the mix.
+            call_id = tr.get("callId") or ""
+            name = pending.get(call_id) or tr.get("name")
+            if name is None:
+                name = "unresolved"
+                untraced += 1
             disp = tr.get("resultDisplay")
-            size = len(disp) if isinstance(disp, str) else len(json.dumps(disp or ""))
-            biggest.append((size, name))
+            shown_bytes = measure(visible(rec))
+            stored_bytes = measure(disp)
+            shown[name] += shown_bytes
+            stored[name] += stored_bytes
+            biggest.append((shown_bytes, name))
             results += 1
             if tr.get("status") not in ("success", None):
                 fails[name] += 1
@@ -173,13 +221,24 @@ def cmd_stats(args) -> int:
         print(f"  failures by tool: {dict(fails.most_common())}")
     if exits:
         print(f"  shell exit codes among them: {dict(exits.most_common())}")
+    if untraced:
+        # Naming the blind spot is the point: an anonymous bucket in the table above reads as a tool nobody
+        # called, and a report that cannot attribute a failure has to say so instead of going quiet about it.
+        print(f"  {untraced} of {results} results name no tool: their callId matches no call in this file, so "
+              f"the failures above are a floor and not the run")
+    elif results:
+        print("  every result traces to a call in this file")
     print("\ncall mix (count, failures)")
     for name, n in counts.most_common():
         print(f"  {n:5d}  {name}{'  failures=' + str(fails[name]) if fails.get(name) else ''}")
     print("\nshell first tokens")
     for name, n in shells.most_common(15):
         print(f"  {n:5d}  {name}")
-    print("\nlargest tool results (bytes)")
+    print(f"\nbytes per tool: {sum(shown.values())/1e6:.2f} MB shown to the model, "
+          f"{sum(stored.values())/1e6:.2f} MB held in the record")
+    for name, n in shown.most_common(12):
+        print(f"  {name:20s} {n/1e6:7.2f} MB shown   {stored[name]/1e6:7.2f} MB held")
+    print("\nlargest tool results (bytes shown to the model)")
     for size, name in sorted(biggest, reverse=True)[:10]:
         print(f"  {size:9d}  {name}")
     print("\nreal user messages")
@@ -191,7 +250,7 @@ def cmd_stats(args) -> int:
 def cmd_briefs(args) -> int:
     total = 0
     for rec in records(args.transcript):
-        for name, call_args in calls(rec):
+        for name, call_args, _ in calls(rec):
             if name not in ("agent", "task"):
                 continue
             total += 1
@@ -239,7 +298,7 @@ def cmd_subagents(args) -> int:
         stamps: list[str] = []
         for rec in records(path):
             stamps.append(rec.get("timestamp", ""))
-            for name, call_args in calls(rec):
+            for name, call_args, _ in calls(rec):
                 counts[name] += 1
                 if name == "run_shell_command":
                     cmd = str(call_args.get("command", "")).strip()
@@ -271,7 +330,7 @@ def cmd_grep(args) -> int:
     hits = 0
     for rec in records(args.transcript):
         chunks: list[str] = []
-        for name, call_args in calls(rec):
+        for name, call_args, _ in calls(rec):
             if name == "run_shell_command":
                 chunks.append("CMD: " + str(call_args.get("command", "")))
         for part in rec.get("message", {}).get("parts", []) if isinstance(rec.get("message"), dict) else []:
