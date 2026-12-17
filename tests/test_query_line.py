@@ -258,6 +258,24 @@ class TitleLimits(unittest.TestCase):
         self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst", "the exclusion is left out")
         self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:(analyst NOT junior)")
 
+    def test_a_group_that_opens_on_a_limited_term_is_still_limited_throughout(self):
+        """`title:` written after a bracket, not only before one: the group's scope comes from its terms."""
+        asked, pages, printed = self.ask("(title:a OR title:b)")
+
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:(a OR b)")
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "(ti:a OR ti:b)")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "((title:a OR title:b)) AND yearPublished>=2030")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b")
+
+    def test_a_limited_term_excluding_a_free_one_is_a_relevance_search_with_the_exclusion_kept(self):
+        """A `some` scope beside a `NOT`: the kept word is what OpenAlex is asked, exclusion and all."""
+        asked, pages, printed = self.ask("title:analyst NOT junior")
+
+        self.assertEqual([p["search"] for p in pages], ["analyst NOT junior"])
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst", "the exclusion is left out")
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "ti:analyst ANDNOT all:junior")
+        self.assertIn("OpenAlex cannot limit some words to titles", printed)
+
     def test_a_comma_inside_a_word_is_asked_as_a_space(self):
         """A comma inside a word ends OpenAlex's filter value, so the title filter carries no comma at all.
 
@@ -365,6 +383,21 @@ class HandWrittenTitle(unittest.TestCase):
         self.assertEqual(pages[0]["filter"],
                          "from_publication_date:2030-01-01,title.search:(a OR b) AND (c OR d)")
         self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b")
+
+
+    def test_a_hand_written_boolean_without_a_leading_title_beside_a_query_line(self):
+        """The `("none", boolean)` branch reached from a `query` line: OpenAlex is asked the string as written.
+
+        The block writes both a `query` line and a `boolean`, so the `boolean` overrides the translation for
+        OpenAlex and CORE alone, and because it does not start with `title:` nothing is read into a title
+        filter -- the other Sources keep their translation of the line.
+        """
+        asked, pages = self.ask("query = 'a b'\nboolean = '(title:a OR title:b) AND c'\n")
+
+        self.assertEqual(pages[0]["search"], "(title:a OR title:b) AND c")
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01", "the year floor, no title.search:")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "((title:a OR title:b) AND c) AND yearPublished>=2030")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b", "the line, not the override")
 
 
 if __name__ == "__main__":

@@ -70,7 +70,10 @@ def openalex_request(boolean, hand_written):
     away the one way query text could add a filter the researcher never asked for. A quoted comma cannot split
     (`"new york,bogus_filter:>5"` answers instead of failing) and goes the same way, so the value has one rule.
     The hand-written string keeps its commas, which is what reading it verbatim means, and CORE keeps them:
-    only OpenAlex's filter value is at issue.
+    only OpenAlex's filter value is at issue. OpenAlex's own `search=`, which is where a `some` or `none` scope
+    goes, keeps them too -- measured inert, `cancer,has_fulltext:true` and `cancer has_fulltext:true` both
+    answer 0 -- so the same phrase can carry a comma down one path and lose it down the other, by that reason
+    and not by accident.
     """
     if hand_written:
         return ("all", boolean[len(TITLE):]) if boolean.startswith(TITLE) else ("none", boolean)
