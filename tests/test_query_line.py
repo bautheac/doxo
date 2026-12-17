@@ -304,6 +304,14 @@ class HandWrittenTitle(unittest.TestCase):
 
         self.assertEqual(pages[0]["filter"], 'from_publication_date:2030-01-01,title.search: "equity research"')
 
+    def test_openalex_syntax_doxo_would_split_is_sent_untouched(self):
+        asked, pages = self.ask("boolean = 'title:(\"equity research\"~3 OR LLM) AND (c OR d)'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["filter"],
+                         'from_publication_date:2030-01-01,title.search:("equity research"~3 OR LLM) AND (c OR d)')
+        self.assertEqual(asked["api.core.ac.uk"]["q"],
+                         '(title:("equity research"~3 OR LLM) AND (c OR d)) AND yearPublished>=2030')
+
     def test_a_title_inside_a_hand_written_string_is_left_for_core(self):
         asked, pages = self.ask("boolean = '(title:a OR title:b) AND c'\n" + self.OLD)
 

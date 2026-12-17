@@ -57,15 +57,13 @@ def openalex_request(boolean, hand_written):
     """(`all`, `some` or `none`, the string) OpenAlex is asked: a title filter, plain words, or a search as it stands.
 
     A translated string says what it limits through `title_scope`. A string a researcher wrote by hand is read
-    as it always was, and only by OpenAlex: one starting with `title:` is a title search of the whole string,
-    whether or not doxo can read the rest, and no other is touched, so a `title:` inside it is CORE's field.
+    as it always was, and only by OpenAlex: one starting with `title:` is a title search of the rest of it
+    verbatim, whether or not doxo can read it, and no other is touched, so a `title:` inside it is CORE's field.
     """
+    if hand_written:
+        return ("all", boolean[len(TITLE):]) if boolean.startswith(TITLE) else ("none", boolean)
     scope, bare = title_scope(boolean)
-    if not hand_written:
-        return scope, boolean if scope == "none" else bare
-    if not boolean.startswith(TITLE):
-        return "none", boolean
-    return "all", bare if scope != "none" else boolean[len(TITLE):]
+    return scope, boolean if scope == "none" else bare
 
 
 def _parse(line):

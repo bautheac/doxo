@@ -12,6 +12,9 @@ Anything else is unreadable. Library is an in-memory Zotero library for `doxo sy
 run_doxo(argv, cwd, serve, stdin) runs the `doxo` command in this process, from a folder of the test's
 choosing, and returns what it printed and its exit code. It installs the offline world with
 faked(serve). `stdin` is the text the researcher types or pipes, for the one command that reads it.
+Each run drops every `doxo` module first, so a stage's modules are fresh; a name this file's importer
+bound at module scope (`from doxo.library import MARKER`) is the pre-run copy, not the one the stage
+uses, so patch a stage attribute or assert a stage exception through the module, not that name.
 throwaway_review(case, ...) builds the throwaway Review those runs work on.
 assert_stopped(case, argv, cwd, path, serve, *named) is the assertion they share: a run that stopped
 left that file untouched, said why in one line, and printed no key. credentials_home(*lines) holds a
