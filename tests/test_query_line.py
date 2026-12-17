@@ -296,7 +296,7 @@ class HandWrittenTitle(unittest.TestCase):
         asked, pages = self.ask("boolean = 'title:(a OR b) AND (c OR d)'\n" + self.OLD)
 
         self.assertEqual(pages[0]["filter"],
-                         "from_publication_date:2030-01-01,title.search:((a OR b) AND (c OR d))")
+                         "from_publication_date:2030-01-01,title.search:(a OR b) AND (c OR d)")
         self.assertEqual(asked["api.core.ac.uk"]["q"], "(title:(a OR b) AND (c OR d)) AND yearPublished>=2030")
 
     def test_a_string_doxo_cannot_read_is_still_a_title_filter_for_openalex(self):
@@ -304,11 +304,17 @@ class HandWrittenTitle(unittest.TestCase):
 
         self.assertEqual(pages[0]["filter"], 'from_publication_date:2030-01-01,title.search: "equity research"')
 
+    def test_a_title_inside_a_hand_written_string_is_left_for_core(self):
+        asked, pages = self.ask("boolean = '(title:a OR title:b) AND c'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["search"], "(title:a OR title:b) AND c", "OpenAlex is asked what was written")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "((title:a OR title:b) AND c) AND yearPublished>=2030")
+
     def test_a_boolean_beside_a_query_line_is_read_the_same_way(self):
         asked, pages = self.ask("query = 'a b'\nboolean = 'title:(a OR b) AND (c OR d)'\n")
 
         self.assertEqual(pages[0]["filter"],
-                         "from_publication_date:2030-01-01,title.search:((a OR b) AND (c OR d))")
+                         "from_publication_date:2030-01-01,title.search:(a OR b) AND (c OR d)")
         self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b")
 
 

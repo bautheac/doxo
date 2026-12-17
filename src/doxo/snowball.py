@@ -97,7 +97,7 @@ def main(argv):
                      "so nothing was asked of OpenAlex")
     # The stages ahead of this round's own file, which the `Kept` below reads for itself.
     known = one_per_id(work_rows(D, before=f"snowball-{ROUND}"))
-    seed_ids = [l.split()[0] for l in pathlib.Path(SEEDS).read_text().splitlines(True) if l.strip() and not l.startswith("#")]
+    seed_ids = [l.split()[0] for l in pathlib.Path(SEEDS).read_text().split("\n") if l.strip() and not l.startswith("#")]
 
     def oa(path, request=require, **params):
         """The JSON answer. request=fetch where OpenAlex may not have the work: that

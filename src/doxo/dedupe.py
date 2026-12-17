@@ -83,7 +83,7 @@ def sure(records):
 
 def _records(search):
     """Every row of the **Search**'s **Records**, of a split set too, read in the order of their names."""
-    return [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(search)}/records*.jsonl")) for l in pathlib.Path(p).read_text().splitlines(True)]
+    return [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(search)}/records*.jsonl")) for l in pathlib.Path(p).read_text().split("\n") if l]
 
 
 class Seen(NamedTuple):

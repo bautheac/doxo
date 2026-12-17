@@ -53,16 +53,19 @@ def title_scope(line):
     return ("all" if scoped == {True} else "some" if True in scoped else "none"), _render(tree, "bare")
 
 
-def hand_written(boolean):
-    """A `boolean` string a researcher wrote for OpenAlex, with the old reading of a leading `title:` kept.
+def openalex_request(boolean, hand_written):
+    """(`all`, `some` or `none`, the string) OpenAlex is asked: a title filter, plain words, or a search as it stands.
 
-    Before `title:` was part of the language, a `boolean` starting with it meant the whole string was a title
-    search: `title:(a OR b) AND (c OR d)` limited `c` and `d` to titles as well. That string now limits only
-    its first group, so OpenAlex, the one Source that ever read it that way, is asked the string rewritten to say
-    what it always asked, with every term limited.
+    A translated string says what it limits through `title_scope`. A string a researcher wrote by hand is read
+    as it always was, and only by OpenAlex: one starting with `title:` is a title search of the whole string,
+    whether or not doxo can read the rest, and no other is touched, so a `title:` inside it is CORE's field.
     """
     scope, bare = title_scope(boolean)
-    return f"title:({bare})" if scope == "some" and boolean.startswith(TITLE) else boolean
+    if not hand_written:
+        return scope, boolean if scope == "none" else bare
+    if not boolean.startswith(TITLE):
+        return "none", boolean
+    return "all", bare if scope != "none" else boolean[len(TITLE):]
 
 
 def _parse(line):
