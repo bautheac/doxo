@@ -32,7 +32,7 @@ under http, and the run goes on. Its records, if any, are partial.
 """
 import argparse, json, sys
 
-from doxo import credentials, safe_write, scholar, search_definition, search_name, sources
+from doxo import credentials, query_translation, safe_write, scholar, search_definition, search_name, sources
 from doxo.review import find
 from doxo.source_fetch import Failed, require
 from doxo.work_identity import arxiv_from, norm_doi
@@ -73,12 +73,15 @@ def inv_abstract(inv):
 def openalex(q, from_year):
     flt = f"from_publication_date:{from_year}-01-01"
     params = {"per-page": PER_QUERY}
-    if q.startswith("title:"):
+    scope, bare = query_translation.title_scope(q)
+    if scope == "all":
         # A title filter has no relevance ranking, so keep every hit (up to 400).
-        params.update({"filter": f"{flt},title.search:{q[6:]}", "per-page": 200})
+        params.update({"filter": f"{flt},title.search:{bare}", "per-page": 200})
         pages = [{"page": 1}, {"page": 2}]
     else:
-        params["search"], params["filter"] = q, flt
+        if scope == "some":  # its search takes no field, and a filter on titles would drop the other words' matches
+            print(f"OpenAlex cannot limit some words to titles beside others: asked {bare!r} as plain words")
+        params["search"], params["filter"] = (bare if scope == "some" else q), flt
         pages = [{}]
     code, total, results = 200, None, []
     try:

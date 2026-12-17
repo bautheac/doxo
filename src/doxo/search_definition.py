@@ -49,6 +49,7 @@ def queries(search, definition):
             if missing:
                 sys.exit(f"{path}: [queries.{qid}] has no query, and lacks {', '.join(missing)}")
             strings[qid] = {form: block[form] for form in query_translation.FORMS} | {"scholar": scholar}
+            strings[qid]["boolean"] = query_translation.hand_written(strings[qid]["boolean"])
             continue
         try:
             translated = query_translation.forms(block["query"])
@@ -56,6 +57,8 @@ def queries(search, definition):
             sys.exit(f"{path}: [queries.{qid}]: {e}")
         strings[qid] = {form: block.get(form, translated[form]) for form in query_translation.FORMS} | {
             "scholar": scholar}
+        if "boolean" in block:
+            strings[qid]["boolean"] = query_translation.hand_written(block["boolean"])
     return strings
 
 

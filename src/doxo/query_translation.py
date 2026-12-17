@@ -6,7 +6,12 @@ Scholar and Crossref, `arxiv` for arXiv. search_definition asks for them; nothin
 file, makes a request or prints.
 
 The line is a Boolean query: words, `"quoted phrases"`, `AND`, `OR` and `NOT` in upper case alone,
-brackets to group, and two terms with nothing between them meaning AND. `NOT` excludes what follows
+brackets to group, and two terms with nothing between them meaning AND. `title:` right before a word, a
+phrase or a bracketed group limits it to titles: `title:"equity research" LLM` wants the phrase in the title
+and the word anywhere. arXiv and CORE are asked for titles where the line says so; OpenAlex is when every
+term of the line is limited, and is asked for plain words when only some are, since its search cannot mix
+the two, which `title_scope` says so the stage can tell the researcher. Semantic Scholar and Crossref have no
+title field, so they are asked the words as they are. `NOT` excludes what follows
 it from what precedes it, so it needs the words to keep before it: `a NOT b` and `a AND NOT b` are
 the same query, and both leave `b` out of what Semantic Scholar is asked. `forms` is the entry point
 a stage takes the three strings from, and the only one: reading a new shape off the line means
@@ -18,9 +23,10 @@ asking a source a query doxo did not mean.
 FORMS = ("boolean", "plain", "arxiv")  # the names search.toml uses for the same three strings
 
 OPERATORS = {"AND": "and", "OR": "or", "NOT": "not"}  # upper case only, so `a or b` searches for "or"
-TERMS = ("word", "phrase", "open")  # what an operator, or a bare juxtaposition, has to be followed by
+TERMS = ("word", "phrase", "open", "title")  # what an operator, or a bare juxtaposition, has to be followed by
 FOLLOWERS = TERMS + ("and", "not")  # what carries on an AND-chain
 OPERAND = "a word, a phrase or a bracket"
+TITLE = "title:"  # lower case only, like the operators; it limits the one term it is written against
 
 
 class QueryError(ValueError):
@@ -32,6 +38,30 @@ def forms(query):
     tree = _parse(query)
     return {"boolean": _render(tree, "boolean"), "plain": " ".join(_keywords(tree)),
             "arxiv": _render(tree, "arxiv")}
+
+
+def title_scope(line):
+    """(`all`, `some` or `none`, the line without its `title:` prefixes): how many of its terms are limited.
+
+    A line doxo cannot read has no scope: it comes back as `none` and as it was, for the **Source** to ask.
+    """
+    try:
+        tree = _parse(line)
+    except QueryError:
+        return "none", line
+    scoped = {limited for _, limited in _leaves(tree)}
+    return ("all" if scoped == {True} else "some" if True in scoped else "none"), _render(tree, "bare")
+
+
+def hand_written(boolean):
+    """A `boolean` string a researcher wrote for OpenAlex, with the old reading of a leading `title:` kept.
+
+    Before `title:` was part of the language, a `boolean` starting with it meant the whole string was a title
+    search: `title:(a OR b) AND (c OR d)` limited `c` and `d` to titles as well. That string now limits only
+    its first group, so it is rewritten to say what it always asked, with every term limited.
+    """
+    scope, bare = title_scope(boolean)
+    return f"title:({bare})" if scope == "some" and boolean.startswith(TITLE) else boolean
 
 
 def _parse(line):
@@ -63,6 +93,9 @@ def _tokens(line):
                 raise QueryError(f'the quotation opened at character {i + 1} is never closed')
             found.append(("phrase", line[i + 1:end], i))
             i = end + 1
+        elif line.startswith(TITLE, i):
+            found.append(("title", TITLE, i))
+            i += len(TITLE)
         else:
             word = line[i:_word_end(line, i)]
             found.append((OPERATORS.get(word, "word"), word, i))
@@ -115,6 +148,8 @@ def _primary(tokens, i, after):
     if i >= len(tokens):
         raise QueryError(_hanging(after) if after else f"the query ends where {OPERAND} was expected")
     kind, text, at = tokens[i]
+    if kind == "title":
+        return _title(tokens, i)
     if kind == "word":
         return ("word", text), i + 1
     if kind == "phrase":
@@ -130,6 +165,16 @@ def _primary(tokens, i, after):
     if kind == "close":
         raise QueryError(f'")" at character {at + 1} has no "(" before it')
     raise QueryError(f'"{text}" at character {at + 1} comes before any words to keep')
+
+
+def _title(tokens, i):
+    """The term limited to titles by the `title:` at token i, and where to carry on reading."""
+    at = tokens[i][2]
+    following = tokens[i + 1] if i + 1 < len(tokens) else None
+    if following is None or following[2] != at + len(TITLE) or following[0] not in ("word", "phrase", "open"):
+        raise QueryError(f'"{TITLE}" at character {at + 1} must be followed at once by a word, a phrase or a bracket')
+    inner, j = _primary(tokens, i + 1, None)
+    return ("title", inner), j
 
 
 def _group(tokens, i):
@@ -151,32 +196,52 @@ def _hanging(operator):
 
 
 def _render(node, form):
-    """The node as query text: as written for the Boolean sources, in arXiv's fields for `arxiv`.
+    """The node as query text: as written for the Boolean sources, in arXiv's fields for `arxiv`, with no field at all for `bare`.
 
     An explicit stack rather than recursion: a chain of a thousand synonyms builds a tree a thousand
     deep, and a researcher's synonym list can be that long. Nesting is the only thing that branches a
     tree the other way, and its depth is the brackets the researcher wrote.
     """
-    parts, stack = [], [node]
+    parts, stack = [], [(node, False)]
     while stack:
         item = stack.pop()
         if isinstance(item, str):  # an operator between two sides, or the ")" that closes a group
             parts.append(item)
             continue
+        item, limited = item
         kind = item[0]
         if kind in ("word", "phrase"):
-            parts.append(_term(item, form))
+            parts.append(_term(item, form, limited))
+        elif kind == "title":
+            stack.append((item[1], True))
         elif kind == "group":
             parts.append("(")
-            stack.extend((")", item[1]))
+            stack.extend((")", (item[1], limited)))
         else:
-            stack.extend((item[2], _joiner(item, form), item[1]))
+            stack.extend(((item[2], limited), _joiner(item, form), (item[1], limited)))
     return "".join(parts)
 
 
-def _term(node, form):
-    """One word or quoted phrase, as that form spells a term."""
-    prefix = "all:" if form == "arxiv" else ""
+def _leaves(node):
+    """(word or phrase, whether a `title:` limits it) for every one of the tree's terms."""
+    found, stack = [], [(node, False)]
+    while stack:
+        item, limited = stack.pop()
+        kind = item[0]
+        if kind in ("word", "phrase"):
+            found.append((item, limited))
+        elif kind == "title":
+            stack.append((item[1], True))
+        elif kind in ("and", "or", "not"):
+            stack.extend(((item[2], limited), (item[1], limited)))
+        else:
+            stack.append((item[1], limited))
+    return found
+
+
+def _term(node, form, limited):
+    """One word or quoted phrase, as that form spells a term; `bare` is the line with no field written."""
+    prefix = ("ti:" if limited else "all:") if form == "arxiv" else ("title:" if limited and form == "boolean" else "")
     return f"{prefix}{node[1]}" if node[0] == "word" else f'{prefix}"{node[1]}"'
 
 
@@ -191,7 +256,7 @@ def _joiner(node, form):
         return " OR "
     if kind == "not":
         return " ANDNOT " if form == "arxiv" else (" AND NOT " if node[3] else " NOT ")
-    return " " if form == "boolean" and not node[3] else " AND "
+    return " " if form != "arxiv" and not node[3] else " AND "
 
 
 def _keywords(node):

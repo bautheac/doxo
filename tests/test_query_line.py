@@ -209,5 +209,55 @@ class NoQueryAtAll(unittest.TestCase):
         self.assertIn("the query is empty", printed)
 
 
+class TitleLimits(unittest.TestCase):
+    """`title:` before a term limits it to titles, and each Source is asked what it can answer (bautheac/doxo#194)."""
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+
+    def ask(self, line):
+        (self.dir / "search.toml").write_text(HEAD + f"\n[queries.Q1_titles]\nquery = '{line}'\n")
+        asked, pages = {}, []
+
+        def serve(request):
+            asked[request.url.split("/")[2]] = request.params
+            if "openalex" in request.url:
+                pages.append(request.params)
+            if "arxiv" in request.url:
+                return Response(EMPTY_FEED)
+            return Response({"results": [], "meta": {"count": 0}, "total": 0})
+
+        printed, code = run_doxo(["search", NAME], self.review.root, serve)
+        self.assertEqual(code, 0, printed)
+        return asked, pages, printed
+
+    def test_a_limited_word_beside_a_free_one_is_limited_where_the_source_can_and_said_where_not(self):
+        asked, pages, printed = self.ask("title:analyst report")
+
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "ti:analyst AND all:report")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "(title:analyst report) AND yearPublished>=2030")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst report")
+        self.assertEqual([p["search"] for p in pages], ["analyst report"], "one relevance search")
+        self.assertIn("OpenAlex cannot limit some words to titles", printed)
+
+    def test_a_line_limited_throughout_is_a_title_filter_for_openalex(self):
+        asked, pages, printed = self.ask('title:("equity research" OR LLM)')
+
+        self.assertEqual([(p["filter"], p["page"]) for p in pages],
+                         [('from_publication_date:2030-01-01,title.search:("equity research" OR LLM)', str(n))
+                          for n in (1, 2)])
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], '(ti:"equity research" OR ti:LLM)')
+        self.assertNotIn("cannot limit", printed)
+
+    def test_a_title_prefix_with_nothing_after_it_is_refused_before_any_request(self):
+        (self.dir / "search.toml").write_text(HEAD + "\n[queries.Q1_titles]\nquery = 'title: report'\n")
+
+        printed, code = run_doxo(["search", NAME], self.review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn('"title:" at character 1 must be followed at once by a word', printed)
+
+
 if __name__ == "__main__":
     unittest.main()
