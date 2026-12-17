@@ -150,6 +150,7 @@ def arxiv(q, from_year):
     return 200, sources.arxiv_total(feed), recs
 
 
+# Each Source is asked one key of a family's strings; "openalex" is the (scope, string) pair, not a FORMS name.
 SOURCES = {"openalex": (openalex, "openalex"), "semanticscholar": (s2, "plain"), "core": (core, "boolean"),
            "arxiv": (arxiv, "arxiv")}
 
@@ -199,7 +200,7 @@ def ask(search, only, definition, enabled, skipped, scholar_pages=2):
     family without a `scholar` string gets a `no_scholar_query` row and is not asked.
     """
     from_year = definition["from_year"]
-    # Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar), arXiv
+    # Each family: the OpenAlex pair, the boolean string (CORE), the plain string (Semantic Scholar), the arXiv
     # search_query. An old block writes them out; a block of one `query` line has them translated.
     queries = search_definition.queries(search, definition)
     mode = "a" if only else "w"
