@@ -109,7 +109,7 @@ def refused_imports(source):
     return why
 
 
-HANDLES_LEFT_OPEN = ("os", "OPENER", "_opener")  # os.open answers a descriptor closed by os.close, the rest a response
+HANDLES_LEFT_OPEN = ("os",)  # os.open answers a descriptor that os.close releases; nothing else is exempt
 
 
 def unclosed_opens(source):
@@ -120,10 +120,21 @@ def unclosed_opens(source):
     `__del__` is printed and dropped rather than failing a test, and because the gate runs with
     `-W ignore::ResourceWarning` besides. So the shape is what is refused here: a file opened outside a `with`
     is refused whether or not anything ever complains about it at runtime.
+
+    Only the call a `with` actually manages is excused -- the context expression itself, or either branch of
+    an `if/else` written there -- so an `open()` buried in an argument (`with lock(open(p).read()):`) is still
+    a leak. A receiver's name earns no exemption either: `OPENER.open(req)` is a response like any other and
+    has to be managed, which is what `library.py` and `source_fetch.py` do with it.
     """
     tree = ast.parse(source)
-    guarded = {id(call) for node in ast.walk(tree) if isinstance(node, ast.With)
-               for item in node.items for call in ast.walk(item.context_expr) if isinstance(call, ast.Call)}
+    guarded = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.With):
+            continue
+        for item in node.items:
+            expr = item.context_expr
+            roots = [expr.body, expr.orelse] if isinstance(expr, ast.IfExp) else [expr]
+            guarded.update(id(root) for root in roots if isinstance(root, ast.Call))
     lines = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or id(node) in guarded:
@@ -382,7 +393,9 @@ class DocsNameNothingOfTheOwnersMachine(unittest.TestCase):
 
     def test_the_open_guard_refuses_a_leaked_handle(self):
         refused = ("data = open(p).read()", "rows = [json.loads(l) for l in open(p)]",
-                   "body = pathlib.Path(p).open().read()", "def f():\n    return open(path, 'rb').read()")
+                   "body = pathlib.Path(p).open().read()", "def f():\n    return open(path, 'rb').read()",
+                   "body = OPENER.open(req).read()", "r = _opener.open(url)",
+                   "with lock(open(p).read()):\n    pass")
         allowed = ("with open(p) as f:\n    return f.read()",
                    "with open(a) as x, open(b) as y:\n    pass",
                    "def f():\n    handle = os.open(part, os.O_WRONLY)\n    os.close(handle)",
