@@ -113,7 +113,7 @@ HANDLES_LEFT_OPEN = ("os",)  # os.open answers a descriptor that os.close releas
 
 
 def unclosed_opens(source):
-    """The lines of this source that open a file or response outside a `with`, read from the syntax tree.
+    """The lines of this source that call `open` outside a `with`, read from the syntax tree.
 
     `bautheac/doxo#186` closed five reads written `open(p).read()`, where the handle lived only until the
     garbage collector noticed. The fixes are invisible to `check.sh`, because a warning raised inside
@@ -121,10 +121,14 @@ def unclosed_opens(source):
     `-W ignore::ResourceWarning` besides. So the shape is what is refused here: a file opened outside a `with`
     is refused whether or not anything ever complains about it at runtime.
 
-    Only the call a `with` actually manages is excused -- the context expression itself, or either branch of
-    an `if/else` written there -- so an `open()` buried in an argument (`with lock(open(p).read()):`) is still
-    a leak. A receiver's name earns no exemption either: `OPENER.open(req)` is a response like any other and
-    has to be managed, which is what `library.py` and `source_fetch.py` do with it.
+    What it looks at is a call spelled `open` -- the builtin, or `.open(` on anything but `os`. It does not
+    watch `urllib.request.urlopen`, `os.fdopen`, `tempfile.NamedTemporaryFile` or a socket, so those stay the
+    reader's judgement. Only the call a `with` actually manages is excused -- the context expression itself,
+    or either branch of an `if/else` written there -- so an `open()` buried in an argument
+    (`with lock(open(p).read()):`) is still a leak. A receiver's name earns no exemption: `OPENER.open(req)` is
+    a response like any other and has to be managed, which is what `library.py` and `source_fetch.py` do with
+    it. An unrelated object with an `open` method -- a `webbrowser.open(url)`, say -- is refused too, and the
+    honest answer then is to name it in `HANDLES_LEFT_OPEN` and say why.
     """
     tree = ast.parse(source)
     guarded = set()

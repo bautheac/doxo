@@ -304,6 +304,20 @@ class TitleLimits(unittest.TestCase):
         self.assertEqual(pages[0]["filter"], 'from_publication_date:2030-01-01,title.search:"cancer biology"')
         self.assertEqual(asked["api.core.ac.uk"]["q"], '(title:"cancer, biology") AND yearPublished>=2030')
 
+    def test_a_limited_exclusion_that_openalex_cannot_honour_says_it_widened(self):
+        """`analyst NOT title:junior`: arXiv and CORE drop junior from titles, OpenAlex drops it from everything.
+
+        Its search takes no field, so the exclusion loses the limit with the words (bautheac/doxo#194). The
+        notice has to say that much, or the line reads as only the kept words being asked unfielded.
+        """
+        asked, pages, printed = self.ask("analyst NOT title:junior")
+
+        self.assertEqual([p["search"] for p in pages], ["analyst NOT junior"])
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "all:analyst ANDNOT ti:junior")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "(analyst NOT title:junior) AND yearPublished>=2030")
+        self.assertIn("asked 'analyst NOT junior' as plain words, and a NOT there excludes from every field",
+                      printed)
+
     def test_a_title_prefix_with_nothing_after_it_is_refused_before_any_request(self):
         (self.dir / "search.toml").write_text(HEAD + "\n[queries.Q1_titles]\nquery = 'title: report'\n")
 

@@ -80,7 +80,9 @@ def openalex(q, from_year):
         pages = [{"page": 1}, {"page": 2}]
     else:
         if scope == "some":  # its search takes no field, and a filter on titles would drop the other words' matches
-            print(f"OpenAlex cannot limit some words to titles beside others: asked {bare!r} as plain words")
+            unquoted = " ".join(bare.split('"')[0::2])  # what doxo rendered as operators, not text inside a phrase
+            wider = ", and a NOT there excludes from every field it searches" if "NOT" in unquoted.split() else ""
+            print(f"OpenAlex cannot limit some words to titles beside others: asked {bare!r} as plain words{wider}")
         params["search"], params["filter"] = bare, flt
         pages = [{}]
     code, total, results = 200, None, []
