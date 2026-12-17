@@ -249,7 +249,7 @@ class RecordsAnswerWhatIsAlreadySeen(unittest.TestCase):
 
         `for l in open(p)` raised on a blank line; `read_text().split("\\n")` with a filter skips one, and
         the file's final newline, too. The filter is what makes a corrupt `records*.jsonl` read as a shorter
-        answer, so the module iterates the closed file instead and the raise stays where it was.
+        answer, so the module reads the file inside a `with` instead and the raise stays where it was.
         """
         search = throwaway_review(self, NAME).search(NAME)
         (search / "records.jsonl").write_text(json.dumps(RECORD) + "\n\n", encoding="utf-8")

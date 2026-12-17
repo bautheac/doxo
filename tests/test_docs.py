@@ -128,7 +128,11 @@ def unclosed_opens(source):
     (`with lock(open(p).read()):`) is still a leak. A receiver's name earns no exemption: `OPENER.open(req)` is
     a response like any other and has to be managed, which is what `library.py` and `source_fetch.py` do with
     it. An unrelated object with an `open` method -- a `webbrowser.open(url)`, say -- is refused too, and the
-    honest answer then is to name it in `HANDLES_LEFT_OPEN` and say why.
+    honest answer then is to name it in `HANDLES_LEFT_OPEN` and say why, which only works for a receiver name.
+    A handle handed over another way has no exemption and is refused on purpose:
+    `with contextlib.closing(opener.open(url)):` and `stack.enter_context(open(p))` both close correctly and
+    both fail this scan, since only the context expression itself is excused. Neither shape is in `src/doxo`,
+    which manages every handle with a plain `with`; needing one is a change to make here, knowingly.
     """
     tree = ast.parse(source)
     guarded = set()
