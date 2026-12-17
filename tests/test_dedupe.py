@@ -10,7 +10,7 @@ reached through `importlib` and tested as a unit because no `doxo` command answe
 `doxo expand` calls it partway through a run (that caller landed by bautheac/doxo#116), so what a
 command makes of the answer is tests/test_expand.py's, and what the answer is belongs here.
 """
-import importlib, shutil, tempfile, unittest
+import importlib, json, shutil, tempfile, unittest
 from unittest import mock
 
 from fake_network import Response, offline, run_doxo, throwaway_review, write
@@ -243,6 +243,19 @@ class RecordsAnswerWhatIsAlreadySeen(unittest.TestCase):
         seen = dedupe.seen_in_records(search)
 
         self.assertEqual((seen.doi, seen.arxiv, seen.title), (set(), set(), set()))
+
+    def test_a_blank_line_inside_a_records_file_is_damage_and_not_a_row_to_drop(self):
+        """Closing the read of #186 changed nothing about a damaged file: an empty line still stops the answer.
+
+        `for l in open(p)` raised on a blank line; `read_text().split("\\n")` with a filter skips one, and
+        the file's final newline, too. The filter is what makes a corrupt `records*.jsonl` read as a shorter
+        answer, so the module iterates the closed file instead and the raise stays where it was.
+        """
+        search = throwaway_review(self, NAME).search(NAME)
+        (search / "records.jsonl").write_text(json.dumps(RECORD) + "\n\n", encoding="utf-8")
+
+        with self.assertRaises(json.JSONDecodeError):
+            dedupe.seen_in_records(search)
 
     def test_a_record_that_carries_an_id_lends_that_id_to_nothing(self):
         """Keys and not rows: a **Record** must never answer for the **Work** whose ID it was written with.

@@ -12,7 +12,7 @@ Beside the stage, the module answers one question for another stage, because `re
 and no other module globs it: `seen_in_records` gives the DOIs, arXiv IDs and titles the **Records** hold.
 It gives those values and never the rows, whose `id` a stage would take for the **Work** they name.
 """
-import argparse, glob, json, pathlib, re
+import argparse, glob, json, re
 from typing import NamedTuple
 
 from doxo import credentials, other_key, search_name, sources
@@ -83,7 +83,11 @@ def sure(records):
 
 def _records(search):
     """Every row of the **Search**'s **Records**, of a split set too, read in the order of their names."""
-    return [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(search)}/records*.jsonl")) for l in pathlib.Path(p).read_text().split("\n") if l]
+    rows = []
+    for p in sorted(glob.glob(f"{glob.escape(search)}/records*.jsonl")):
+        with open(p) as f:  # not read_text(): a blank line inside a records file is damage to see, not to skip
+            rows += [json.loads(l) for l in f]
+    return rows
 
 
 class Seen(NamedTuple):
