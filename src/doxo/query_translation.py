@@ -61,12 +61,16 @@ def openalex_request(boolean, hand_written):
     as it always was, and only by OpenAlex: one starting with `title:` is a title search of the rest of it
     verbatim, whether or not doxo can read it, and no other is touched, so a `title:` inside it is CORE's field.
 
-    A translated string asked as a title filter gives up its commas: that text is a filter *value*, and
-    OpenAlex reads a comma in one as the start of another filter, so `title:a, title:b:c` would silently add
-    `b:c` to the question or fail the request outright. Measured on the live API, a comma costs a title search
-    nothing -- `"new york, ny"` and `"new york ny"` answer 2565 works each, `new york, ny` and `new york ny`
-    2852 each -- so it is asked as a space, which is what it already meant. The words, and everything CORE is
-    sent, are untouched.
+    A translated string asked as a title filter gives up its commas, because that text is a filter *value* and
+    OpenAlex reads a comma in one as the end of that filter: `title.search:cancer,has_fulltext:true` answers
+    830816 works where `title.search:cancer` answers 1741944, and `title.search:cancer,bogus_filter:>5` is a 400
+    naming `bogus_filter`. Sending the comma as `%2C` does not prevent it. A space asks what the comma asked
+    wherever the comma was not starting a filter -- `new york,ny` and `new york ny` are 2852 works each,
+    `machine,learning` and `machine learning` 525457 -- so the substitution costs the search nothing and takes
+    away the one way query text could add a filter the researcher never asked for. A quoted comma cannot split
+    (`"new york,bogus_filter:>5"` answers instead of failing) and goes the same way, so the value has one rule.
+    The hand-written string keeps its commas, which is what reading it verbatim means, and CORE keeps them:
+    only OpenAlex's filter value is at issue.
     """
     if hand_written:
         return ("all", boolean[len(TITLE):]) if boolean.startswith(TITLE) else ("none", boolean)

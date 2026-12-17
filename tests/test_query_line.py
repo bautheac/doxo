@@ -258,18 +258,29 @@ class TitleLimits(unittest.TestCase):
         self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst", "the exclusion is left out")
         self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:(analyst NOT junior)")
 
-    def test_a_comma_in_a_title_filter_is_asked_as_a_space(self):
-        """OpenAlex reads a comma inside a filter value as the next filter, so the title filter carries none."""
-        asked, pages, printed = self.ask("title:cancer, title:has_fulltext:true")
+    def test_a_comma_inside_a_word_is_asked_as_a_space(self):
+        """A comma inside a word ends OpenAlex's filter value, so the title filter carries no comma at all.
+
+        This is the shape that goes wrong quietly: measured on the live API `title.search:cancer` answers
+        1741944 works, `title.search:cancer,has_fulltext:true` answers 830816 because the text after the comma
+        became a second filter, and `title.search:cancer,bogus_filter:>5` is refused with a 400.
+        """
+        asked, pages, printed = self.ask("title:cancer,has_fulltext:true")
 
         self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:cancer has_fulltext:true")
         self.assertEqual(asked["api.core.ac.uk"]["q"],
-                         "(title:cancer, title:has_fulltext:true) AND yearPublished>=2030",
-                         "CORE is asked the comma: its own parameter, where a comma is inert")
+                         "(title:cancer,has_fulltext:true) AND yearPublished>=2030",
+                         "CORE is asked the comma: its parameter, where a comma is inert")
+
+    def test_a_comma_between_limited_terms_is_asked_as_a_space_too(self):
+        """A comma with a space after it cannot start a second filter, and is asked the same as one without."""
+        asked, pages, printed = self.ask("title:cancer, title:has_fulltext:true")
+
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:cancer has_fulltext:true")
 
     def test_a_comma_inside_a_limited_phrase_is_asked_as_a_space_too(self):
-        """A quoted comma is the one case that cannot split, and it is normalised with the rest: it asked
-        for the same works either way, so one rule over the whole filter value is the simpler contract."""
+        """A quoted comma is the one shape that cannot split -- `"new york,bogus_filter:>5"` answers instead of
+        failing a 400 -- and it is normalised with the rest so the filter value has one rule, not two."""
         asked, pages, printed = self.ask('title:"cancer, biology"')
 
         self.assertEqual(pages[0]["filter"], 'from_publication_date:2030-01-01,title.search:"cancer biology"')

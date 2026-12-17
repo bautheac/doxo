@@ -97,6 +97,8 @@ def main(argv):
                      "so nothing was asked of OpenAlex")
     # The stages ahead of this round's own file, which the `Kept` below reads for itself.
     known = one_per_id(work_rows(D, before=f"snowball-{ROUND}"))
+    # Splitting the text rather than iterating the file is safe here where `dedupe._records` refuses it: this
+    # filter already dropped a blank line, and one after a seed's first word was never an ID to begin with.
     seed_ids = [l.split()[0] for l in pathlib.Path(SEEDS).read_text().split("\n") if l.strip() and not l.startswith("#")]
 
     def oa(path, request=require, **params):
