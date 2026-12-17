@@ -2,7 +2,7 @@
 
 A `[queries.<name>]` block of search.toml may hold a single `query` line, and doxo translates it
 into the three strings the sources take: `boolean` for OpenAlex and CORE, `plain` for Semantic
-Scholar and Crossref, `arxiv` for arXiv. search_definition asks for them; nothing here reads a
+Scholar and Crossref, `arxiv` for arXiv. search_definition asks for them, and `search` asks `title_scope` how far a `title:` reaches; nothing here reads a
 file, makes a request or prints.
 
 The line is a Boolean query: words, `"quoted phrases"`, `AND`, `OR` and `NOT` in upper case alone,

@@ -250,6 +250,14 @@ class TitleLimits(unittest.TestCase):
         self.assertEqual(asked["export.arxiv.org"]["search_query"], '(ti:"equity research" OR ti:LLM)')
         self.assertNotIn("cannot limit", printed)
 
+    def test_a_not_inside_a_limited_group_limits_its_exclusion_too(self):
+        asked, pages, printed = self.ask('title:(analyst NOT junior)')
+
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "(ti:analyst ANDNOT ti:junior)")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "((title:analyst NOT title:junior)) AND yearPublished>=2030")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst", "the exclusion is left out")
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:(analyst NOT junior)")
+
     def test_a_title_prefix_with_nothing_after_it_is_refused_before_any_request(self):
         (self.dir / "search.toml").write_text(HEAD + "\n[queries.Q1_titles]\nquery = 'title: report'\n")
 
