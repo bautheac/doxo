@@ -24,6 +24,7 @@ which is the crash the script always had.
 import argparse
 import hashlib
 import os
+import pathlib
 
 from pypdf import PdfReader
 
@@ -62,7 +63,7 @@ def main(argv):
     for name in sorted(os.listdir(INBOX)):
         path = os.path.join(INBOX, name)
         try:
-            digest = hashlib.md5(open(path, "rb").read()).hexdigest()
+            digest = hashlib.md5(pathlib.Path(path).read_bytes()).hexdigest()
             if digest in seen:
                 os.remove(path)
                 print(f"{name}\tduplicate bytes, removed")

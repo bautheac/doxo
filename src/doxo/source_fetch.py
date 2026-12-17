@@ -165,6 +165,7 @@ def fetch(url, *, params=None, headers=None, body=None, opener=None, retry=True,
                     raise http.client.IncompleteRead(content)
         except urllib.error.HTTPError as e:
             status = e.code
+            e.close()
         except (OSError, http.client.HTTPException) as e:
             status = type(getattr(e, "reason", e)).__name__
         except ValueError:  # urllib's message would quote the URL or header

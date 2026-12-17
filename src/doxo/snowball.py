@@ -23,7 +23,7 @@ a seed with neither is not asked, and the run says so. It then asks with the ser
 stops before any request when it is missing. Scholar's candidates join the round's file as rows with a
 `scholar` ID, no OpenAlex ID and `via` of `fwd-scholar:<seed>`.
 """
-import argparse, os, sys
+import argparse, os, pathlib, sys
 
 from doxo import credentials, other_key, scholar, search_definition, search_name, sources
 from doxo.kept_rows import Kept, sure_keys, title_keys
@@ -97,7 +97,7 @@ def main(argv):
                      "so nothing was asked of OpenAlex")
     # The stages ahead of this round's own file, which the `Kept` below reads for itself.
     known = one_per_id(work_rows(D, before=f"snowball-{ROUND}"))
-    seed_ids = [l.split()[0] for l in open(SEEDS) if l.strip() and not l.startswith("#")]
+    seed_ids = [l.split()[0] for l in pathlib.Path(SEEDS).read_text().splitlines(True) if l.strip() and not l.startswith("#")]
 
     def oa(path, request=require, **params):
         """The JSON answer. request=fetch where OpenAlex may not have the work: that

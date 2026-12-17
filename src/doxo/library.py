@@ -16,6 +16,7 @@ one thing of that module the library requests borrow; the requests stay the stag
 import hashlib
 import json
 import os
+import pathlib
 import urllib.parse
 import urllib.request
 from typing import NamedTuple
@@ -115,7 +116,7 @@ class Library:
 
         With `resume`, the key of an attachment item whose file never arrived.
         """
-        blob = open(path, "rb").read()
+        blob = pathlib.Path(path).read_bytes()
         fname = os.path.basename(path)
         key = resume
         if key is None:

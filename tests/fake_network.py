@@ -222,6 +222,11 @@ def faked(serve, stderr=False):
         if stderr:
             stack.enter_context(contextlib.redirect_stderr(printed))
         stack.enter_context(mock.patch.dict(sys.modules, {"requests": None, "pypdf": pypdf}))
+        # `doxo` itself goes too: a package imported before the run keeps the submodules of an earlier run as
+        # attributes, and `from doxo import x` reads those before sys.modules, so two stages could hold two
+        # copies of one module and a stage's `except Failed` would miss another's (bautheac/doxo#201).
+        for name in [n for n in sys.modules if n == "doxo" or n.startswith("doxo.")]:
+            del sys.modules[name]
         # A run reads a credentials file through XDG_CONFIG_HOME, so the overlay always names a folder: the
         # one credentials_home set up, or an empty throwaway one (bautheac/doxo#158).
         overlay = dict(ENV, XDG_CONFIG_HOME=NO_CREDENTIALS.name if CONFIG_HOME[0] is None else CONFIG_HOME[0])
