@@ -340,6 +340,19 @@ class HandWrittenTitle(unittest.TestCase):
         self.assertEqual(asked["api.core.ac.uk"]["q"],
                          '(title:("equity research"~3 OR LLM) AND (c OR d)) AND yearPublished>=2030')
 
+    def test_a_hand_written_comma_is_kept_even_though_openalex_splits_on_it(self):
+        """The hand-written string keeps its commas, so a later change that unifies it with the translated
+        path cannot quietly start rewriting them: `'title:cancer,has_fulltext:true'` really does ask a second
+        OpenAlex filter (830816 works against 1741944), and `'title:cancer,bogus_filter:>5'` really does come
+        back a 400 that `hits.tsv` records as `failed:400`. Verbatim is the chosen contract, not an oversight.
+        """
+        asked, pages = self.ask("boolean = 'title:cancer,has_fulltext:true'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["filter"],
+                         "from_publication_date:2030-01-01,title.search:cancer,has_fulltext:true")
+        self.assertEqual(asked["api.core.ac.uk"]["q"],
+                         "(title:cancer,has_fulltext:true) AND yearPublished>=2030")
+
     def test_a_title_inside_a_hand_written_string_is_left_for_core(self):
         asked, pages = self.ask("boolean = '(title:a OR title:b) AND c'\n" + self.OLD)
 
