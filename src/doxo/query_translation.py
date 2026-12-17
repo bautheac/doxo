@@ -61,10 +61,12 @@ def openalex_request(boolean, hand_written):
     as it always was, and only by OpenAlex: one starting with `title:` is a title search of the rest of it
     verbatim, whether or not doxo can read it, and no other is touched, so a `title:` inside it is CORE's field.
 
-    A translated string asked as a title filter gives up its commas, because that text is a filter *value* and
-    OpenAlex reads a comma in one as the end of that filter: `title.search:cancer,has_fulltext:true` answers
-    830816 works where `title.search:cancer` answers 1741944, and `title.search:cancer,bogus_filter:>5` is a 400
-    naming `bogus_filter`. Sending the comma as `%2C` does not prevent it. A space asks what the comma asked
+    A translated string asked as a title filter gives up its commas, because that text is a filter *value*.
+    OpenAlex keeps a comma inside a search filter's text only until the next filter starts right after it,
+    something shaped `,name:value` (help.openalex.org/api/filtering), and that is what it did here:
+    `title.search:cancer,has_fulltext:true` answers 830816 works where `title.search:cancer` answers 1741944,
+    and `title.search:cancer,bogus_filter:>5` is a 400 naming `bogus_filter`. Encoding the comma as `%2C` does
+    not help, which the same page says outright. A space asks what the comma asked
     wherever the comma was not starting a filter -- `new york,ny` and `new york ny` are 2852 works each,
     `machine,learning` and `machine learning` 525457 -- so the substitution costs the search nothing and takes
     away the one way query text could add a filter the researcher never asked for. A quoted comma cannot split
