@@ -398,7 +398,6 @@ class HandWrittenTitle(unittest.TestCase):
                          "from_publication_date:2030-01-01,title.search:(a OR b) AND (c OR d)")
         self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b")
 
-
     def test_a_hand_written_boolean_without_a_leading_title_beside_a_query_line(self):
         """The `("none", boolean)` branch reached from a `query` line: OpenAlex is asked the string as written.
 
