@@ -12,6 +12,9 @@ Anything else is unreadable. Library is an in-memory Zotero library for `doxo sy
 run_doxo(argv, cwd, serve, stdin) runs the `doxo` command in this process, from a folder of the test's
 choosing, and returns what it printed and its exit code. It installs the offline world with
 faked(serve). `stdin` is the text the researcher types or pipes, for the one command that reads it.
+Each run drops every `doxo` module first, so a stage's modules are fresh; a name this file's importer
+bound at module scope (`from doxo.library import MARKER`) is the pre-run copy, not the one the stage
+uses, so patch a stage attribute or assert a stage exception through the module, not that name.
 throwaway_review(case, ...) builds the throwaway Review those runs work on.
 assert_stopped(case, argv, cwd, path, serve, *named) is the assertion they share: a run that stopped
 left that file untouched, said why in one line, and printed no key. credentials_home(*lines) holds a
@@ -222,6 +225,11 @@ def faked(serve, stderr=False):
         if stderr:
             stack.enter_context(contextlib.redirect_stderr(printed))
         stack.enter_context(mock.patch.dict(sys.modules, {"requests": None, "pypdf": pypdf}))
+        # `doxo` itself goes too: a package imported before the run keeps the submodules of an earlier run as
+        # attributes, and `from doxo import x` reads those before sys.modules, so two stages could hold two
+        # copies of one module and a stage's `except Failed` would miss another's (bautheac/doxo#201).
+        for name in [n for n in sys.modules if n == "doxo" or n.startswith("doxo.")]:
+            del sys.modules[name]
         # A run reads a credentials file through XDG_CONFIG_HOME, so the overlay always names a folder: the
         # one credentials_home set up, or an empty throwaway one (bautheac/doxo#158).
         overlay = dict(ENV, XDG_CONFIG_HOME=NO_CREDENTIALS.name if CONFIG_HOME[0] is None else CONFIG_HOME[0])

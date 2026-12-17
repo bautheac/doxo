@@ -16,7 +16,7 @@ A request that still fails after retries stops the run before the bibliography i
 one ID naming two different works. Asks with the crossref_mailto variable, never prints a key, and stops
 before any request when that variable is missing.
 """
-import argparse, html, os, re, sys
+import argparse, html, os, pathlib, re, sys
 
 from doxo import credentials, search_definition, shortlist, sources
 from doxo.review import find
@@ -59,7 +59,7 @@ def hand_made(searches):
     manual = {}
     for folder in reversed(searches):  # so that the earliest search's entry stays
         if os.path.exists(f"{folder}/manual.bib"):
-            for block in re.split(r"^(?=% (?:W|S\d-|H-|E-)\d+$)", open(f"{folder}/manual.bib").read(), flags=re.M):
+            for block in re.split(r"^(?=% (?:W|S\d-|H-|E-)\d+$)", pathlib.Path(f"{folder}/manual.bib").read_text(), flags=re.M):
                 m = re.match(r"% (\S+)\n(@.*)", block, re.S)
                 if m:
                     manual[m[1]] = m[2].strip()

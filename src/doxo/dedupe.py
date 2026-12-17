@@ -83,7 +83,11 @@ def sure(records):
 
 def _records(search):
     """Every row of the **Search**'s **Records**, of a split set too, read in the order of their names."""
-    return [json.loads(l) for p in sorted(glob.glob(f"{glob.escape(search)}/records*.jsonl")) for l in open(p)]
+    rows = []
+    for p in sorted(glob.glob(f"{glob.escape(search)}/records*.jsonl")):
+        with open(p) as f:  # not read_text(): a blank line inside a records file is damage to see, not to skip
+            rows += [json.loads(l) for l in f]
+    return rows
 
 
 class Seen(NamedTuple):

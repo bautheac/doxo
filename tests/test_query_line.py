@@ -209,5 +209,209 @@ class NoQueryAtAll(unittest.TestCase):
         self.assertIn("the query is empty", printed)
 
 
+class TitleLimits(unittest.TestCase):
+    """`title:` before a term limits it to titles, and each Source is asked what it can answer (bautheac/doxo#194)."""
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+
+    def ask(self, line):
+        (self.dir / "search.toml").write_text(HEAD + f"\n[queries.Q1_titles]\nquery = '{line}'\n")
+        asked, pages = {}, []
+
+        def serve(request):
+            asked[request.url.split("/")[2]] = request.params
+            if "openalex" in request.url:
+                pages.append(request.params)
+            if "arxiv" in request.url:
+                return Response(EMPTY_FEED)
+            return Response({"results": [], "meta": {"count": 0}, "total": 0})
+
+        printed, code = run_doxo(["search", NAME], self.review.root, serve)
+        self.assertEqual(code, 0, printed)
+        return asked, pages, printed
+
+    def test_a_limited_word_beside_a_free_one_is_limited_where_the_source_can_and_said_where_not(self):
+        asked, pages, printed = self.ask("title:analyst report")
+
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "ti:analyst AND all:report")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "(title:analyst report) AND yearPublished>=2030")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst report")
+        self.assertEqual([p["search"] for p in pages], ["analyst report"], "one relevance search")
+        self.assertIn("OpenAlex cannot limit some words to titles", printed)
+
+    def test_a_line_limited_throughout_is_a_title_filter_for_openalex(self):
+        asked, pages, printed = self.ask('title:("equity research" OR LLM)')
+
+        self.assertEqual([(p["filter"], p["page"]) for p in pages],
+                         [('from_publication_date:2030-01-01,title.search:("equity research" OR LLM)', str(n))
+                          for n in (1, 2)])
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], '(ti:"equity research" OR ti:LLM)')
+        self.assertNotIn("cannot limit", printed)
+
+    def test_a_not_inside_a_limited_group_limits_its_exclusion_too(self):
+        asked, pages, printed = self.ask('title:(analyst NOT junior)')
+
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "(ti:analyst ANDNOT ti:junior)")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "((title:analyst NOT title:junior)) AND yearPublished>=2030")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst", "the exclusion is left out")
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:(analyst NOT junior)")
+
+    def test_a_group_that_opens_on_a_limited_term_is_still_limited_throughout(self):
+        """`title:` written after a bracket, not only before one: the group's scope comes from its terms."""
+        asked, pages, printed = self.ask("(title:a OR title:b)")
+
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:(a OR b)")
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "(ti:a OR ti:b)")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "((title:a OR title:b)) AND yearPublished>=2030")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b")
+
+    def test_a_limited_term_excluding_a_free_one_is_a_relevance_search_with_the_exclusion_kept(self):
+        """A `some` scope beside a `NOT`: the kept word is what OpenAlex is asked, exclusion and all."""
+        asked, pages, printed = self.ask("title:analyst NOT junior")
+
+        self.assertEqual([p["search"] for p in pages], ["analyst NOT junior"])
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "analyst", "the exclusion is left out")
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "ti:analyst ANDNOT all:junior")
+        self.assertIn("OpenAlex cannot limit some words to titles", printed)
+
+    def test_a_comma_inside_a_word_is_asked_as_a_space(self):
+        """A comma inside a word ends OpenAlex's filter value, so the title filter carries no comma at all.
+
+        This is the shape that goes wrong quietly: measured on the live API `title.search:cancer` answers
+        1741944 works, `title.search:cancer,has_fulltext:true` answers 830816 because the text after the comma
+        became a second filter, and `title.search:cancer,bogus_filter:>5` is refused with a 400.
+        """
+        asked, pages, printed = self.ask("title:cancer,has_fulltext:true")
+
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:cancer has_fulltext:true")
+        self.assertEqual(asked["api.core.ac.uk"]["q"],
+                         "(title:cancer,has_fulltext:true) AND yearPublished>=2030",
+                         "CORE is asked the comma: its parameter, where a comma is inert")
+
+    def test_a_comma_between_limited_terms_is_asked_as_a_space_too(self):
+        """A comma with a space after it cannot start a second filter, and is asked the same as one without."""
+        asked, pages, printed = self.ask("title:cancer, title:has_fulltext:true")
+
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01,title.search:cancer has_fulltext:true")
+
+    def test_a_comma_inside_a_limited_phrase_is_asked_as_a_space_too(self):
+        """A quoted comma is the one shape that cannot split -- `"new york,bogus_filter:>5"` answers instead of
+        failing a 400 -- and it is normalised with the rest so the filter value has one rule, not two."""
+        asked, pages, printed = self.ask('title:"cancer, biology"')
+
+        self.assertEqual(pages[0]["filter"], 'from_publication_date:2030-01-01,title.search:"cancer biology"')
+        self.assertEqual(asked["api.core.ac.uk"]["q"], '(title:"cancer, biology") AND yearPublished>=2030')
+
+    def test_a_limited_exclusion_that_openalex_cannot_honour_says_it_widened(self):
+        """`analyst NOT title:junior`: arXiv and CORE drop junior from titles, OpenAlex drops it from everything.
+
+        Its search takes no field, so the exclusion loses the limit with the words (bautheac/doxo#194). The
+        notice has to say that much, or the line reads as only the kept words being asked unfielded.
+        """
+        asked, pages, printed = self.ask("analyst NOT title:junior")
+
+        self.assertEqual([p["search"] for p in pages], ["analyst NOT junior"])
+        self.assertEqual(asked["export.arxiv.org"]["search_query"], "all:analyst ANDNOT ti:junior")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "(analyst NOT title:junior) AND yearPublished>=2030")
+        self.assertIn("asked 'analyst NOT junior' as plain words, and a NOT there excludes from every field",
+                      printed)
+
+    def test_a_title_prefix_with_nothing_after_it_is_refused_before_any_request(self):
+        (self.dir / "search.toml").write_text(HEAD + "\n[queries.Q1_titles]\nquery = 'title: report'\n")
+
+        printed, code = run_doxo(["search", NAME], self.review.root, offline)
+
+        self.assertEqual(code, 1, printed)
+        self.assertIn('"title:" at character 1 must be followed at once by a word', printed)
+
+
+class HandWrittenTitle(unittest.TestCase):
+    """A `boolean` written by hand keeps reading a leading `title:` as a title search of the whole string."""
+
+    def setUp(self):
+        self.review = throwaway_review(self, NAME)
+        self.dir = self.review.search(NAME)
+
+    def ask(self, block):
+        (self.dir / "search.toml").write_text(HEAD + "\n[queries.Q1_titles]\n" + block)
+        asked, pages = {}, []
+
+        def serve(request):
+            asked[request.url.split("/")[2]] = request.params
+            if "openalex" in request.url:
+                pages.append(request.params)
+            if "arxiv" in request.url:
+                return Response(EMPTY_FEED)
+            return Response({"results": [], "meta": {"count": 0}, "total": 0})
+
+        printed, code = run_doxo(["search", NAME], self.review.root, serve)
+        self.assertEqual(code, 0, printed)
+        return asked, pages
+
+    OLD = "plain = 'x'\narxiv = 'all:x'\n"
+
+    def test_openalex_limits_every_term_and_core_is_sent_the_string_as_written(self):
+        asked, pages = self.ask("boolean = 'title:(a OR b) AND (c OR d)'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["filter"],
+                         "from_publication_date:2030-01-01,title.search:(a OR b) AND (c OR d)")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "(title:(a OR b) AND (c OR d)) AND yearPublished>=2030")
+
+    def test_a_string_doxo_cannot_read_is_still_a_title_filter_for_openalex(self):
+        asked, pages = self.ask("boolean = 'title: \"equity research\"'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["filter"], 'from_publication_date:2030-01-01,title.search: "equity research"')
+
+    def test_openalex_syntax_doxo_would_split_is_sent_untouched(self):
+        asked, pages = self.ask("boolean = 'title:(\"equity research\"~3 OR LLM) AND (c OR d)'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["filter"],
+                         'from_publication_date:2030-01-01,title.search:("equity research"~3 OR LLM) AND (c OR d)')
+        self.assertEqual(asked["api.core.ac.uk"]["q"],
+                         '(title:("equity research"~3 OR LLM) AND (c OR d)) AND yearPublished>=2030')
+
+    def test_a_hand_written_comma_is_kept_even_though_openalex_splits_on_it(self):
+        """The hand-written string keeps its commas, so a later change that unifies it with the translated
+        path cannot quietly start rewriting them: `'title:cancer,has_fulltext:true'` really does ask a second
+        OpenAlex filter (830816 works against 1741944), and `'title:cancer,bogus_filter:>5'` really does come
+        back a 400 that `hits.tsv` records as `failed:400`. Verbatim is the chosen contract, not an oversight.
+        """
+        asked, pages = self.ask("boolean = 'title:cancer,has_fulltext:true'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["filter"],
+                         "from_publication_date:2030-01-01,title.search:cancer,has_fulltext:true")
+        self.assertEqual(asked["api.core.ac.uk"]["q"],
+                         "(title:cancer,has_fulltext:true) AND yearPublished>=2030")
+
+    def test_a_title_inside_a_hand_written_string_is_left_for_core(self):
+        asked, pages = self.ask("boolean = '(title:a OR title:b) AND c'\n" + self.OLD)
+
+        self.assertEqual(pages[0]["search"], "(title:a OR title:b) AND c", "OpenAlex is asked what was written")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "((title:a OR title:b) AND c) AND yearPublished>=2030")
+
+    def test_a_boolean_beside_a_query_line_is_read_the_same_way(self):
+        asked, pages = self.ask("query = 'a b'\nboolean = 'title:(a OR b) AND (c OR d)'\n")
+
+        self.assertEqual(pages[0]["filter"],
+                         "from_publication_date:2030-01-01,title.search:(a OR b) AND (c OR d)")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b")
+
+    def test_a_hand_written_boolean_without_a_leading_title_beside_a_query_line(self):
+        """The `("none", boolean)` branch reached from a `query` line: OpenAlex is asked the string as written.
+
+        The block writes both a `query` line and a `boolean`, so the `boolean` overrides the translation for
+        OpenAlex and CORE alone, and because it does not start with `title:` nothing is read into a title
+        filter -- the other Sources keep their translation of the line.
+        """
+        asked, pages = self.ask("query = 'a b'\nboolean = '(title:a OR title:b) AND c'\n")
+
+        self.assertEqual(pages[0]["search"], "(title:a OR title:b) AND c")
+        self.assertEqual(pages[0]["filter"], "from_publication_date:2030-01-01", "the year floor, no title.search:")
+        self.assertEqual(asked["api.core.ac.uk"]["q"], "((title:a OR title:b) AND c) AND yearPublished>=2030")
+        self.assertEqual(asked["api.semanticscholar.org"]["query"], "a b", "the line, not the override")
+
+
 if __name__ == "__main__":
     unittest.main()

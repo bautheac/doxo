@@ -126,7 +126,7 @@ class Filing(unittest.TestCase):
 
         self.assertEqual((code, printed), (0, f"download.pdf\t-> W0001\t{TITLE[:60]}\nstill missing: none\n"))
         self.assertEqual((search / "fulltext" / "W0001.pdf").read_text(), blob)
-        self.assertEqual([p.name for p in (search / "fulltext").iterdir()], ["W0001.pdf", "inbox"])
+        self.assertEqual(sorted(p.name for p in (search / "fulltext").iterdir()), ["W0001.pdf", "inbox"])
 
     def test_identical_bytes_twice_removes_the_later_copy_and_files_the_work_once(self):
         review = search_of(self)
@@ -140,7 +140,7 @@ class Filing(unittest.TestCase):
         self.assertEqual(code, 0, printed)
         self.assertEqual(printed.splitlines()[:2], ["b-copy.pdf\tduplicate bytes, removed",
                                                     f"a-download.pdf\t-> W0001\t{TITLE[:60]}"])
-        self.assertEqual([p.name for p in (search / "fulltext").iterdir()], ["W0001.pdf", "inbox"])
+        self.assertEqual(sorted(p.name for p in (search / "fulltext").iterdir()), ["W0001.pdf", "inbox"])
 
     def test_a_pdf_of_a_work_whose_copy_another_search_holds_stays_in_the_inbox(self):
         review = search_of(self, NAME, "search-2027-03-01")

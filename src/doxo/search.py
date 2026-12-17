@@ -73,12 +73,17 @@ def inv_abstract(inv):
 def openalex(q, from_year):
     flt = f"from_publication_date:{from_year}-01-01"
     params = {"per-page": PER_QUERY}
-    if q.startswith("title:"):
+    scope, bare = q  # decided with the definition, which knows whether a researcher wrote the string
+    if scope == "all":
         # A title filter has no relevance ranking, so keep every hit (up to 400).
-        params.update({"filter": f"{flt},title.search:{q[6:]}", "per-page": 200})
+        params.update({"filter": f"{flt},title.search:{bare}", "per-page": 200})
         pages = [{"page": 1}, {"page": 2}]
     else:
-        params["search"], params["filter"] = q, flt
+        if scope == "some":  # its search takes no field, and a filter on titles would drop the other words' matches
+            unquoted = " ".join(bare.split('"')[0::2])  # what doxo rendered as operators, not text inside a phrase
+            wider = ", and a NOT there excludes from every field it searches" if "NOT" in unquoted.split() else ""
+            print(f"OpenAlex cannot limit some words to titles beside others: asked {bare!r} as plain words{wider}")
+        params["search"], params["filter"] = bare, flt
         pages = [{}]
     code, total, results = 200, None, []
     try:
@@ -147,7 +152,8 @@ def arxiv(q, from_year):
     return 200, sources.arxiv_total(feed), recs
 
 
-SOURCES = {"openalex": (openalex, "boolean"), "semanticscholar": (s2, "plain"), "core": (core, "boolean"),
+# Each Source is asked one key of a family's strings; "openalex" is the (scope, string) pair, not a FORMS name.
+SOURCES = {"openalex": (openalex, "openalex"), "semanticscholar": (s2, "plain"), "core": (core, "boolean"),
            "arxiv": (arxiv, "arxiv")}
 
 
@@ -196,7 +202,7 @@ def ask(search, only, definition, enabled, skipped, scholar_pages=2):
     family without a `scholar` string gets a `no_scholar_query` row and is not asked.
     """
     from_year = definition["from_year"]
-    # Each family: Boolean string (OpenAlex, CORE), plain string (Semantic Scholar), arXiv
+    # Each family: the OpenAlex pair, the boolean string (CORE), the plain string (Semantic Scholar), the arXiv
     # search_query. An old block writes them out; a block of one `query` line has them translated.
     queries = search_definition.queries(search, definition)
     mode = "a" if only else "w"
