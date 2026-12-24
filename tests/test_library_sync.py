@@ -383,8 +383,10 @@ class Writes(Sync):
         def serve(request):
             return Response("down", 500) if request.url.endswith("/children") else self.library(request)
 
-        with self.assertRaises(urllib.error.HTTPError):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
             self.sync(serve=serve)
+        # assertRaises holds the error until the test case is collected; its open response body closes with it.
+        caught.exception.close()
 
         self.assertEqual(self.library.items, before)
 
