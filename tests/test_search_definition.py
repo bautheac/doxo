@@ -136,7 +136,8 @@ class Snowball(unittest.TestCase):
 
         run_doxo(["snowball", *self.args], self.review.root, serve)
 
-        passed = {r["openalex"]: r["passes_rule"] for r in map(json.loads, open(self.dir / "snowball-1.jsonl"))}
+        with (self.dir / "snowball-1.jsonl").open() as records:
+            passed = {r["openalex"]: r["passes_rule"] for r in map(json.loads, records)}
         self.assertEqual(passed, {"W1": True, "W2": False, "W3": True, "W4": False})
 
 

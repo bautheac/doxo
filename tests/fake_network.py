@@ -20,7 +20,7 @@ assert_stopped(case, argv, cwd, path, serve, *named) is the assertion they share
 left that file untouched, said why in one line, and printed no key. credentials_home(*lines) holds a
 folder for the one credentials file doxo reads, so a run never reads or writes this machine's own.
 """
-import collections, contextlib, email.message, hashlib, importlib, io, json, os, pathlib, shutil, sys, tempfile, time, types
+import atexit, collections, contextlib, email.message, hashlib, importlib, io, json, os, pathlib, shutil, sys, tempfile, time, types
 import urllib.parse, urllib.request, urllib.response
 from unittest import mock
 
@@ -42,6 +42,9 @@ ENV["zotero_api_url"] = "https://library.example"
 # The name is kept out of ENV on purpose: every value in ENV is one a test asserts was never printed, and a
 # stop line about a credentials file is allowed -- and needs -- to name the file it could not read.
 NO_CREDENTIALS = tempfile.TemporaryDirectory(prefix="doxo-no-credentials-")
+# Removed at exit, before the finalizer runs: left to it, the folder is cleaned up during interpreter shutdown
+# with a ResourceWarning no gate sees (bautheac/doxo#269).
+atexit.register(NO_CREDENTIALS.cleanup)
 CONFIG_HOME = [None]  # what the runs inside name as their config folder, or None for the throwaway one
 
 
